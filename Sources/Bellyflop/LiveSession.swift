@@ -48,6 +48,7 @@ import struct Flight.VoiceTarget
     @ObservationIgnored var onStep: (Action, String, Data) -> Void = { _, _, _ in }
     @ObservationIgnored private var jobs: [Task<Void, Never>] = []
     @ObservationIgnored private var local: LocalStream?
+    @ObservationIgnored private var showingPreview = false
     @ObservationIgnored private var cloud: GeminiLive?
     @ObservationIgnored private var sender: AsyncStream<Packet>.Continuation?
     @ObservationIgnored private var current: Data?
@@ -87,7 +88,7 @@ import struct Flight.VoiceTarget
     /// UI previews and synthetic tests. Construction starts no device or server.
     static func sample(
         muted: Bool = false, working: Bool = false, playback: Bool = false,
-        microphone: LiveMicrophone = LiveMicrophone()
+        microphone: LiveMicrophone = LiveMicrophone(), localStream: LocalStream? = nil
     ) -> LiveSession {
         var prefs = Preferences()
         prefs.liveEngine = .local
@@ -104,6 +105,7 @@ import struct Flight.VoiceTarget
         session.level = session.acceptsVoice ? 0.61 : 0
         session.heard = "What changed on the button?"
         session.reply = "It turned red. The number changed from 61 to 83."
+        if let localStream { session.bindLocal(localStream) }
         return session
     }
 
@@ -255,6 +257,8 @@ import struct Flight.VoiceTarget
             mic.stop()
             level = 0
             local?.discardSpeech()
+            // A preview can still be visible while its final is already running.
+            clearPartial()
             if engine == .google { send(.endAudio) }
             status = "Mic off · Screen on"
         }
@@ -309,17 +313,33 @@ import struct Flight.VoiceTarget
             try await model.infer(
                 window, guide: prefs.mode == .guide, instructions: prefs.instructions, history: history)
         }
+        bindLocal(stream)
+    }
+
+    private func clearPartial() {
+        guard showingPreview else { return }
+        showingPreview = false
+        heard = ""
+        reply = ""
+    }
+
+    private func bindLocal(_ stream: LocalStream) {
         local = stream
         stream.onWorking = { [weak self] in self?.working = $0 }
         stream.onSpeech = { [weak self] in
             guard let self, !stopped else { return }
             if pending == nil { onInterrupt() } else { withdraw("New speech.") }
+            showingPreview = false
             heard = ""
             reply = ""
         }
-        stream.onError = { [weak self] error in self?.reply = error }
+        stream.onError = { [weak self] error in
+            self?.clearPartial()
+            self?.reply = error
+        }
         stream.onResult = { [weak self] window, result in
             guard let self, !stopped else { return }
+            showingPreview = window.stage == .preview
             if window.stage == .change {
                 guard prefs.liveWatch, case .answer(let text) = result.action else { return }
                 heard = ""

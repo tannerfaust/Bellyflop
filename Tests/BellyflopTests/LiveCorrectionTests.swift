@@ -234,6 +234,62 @@ import Testing
         try await checkNextHistory(["User: Just the city", "Assistant: Exeter"])
     }
 
+    @Test func muteClearsThePartialAndRejectsItsLateReplacement() async throws {
+        defer { cleanUp() }
+        let session = LiveSession.sample(localStream: stream)
+        stream.frame(first)
+        packets(18)
+        let shown = try await next()
+        try await finish(shown, heard: "Read", answer: "12")
+        #expect(session.heard == "Read" && session.reply == "12")
+        stream.frame(second)
+        packets(25)
+        let late = try await next()
+        #expect(late.window.stage == .preview && session.working)
+        session.toggleMicrophone()
+        #expect(session.muted && !session.working && session.heard.isEmpty && session.reply.isEmpty)
+        let cancelled = try await finish(late, heard: "Read the total", answer: "83")
+        #expect(cancelled && !session.working && session.heard.isEmpty && session.reply.isEmpty)
+        session.submit("Which tab?")
+        let typed = try await next()
+        #expect(typed.history.isEmpty)
+        try await finish(typed, heard: typed.window.text, answer: "Billing")
+        #expect(session.reply == "Billing" && !session.working)
+    }
+
+    @Test func muteClearsThePreviewWhileTheFinalIsStillRunning() async throws {
+        defer { cleanUp() }
+        let session = LiveSession.sample(localStream: stream)
+        stream.frame(first)
+        packets(18)
+        let shown = try await next()
+        try await finish(shown, heard: "Read", answer: "12")
+        packets(10, byte: 0)
+        let final = try await next()
+        session.toggleMicrophone()
+        #expect(session.working && session.heard.isEmpty && session.reply.isEmpty)
+        let cancelled = try await finish(final, heard: "Read the total", answer: "83")
+        #expect(!cancelled && !session.working && session.heard == "Read the total" && session.reply == "83")
+    }
+
+    @Test(arguments: [false, true])
+    func muteKeepsCompletedLocalReplies(typed: Bool) async throws {
+        defer { cleanUp() }
+        let session = LiveSession.sample(localStream: stream)
+        stream.frame(first)
+        if typed {
+            session.submit("Which tab?")
+        } else {
+            packets(3)
+            packets(10, byte: 0)
+        }
+        let current = try await next()
+        try await finish(current, heard: "Which tab?", answer: "Billing")
+        session.toggleMicrophone()
+        #expect(
+            session.muted && !session.working && session.heard == "Which tab?" && session.reply == "Billing")
+    }
+
     @Test func stopClearsContextEvenWhenTurnNumbersAreReused() async throws {
         defer { cleanUp() }
         stream.frame(first)
