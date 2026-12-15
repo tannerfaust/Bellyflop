@@ -143,6 +143,44 @@ struct LiveScreenTests {
         await #expect(throws: DesktopError.noFrame) { try await cache.liveJPEG() }
     }
 
+    @Test func lateIdleImageFailsAtTheChangedEndpointUntilTheNextPoll() async throws {
+        let clock = TestClock()
+        let live = FrameCache(softwareRenderer: true, clock: clock.now)
+        let task = FrameCache(softwareRenderer: true, clock: clock.now)
+        let original = CIImage(cvPixelBuffer: try pixels(320, 180))
+        let changed = CIImage(cvPixelBuffer: try pixels(320, 180, color: 0))
+            .cropped(to: CGRect(x: 160, y: 0, width: 160, height: 180))
+            .composited(over: original)
+        let start = Point(250, 500)
+        let end = Point(750, 500)
+
+        clock.advance(2)
+        let idle = try #require(live.beginRefresh())
+        #expect(idle.idle)
+        clock.advance(0.1)
+        live.signal(.complete)
+        live.finishRefresh(idle, picture: original)
+        let first = try #require(await live.liveJPEG())
+
+        // An independent task snapshot already sees the new right-hand target.
+        let check = try #require(task.beginRefresh(force: true))
+        task.finishRefresh(check, picture: changed)
+        let current = try #require(await task.read(jpeg: true, ocr: false).jpeg)
+        try TargetCheck.verifyLive([start], live: first, current: current)
+        #expect(throws: DesktopError.changed) {
+            try TargetCheck.verifyLive([start, end], live: first, current: current)
+        }
+
+        let next = try #require(live.beginRefresh())
+        #expect(!next.idle)
+        live.finishRefresh(idle, picture: original)
+        #expect(!live.available)
+        live.finishRefresh(next, picture: changed)
+        let latest = try #require(await live.liveJPEG())
+        try TargetCheck.verifyLive([start, end], live: latest, current: current)
+        #expect(live.beginRefresh() == nil)
+    }
+
     @Test func continuousActivityCoalescesWhileOnePictureIsPending() async throws {
         let clock = TestClock()
         let cache = FrameCache(clock: clock.now)
@@ -312,6 +350,19 @@ struct LiveScreenTests {
         await #expect(throws: DesktopError.recording) { try await screen.latest() }
         #expect(!source.active)
         #expect(source.starts == 3 && notices.isEmpty)
+    }
+
+    @Test @MainActor func streamFailureDuringReadDiscardsTheReturnedFrame() async throws {
+        let source = Source()
+        let screen = LiveScreenSource(feed: source, current: source.current)
+        defer { screen.stop() }
+        try await screen.start(on: source.target)
+        #expect(try await screen.latest() == Data([12]))
+
+        // The stream can fail after encoding, before the caller receives the bytes.
+        source.onRead = { [weak source] in source?.streamFailed = true }
+        await #expect(throws: DesktopError.noFrame) { try await screen.latest() }
+        #expect(!source.active)
     }
 
     @Test @MainActor func watchdogEndsAStalledSessionAndReportsExactlyOnce() async throws {
