@@ -156,7 +156,8 @@ struct PanelView: View {
                         HStack(spacing: 5) {
                             Image(systemName: destinations.isEmpty ? "desktopcomputer" : "network")
                             Text(verbatim: app.barModelLabel(destinations))
-                                .lineLimit(1).truncationMode(.middle)
+                                .lineLimit(destinations.isEmpty ? 1 : 2).truncationMode(.middle)
+                                .multilineTextAlignment(.trailing)
                         }.foregroundStyle(destinations.isEmpty ? scheme.detail : scheme.notice)
                     }.buttonStyle(.plain).help("Models and routing")
                 }
@@ -182,13 +183,10 @@ struct PanelView: View {
         .onChange(of: app.ordinaryBar) { _, ready in
             if ready { app.refreshBarHint() }
         }
-        .onChange(of: app.offeredEdit?.text) { _, _ in
-            guard !app.previewing, let edit = app.offeredEdit, !edit.undo,
-                NSWorkspace.shared.isVoiceOverEnabled
+        .onChange(of: app.editAnnouncement) { _, message in
+            guard !app.previewing, let message, NSWorkspace.shared.isVoiceOverEnabled
             else { return }
-            AccessibilityNotification.Announcement(
-                "Command Return to edit “\(edit.text)”. Return submits your original request."
-            ).post()
+            AccessibilityNotification.Announcement(message).post()
         }
         .onChange(of: app.findReview?.id) { _, _ in
             guard !app.previewing, let review = app.findReview, NSWorkspace.shared.isVoiceOverEnabled
@@ -209,7 +207,7 @@ struct PanelView: View {
                 if let edit = app.offeredEdit { editButton(edit) }
                 if let hint = app.draftHint {
                     Text(verbatim: hint.text)
-                        .lineLimit(2).truncationMode(.middle).help(hint.text)
+                        .lineLimit(app.localAlternative == nil ? 2 : 3).truncationMode(.middle).help(hint.text)
                         .fixedSize(horizontal: false, vertical: true)
                     if let recovery = hint.recovery, recovery != .models { recoveryButton(recovery) }
                 }
@@ -243,7 +241,8 @@ struct PanelView: View {
     }
 
     private func editButton(_ edit: DraftEdit) -> some View {
-        let label = edit.undo ? "Undo" : "Edit “\(edit.text)”"
+        let verb = app.localAlternative == nil ? "Edit" : "Use"
+        let label = edit.undo ? "Undo" : "\(verb) “\(edit.text)”"
         return Button {
             app.applyEdit(edit)
         } label: {
@@ -258,7 +257,10 @@ struct PanelView: View {
         }
         .buttonStyle(.plain).id(edit.id)
         .accessibilityLabel(edit.undo ? "Restore original draft" : label)
-        .accessibilityHint("Replaces your draft. Return submits it.")
+        .accessibilityHint(
+            edit.undo
+                ? "Restores your draft without sending." : "Fills the bar without sending. Return submits it."
+        )
         .help(edit.undo ? "Restore your original request" : "Edit “\(edit.text)” without sending it (⌘↩)")
     }
 

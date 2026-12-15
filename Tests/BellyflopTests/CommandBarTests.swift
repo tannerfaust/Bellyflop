@@ -12,9 +12,11 @@ import Testing
         var steps: [Action] = []
         var requests: [Request] = []
         var observations = 0
+        var screenReads = 0
         func clear() {}
         func observe(image: Bool, ocr: Bool) async throws -> Observation {
             observations += 1
+            if image || ocr { screenReads += 1 }
             return Observation(app: "Pad", pid: 43, displayID: 1)
         }
         func observeFindField(after scene: Observation) async throws -> Observation {
@@ -180,6 +182,7 @@ import Testing
     }
 
     @Test func guideAllowsPointersButCannotOfferControl() async throws {
+        app.installed = false
         let old = try await offer()
         app.preferences.mode = .guide
         app.applyEdit(old)
@@ -188,6 +191,8 @@ import Testing
             #expect(DraftPreview.read(input, mode: .guide, suggest: true)?.edit == nil)
         }
         let pointer = try await offer("Where is Save?")
+        app.submitDraft()
+        #expect(app.draftHint?.recovery == .access && app.offeredEdit == pointer)
         app.applyEdit(pointer)
         #expect(app.draft == "Point to Save")
         #expect(app.draftHint?.recovery == .access)
@@ -223,12 +228,16 @@ import Testing
     }
 
     @Test func callbacksCompositionAndLiveNeverOfferOrChangeText() async throws {
+        app.installed = false
         let edit = try await offer()
         app.hasMarkedText = { true }
         app.applyEdit(edit)
-        #expect(app.draft == "Move down a bit")
+        app.submitDraft()
+        #expect(app.draft == "Move down a bit" && app.runner.lastGoal.isEmpty)
         app.composing = true
         app.editDraft("Bring up Safari")
+        app.submit()
+        #expect(app.draft == "Bring up Safari" && app.runner.lastGoal.isEmpty)
         #expect(app.previewTask == nil && app.offeredEdit == nil)
         app.composing = false
         app.hasMarkedText = { false }
@@ -248,6 +257,9 @@ import Testing
         app.applyEdit(prior)
         #expect(app.offeredEdit == nil && app.draft == "Move down a bit")
         #expect(pad.observations == 0 && pad.requests.isEmpty)
+        app.onVoice(.final("Move down a bit"))
+        #expect(try await next() == .done("Ready"))
+        #expect(app.offeredEdit == nil && pad.steps.isEmpty && pad.requests.count == 1)
     }
 
     @Test func rapidEditsAndLongPastesDoNotLeaveStaleSuggestions() async throws {
@@ -338,8 +350,13 @@ import Testing
 
     @Test func knownMissingSetupStillPermitsBuiltIns() async throws {
         app.installed = false
+        app.preferences.sight = .vision
         let edit = try await offer()
         #expect(app.draftHint?.text == "Choose Edit, then Return. The original needs AI.")
+        app.submitDraft()
+        #expect(app.draftHint?.text.contains("scrolls down 540 px at the pointer") == true)
+        #expect(app.draftHint?.text.contains("screen center") == true)
+        #expect(pad.observations == 0 && app.runner.calls == 0)
         app.applyEdit(edit)
         #expect(app.draft == "Scroll down" && app.draftHint?.recovery == nil)
         #expect(pad.steps.isEmpty && pad.requests.isEmpty)
@@ -348,7 +365,147 @@ import Testing
             Issue.record("Expected direct scroll")
             return
         }
-        #expect(pad.steps == [.scroll(540, at: nil)] && pad.requests.isEmpty)
+        #expect(pad.steps == [.scroll(540, at: nil)] && pad.requests.isEmpty && pad.screenReads == 0)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func missingPlannerPreservesTheRequestUntilExplicitEdit(waitForHint: Bool, sendButton: Bool) async throws {
+        app.installed = false
+        let original = "  Bring up Safari  "
+        app.editDraft(original)
+        let pending = app.previewTask
+        if waitForHint { await pending?.value }
+        let displayed = app.offeredEdit
+        let start = ContinuousClock.now
+        if sendButton { app.submit() } else { app.submitDraft() }
+        print(
+            "No planner · waited \(waitForHint) · click \(sendButton) · submission \(start.duration(to: .now))")
+        #expect(app.draft == original && app.phase == .idle && app.runner.lastGoal.isEmpty)
+        let edit = try #require(app.offeredEdit)
+        #expect(edit.text == "Open Safari" && (displayed == nil || displayed == edit))
+        #expect(app.draftHint?.text == "⌘Return fills the bar first. Return opens Safari.")
+        #expect(app.editAnnouncement == "Command Return fills the bar with “Open Safari”. Return opens Safari.")
+        await pending?.value
+        app.submitDraft()
+        #expect(app.offeredEdit == edit && app.draft == original)
+        #expect(pad.observations == 0 && pad.requests.isEmpty && pad.steps.isEmpty)
+        app.applyEdit(edit)
+        #expect(app.draft == "Open Safari" && app.runner.lastGoal.isEmpty)
+        let undo = try #require(app.offeredEdit)
+        app.applyEdit(undo)
+        #expect(app.draft == original && pad.steps.isEmpty && pad.requests.isEmpty)
+        app.submitDraft()
+        app.applyEdit(edit)
+        #expect(app.draft == original)
+        app.applyEdit(try #require(app.offeredEdit))
+        app.submitDraft()
+        #expect(try await next() == .done("Open Safari"))
+        #expect(pad.steps == [.open("Safari")] && pad.requests.isEmpty)
+    }
+
+    @Test func findRetryClearsOnlyTheMissingTargetWarning() async throws {
+        app.installed = false
+        var checks = 0
+        app.currentTarget = {
+            checks += 1
+            return nil
+        }
+        app.editDraft("Find Café 42 on this page")
+        app.submitDraft()
+        #expect(app.draftHint?.text.contains("Review Find") == true)
+        app.applyEdit(try #require(app.offeredEdit))
+        #expect(checks == 0 && app.draft == "Search for Café 42")
+        app.submitDraft()
+        #expect(try await next() == .idle)
+        #expect(checks == 1 && !app.voiceIssue.isEmpty && pad.observations == 0)
+        app.currentTarget = { VoiceTarget(pid: 43, displayID: 1) }
+        app.submitDraft()
+        for step in [FindReview.Step.shortcut, .text] {
+            guard case .approval(let request) = try await next() else {
+                Issue.record("Expected Find review")
+                return
+            }
+            #expect(app.findReview?.step == step)
+            app.runner.approve(request)
+        }
+        #expect(try await next() == .done("Entered the search text."))
+        #expect(app.voiceIssue.isEmpty && pad.steps == [.key("cmd+f"), .type("Café 42")])
+        app.editDraft("Bring up Safari")
+        app.submitDraft()
+        #expect(app.offeredEdit?.text == "Open Safari" && pad.requests.isEmpty)
+        app.voiceIssue = "Voice unavailable"
+        app.editDraft("Type Hello")
+        app.submitDraft()
+        #expect(app.voiceIssue == "Voice unavailable")
+        app.runner.stop()
+    }
+
+    @Test func changedTargetAfterAcceptingFindCannotReachReview() async throws {
+        app.installed = false
+        app.editDraft("Find Café 42 on this page")
+        app.submitDraft()
+        app.applyEdit(try #require(app.offeredEdit))
+        app.currentTarget = { VoiceTarget(pid: 44, displayID: 1) }
+        app.submitDraft()
+        guard case .failed = try await next() else {
+            Issue.record("The pad still belongs to process 43")
+            return
+        }
+        #expect(pad.steps.isEmpty && pad.requests.isEmpty && app.findReview == nil)
+    }
+
+    @Test func restoredModelTakesTheOriginalEvenAfterAnOffer() async throws {
+        app.modelsRoute = app.preferences.planner
+        app.editDraft("Bring up Safari")
+        app.submitDraft()
+        let previous = try #require(app.offeredEdit)
+        app.modelList = [app.preferences.planner.model]
+        #expect(app.draftHint?.text == "Return asks Qwen 3.5 2B")
+        app.submitDraft()
+        app.applyEdit(previous)
+        #expect(try await next() == .done("Ready"))
+        #expect(pad.requests.first?.prompt.contains("Bring up Safari") == true && pad.steps.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func remotePermissionStaysWithTheChosenRole(classifier: Bool) async throws {
+        app.installed = false
+        if classifier {
+            app.preferences.classifier = Route(.openAI)
+            app.preferences.useClassifier = true
+        } else {
+            app.preferences.planner = Route(.openAI)
+        }
+        app.editDraft("Bring up Safari")
+        app.submitDraft()
+        if classifier {
+            #expect(app.draftHint?.text.contains("checks the action with api.openai.com") == true)
+            app.applyEdit(try #require(app.offeredEdit))
+            #expect(pad.observations == 0 && pad.requests.isEmpty)
+            app.submitDraft()
+        }
+        guard case .approval(let consent) = try await next() else {
+            Issue.record("Missing sharing consent")
+            return
+        }
+        #expect(consent.kind == .sharing && consent.title.contains("api.openai.com"))
+        #expect(pad.requests.isEmpty && pad.steps.isEmpty)
+        app.runner.approve(consent)
+        let result = try await next()
+        #expect(pad.requests.count == 1 && pad.requests.first?.review == classifier)
+        #expect(pad.steps.isEmpty)
+        if classifier {
+            guard case .approval(let action) = result else {
+                Issue.record("Missing action approval")
+                return
+            }
+            #expect(action.kind == .action && action.detail == "Open Safari")
+            app.runner.stop()
+            app.runner.approve(action)
+            #expect(app.phase == .idle && pad.steps.isEmpty)
+        } else {
+            #expect(result == .done("Ready") && pad.requests.first?.prompt.contains("Bring up Safari") == true)
+        }
     }
 
     @Test func failedShortcutOffersClickFallbackAndKeepsTheEdit() async {

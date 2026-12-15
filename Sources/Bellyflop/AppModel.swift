@@ -291,6 +291,9 @@ enum Page: String, CaseIterable, Identifiable {
             live.submit(goal)
             return
         }
+        guard input != nil || (!composing && !hasMarkedText()) else { return }
+        let command = Command.parse(goal)
+        if input == nil, speechTurn != .active, command == .model, offerLocalEdit() { return }
         guide.finish()
         if input == nil {
             draft = ""
@@ -305,14 +308,16 @@ enum Page: String, CaseIterable, Identifiable {
         lastRequest = goal
         inference.config = preferences
         var target: VoiceTarget?
-        if Command.parse(goal).needsKeyboardTarget && preferences.mode != .guide {
+        if command.needsKeyboardTarget && preferences.mode != .guide {
+            let missingTarget = "Select the destination field, then resend the request."
             target = currentTarget()
             guard target != nil else {
                 runner.stop()
                 if draft.isEmpty { draft = goal }
-                voiceIssue = "Select the destination field, then resend the request."
+                voiceIssue = missingTarget
                 return
             }
+            if voiceIssue == missingTarget { voiceIssue = "" }
         }
         runner.submit(
             goal, settings: preferences.settings, earlier: preferences.canSampleSpeech ? earlier : nil,

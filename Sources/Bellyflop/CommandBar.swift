@@ -13,6 +13,8 @@ struct DraftEdit: Equatable, Sendable {
 struct DraftPreview: Sendable {
     let command: Command
     var edit: DraftEdit?
+    /// After Return on an unavailable planner, explain what the edit would do.
+    var alternative: Command?
 
     /// No model, editor, credentials, screenshots or application lookups.
     /// Keep the grammar on the same trimmed input that submit() will use.
@@ -118,7 +120,10 @@ extension AppModel {
     func withdrawEdit() {
         previewTask?.cancel()
         previewTask = nil
-        if preview?.edit != nil { preview?.edit = nil }
+        if preview?.edit != nil {
+            preview?.edit = nil
+            preview?.alternative = nil
+        }
     }
 
     /// Only the ordinary text field supplies candidates. Never classify a
@@ -157,6 +162,40 @@ extension AppModel {
         -> DraftPreview?
     {
         .read(text, mode: mode, suggest: suggest)
+    }
+
+    /// Return and Send may arrive before the debounce finishes. Reuse a
+    /// visible button, or compute the same bounded edit now. Never apply it.
+    func offerLocalEdit() -> Bool {
+        guard ordinaryBar, draft.utf8.prefix(161).count <= 160, needsSetup(preferences.planner)
+        else { return false }
+        if offeredEdit == nil {
+            guard let value = DraftPreview.read(draft, mode: preferences.mode, suggest: true),
+                value.edit != nil
+            else { return false }
+            withdrawEdit()
+            preview = value
+        }
+        guard let edit = offeredEdit, !edit.undo else { return false }
+        if preview?.alternative == nil { preview?.alternative = Command.parse(edit.text) }
+        return true
+    }
+
+    var localAlternative: Command? {
+        guard let action = preview?.alternative, offeredEdit != nil, needsSetup(preferences.planner)
+        else { return nil }
+        return action
+    }
+
+    var editAnnouncement: String? {
+        guard let edit = offeredEdit, !edit.undo else { return nil }
+        if let action = localAlternative {
+            return "Command Return fills the bar with “\(edit.text)”. " + commandHint(action).text
+        }
+        let original =
+            needsSetup(preferences.planner)
+            ? "Your original request needs AI." : "Return submits your original request."
+        return "Command Return to edit “\(edit.text)”. " + original
     }
 
     func applyEdit(_ edit: DraftEdit) {
@@ -229,6 +268,14 @@ extension AppModel {
             return BarHint(text: "Select the field, then return with " + shortcut + " to add text.")
         }
         if text == "search for" { return BarHint(text: "Add the words to find in the current app.") }
+        if let action = localAlternative {
+            let hint = commandHint(action)
+            return BarHint(text: "⌘Return fills the bar first. " + hint.text, recovery: hint.recovery)
+        }
+        return commandHint(command, text: text)
+    }
+
+    private func commandHint(_ command: Command, text: String = "") -> BarHint {
         if let hint = requirement(for: command) { return hint }
         if command.controlsApp && preferences.useClassifier {
             return modelHint(preferences.classifier, classifier: true)
@@ -265,7 +312,11 @@ extension AppModel {
                     ? "Review Find, then the search text." : "Opens Find, then asks before typing.")
         case .act(.open(let name)): return BarHint(text: "Return opens \(name).")
         case .act(.scroll(let delta, _)):
-            return BarHint(text: "Return scrolls \(delta < 0 ? "up" : "down") at the pointer.")
+            let direction = delta < 0 ? "up" : "down"
+            return BarHint(
+                text:
+                    "Return scrolls \(direction) \(delta.magnitude) px at the pointer. Over the bar, it uses screen center."
+            )
         case .act(let action) where Policy.decision(action, mode: preferences.mode, direct: true) == .review:
             return BarHint(text: "Return opens a review before this action.")
         case .act, .edit: return BarHint(text: "Built-in command · No model needed")
