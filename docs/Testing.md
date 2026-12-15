@@ -39,10 +39,10 @@ The 15 December 2026 run used an M2 Pro Mac with 16 GB, macOS 27.0.1, Xcode 27.2
 
 | Path | Observation |
 | --- | --- |
-| Swift Testing | 215 checks across separate runs including opt-ins. Flight 69, Desktop 40, Voice 40, Providers 27 and app 39. The first 209 ran together. Two model checks, one acoustic test and three Live field tests ran separately. |
+| Swift Testing | 218 checks across separate runs including opt-ins. Flight 69, Desktop 43, Voice 40, Providers 27 and app 39. The first 212 ran together in debug and optimized builds. Two model checks, one acoustic test and three Live field tests ran separately. |
 | Local model | Four combinations of two audio questions and two images returned the matching color or number. A 7.92 s replay produced four early updates. The final answer used the changed number, 83. |
 | Physical microphone | A speaker played a question about a blue button. The mic supplied 53 full 60 ms packets. The local model recognized the question and answered blue. |
-| Desktop control | The separate pad received the exact Unicode string, a left keypress, a scroll, a drag and a click. A stale red frame failed validation after the marker turned green. Idle frames and capture shutdown were checked. |
+| Desktop control | The separate pad received the exact Unicode string, a left keypress, a scroll, a drag and a click. A stale red frame failed validation after the marker turned green. Idle frames and capture shutdown were checked. After a repeat missed a color change, an idle refresh was added. With the stream deliberately frozen after the first JPEG, the new path recovered the green marker and rejected the prior red target. |
 | Spoken edit | A live spoken instruction produced one typing proposal. The test approved only a matching request for the literal word `hello` in the pinned pad. The pad confirmed receipt. |
 | Silent observation | Guide started muted. It identified the change to 83 on the real display without a typed or spoken question. |
 | Live voice and display | The pad changed from 61 to 83 during speech. The app returned an update before the voice stopped, then answered 83. A typed question while muted, microphone resume and double Escape were checked. |

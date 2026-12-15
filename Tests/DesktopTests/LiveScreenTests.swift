@@ -3,6 +3,7 @@ import Flight
 import ImageIO
 import ScreenCaptureKit
 import Testing
+import os
 
 @testable import Desktop
 
@@ -72,6 +73,70 @@ struct LiveScreenTests {
         cache.accept(.complete, image: frame)
         let recovered = try decode(await cache.liveJPEG())
         #expect(recovered.width == 240 && recovered.height == 120)
+    }
+
+    private struct TestClock: Sendable {
+        private let value = OSAllocatedUnfairLock(initialState: 0.0)
+        func now() -> TimeInterval { value.withLock { $0 } }
+        func advance(_ seconds: TimeInterval) { value.withLock { $0 += seconds } }
+    }
+
+    @Test func idleRefreshRecoversAMissedChangeWithoutResendingIdenticalPixels() async throws {
+        let clock = TestClock()
+        let cache = FrameCache(clock: clock.now)
+        let white = try pixels(896, 504)
+        let blue = try pixels(896, 504, color: 0)
+        cache.accept(.complete, image: white)
+        clock.advance(2.1)
+        #expect(cache.beginRefresh() == nil)
+        let before = try #require(await cache.liveJPEG())
+        cache.accept(.idle, image: nil)
+        let request = try #require(cache.beginRefresh())
+        #expect(cache.beginRefresh() == nil)
+        cache.finishRefresh(request, image: blue)
+        let after = try #require(await cache.liveJPEG())
+        #expect(before != after)
+        #expect(cache.beginRefresh() == nil)
+        clock.advance(2)
+        cache.finishRefresh(try #require(cache.beginRefresh()), image: blue)
+        #expect(try await cache.liveJPEG() == nil)
+        clock.advance(0.2)
+        cache.accept(.complete, image: blue)
+        #expect(try await cache.liveJPEG() == nil)
+    }
+
+    @Test func idleRefreshCannotReplaceANewerFrameOrReviveStoppedCapture() async throws {
+        let clock = TestClock()
+        let white = try pixels(240, 180)
+        let blue = try pixels(256, 144, color: 0)
+        let cache = FrameCache(clock: clock.now)
+        clock.advance(2)
+        let request = try #require(cache.beginRefresh())
+        clock.advance(0.1)
+        cache.accept(.complete, image: blue)
+        cache.finishRefresh(request, image: white)
+        #expect(try decode(await cache.liveJPEG()).width == 256)
+        clock.advance(2.1)
+        let pending = try #require(cache.beginRefresh())
+        cache.invalidate()
+        cache.finishRefresh(pending, image: blue)
+        #expect(!cache.available && cache.beginRefresh() == nil)
+        await #expect(throws: DesktopError.noFrame) { try await cache.liveJPEG() }
+    }
+
+    @Test func failedOrStalledRefreshEndsCapture() async throws {
+        let clock = TestClock()
+        let cache = FrameCache(clock: clock.now)
+        let overdue = FrameCache(clock: clock.now)
+        clock.advance(2)
+        let request = try #require(cache.beginRefresh())
+        cache.finishRefresh(request, image: nil)
+        #expect(cache.invalidated)
+        await #expect(throws: DesktopError.noFrame) { try await cache.liveJPEG() }
+        _ = try #require(overdue.beginRefresh())
+        clock.advance(3)
+        #expect(overdue.invalidated)
+        await #expect(throws: DesktopError.noFrame) { try await overdue.liveJPEG() }
     }
 
     @Test func terminalFrameStatusesClearCurrentAndQueuedContent() async throws {

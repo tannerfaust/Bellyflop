@@ -78,11 +78,27 @@ final class ScreenFeed: LiveFrameFeed {
     func latestLive() async throws -> Data? {
         guard live, let source, display != nil else { throw DesktopError.inactive }
         guard excluded == Self.protectedProcesses() else { throw DesktopError.stale }
+        refreshIfIdle(source)
         let data = try await source.liveJPEG()
         try Task.checkCancellation()
         guard source === self.source else { throw CancellationError() }
         guard excluded == Self.protectedProcesses() else { throw DesktopError.stale }
         return data
+    }
+
+    /// Queue one asynchronous check without blocking Live polling or Stop.
+    /// The reply passes through the same scope, age and duplicate checks.
+    private func refreshIfIdle(_ source: FrameCache) {
+        guard let capture, let request = source.beginRefresh() else { return }
+        SCScreenshotManager.captureSampleBuffer(
+            contentFilter: capture.filter, configuration: capture.config
+        ) { [weak source] sample, error in
+            let valid = error == nil && sample?.isValid == true && sample?.dataReadiness == .ready
+            #if FIELD_DIAGNOSTICS
+                print("Field idle refresh. Received valid sample: \(valid).")
+            #endif
+            source?.finishRefresh(request, image: valid ? sample?.imageBuffer : nil)
+        }
     }
 
     /// A fresh first frame checks a target even when the original stream
@@ -165,7 +181,7 @@ final class ScreenFeed: LiveFrameFeed {
             guard token == generation else { throw CancellationError() }
             guard protected == Self.protectedProcesses() else { throw DesktopError.stale }
             excluded = protected
-            if !live { capture = (filter, config) }
+            capture = (filter, config)
             display = screen
         } catch {
             // stop() may have raced the asynchronous start.
@@ -318,8 +334,14 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var timestamp = -Double.infinity
     private var lastJPEG: SHA256.Digest?
     private var stopped = false
+    private var lastRefresh: TimeInterval
+    private var refreshing = false
     private let context: CIContext
-    init(softwareRenderer: Bool = false) {
+    private let clock: @Sendable () -> TimeInterval
+
+    init(softwareRenderer: Bool = false, clock: @escaping @Sendable () -> TimeInterval = { FrameCache.now }) {
+        self.clock = clock
+        lastRefresh = clock()
         var options: [CIContextOption: Any] = [.cacheIntermediates: false]
         if softwareRenderer { options[.useSoftwareRenderer] = true }
         context = CIContext(options: options)
@@ -327,7 +349,41 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     }
 
     var available: Bool { lock.withLock { !stopped && latest != nil } }
-    var invalidated: Bool { lock.withLock { stopped } }
+    var invalidated: Bool { lock.withLock { stopped || timedOut } }
+
+    // The session watchdog also checks this while the provider is busy.
+    private var timedOut: Bool { refreshing && clock() - lastRefresh > 2.5 }
+
+    /// A lost update on an otherwise still desktop can leave a stream idle
+    /// indefinitely. Permit one filtered refresh only after two quiet seconds.
+    func beginRefresh() -> TimeInterval? {
+        lock.withLock {
+            let now = clock()
+            guard !stopped, !refreshing, latest == nil, now >= max(timestamp, lastRefresh) + 2 else {
+                return nil
+            }
+            refreshing = true
+            lastRefresh = now
+            return now
+        }
+    }
+
+    func finishRefresh(_ request: TimeInterval, image: CVPixelBuffer?) {
+        lock.withLock {
+            guard !stopped, refreshing, request == lastRefresh else { return }
+            defer { refreshing = false }
+            // A more recent stream frame always wins, even if consumed already.
+            guard timestamp < request else { return }
+            guard !timedOut, let image else {
+                stopped = true
+                latest = nil
+                lastJPEG = nil
+                return
+            }
+            latest = image
+            timestamp = request
+        }
+    }
 
     func invalidate() {
         lock.withLock {
@@ -345,6 +401,14 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
                 as? [[SCStreamFrameInfo: Any]],
             let raw = info.first?[.status] as? Int, let status = SCFrameStatus(rawValue: raw)
         else { return }
+        #if FIELD_DIAGNOSTICS
+            // Only the standalone field binary can simulate a stuck stream.
+            if status == .complete, ProcessInfo.processInfo.environment["BELLYFLOP_FIELD_FREEZE"] == "1",
+                lock.withLock({ lastJPEG != nil })
+            {
+                return
+            }
+        #endif
         let ticks = info.first?[.displayTime] as? UInt64
         let presented = ticks.flatMap { $0 == 0 ? nil : CMClockMakeHostTimeFromSystemUnits($0).seconds }
         accept(status, image: sample.imageBuffer, at: presented)
@@ -355,7 +419,7 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     func accept(_ status: SCFrameStatus, image: CVPixelBuffer?, at time: TimeInterval? = nil) {
         switch status {
         case .complete:
-            let now = Self.now
+            let now = clock()
             let presented = time ?? now
             lock.withLock {
                 guard !stopped, presented.isFinite, presented > timestamp, presented <= now + 0.1
@@ -381,11 +445,11 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     func liveJPEG() async throws -> Data? {
         try Task.checkCancellation()
         let (buffer, time) = try lock.withLock {
-            guard !stopped else { throw DesktopError.noFrame }
+            guard !stopped, !timedOut else { throw DesktopError.noFrame }
             defer { latest = nil }
             return (latest, timestamp)
         }
-        guard let buffer, Self.now - time <= 2.5 else { return nil }
+        guard let buffer, clock() - time <= 2.5 else { return nil }
         var image = CIImage(cvPixelBuffer: buffer)
         let size = Self.liveSize(image.extent.size)
         if image.extent.size != size {
@@ -401,7 +465,7 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         try Task.checkCancellation()
         return try lock.withLock {
             guard !stopped else { throw DesktopError.noFrame }
-            guard timestamp == time, Self.now - time <= 2.5, digest != lastJPEG else { return nil }
+            guard timestamp == time, clock() - time <= 2.5, digest != lastJPEG else { return nil }
             lastJPEG = digest
             return data
         }
