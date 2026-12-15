@@ -325,7 +325,8 @@ public enum Policy {
             if settings.sight == .off && action.target != nil {
                 throw FlightError.message("Turn on Text or Vision before the model targets a screen position.")
             }
-            if settings.mode != .guide { try plan.checkNext(action) }
+            let label = action.target.map { LabelMap(frame.text).nearest($0) } ?? ""
+            if settings.mode != .guide { try plan.checkNext(action, near: label) }
             repeats = action == previous ? repeats + 1 : 0
             guard repeats < 2, !(action == lastInput && needsSingleUse(action)) else {
                 throw FlightError.message(
@@ -344,7 +345,6 @@ public enum Policy {
                 try await Task.sleep(
                     for: .milliseconds(settings.pace == .fast ? 160 : settings.pace == .balanced ? 360 : 760))
             }
-            let label = action.target.map { LabelMap(frame.text).nearest($0) } ?? ""
             plan.didPerform(action, near: label)
             steps.append(
                 "Performed: " + action.summary + (label.isEmpty ? "" : " (screen label: " + label + ")"))

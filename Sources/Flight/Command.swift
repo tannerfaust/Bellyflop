@@ -110,9 +110,13 @@ public enum Command: Equatable, Sendable {
     case edit(MarkEdit)
     case read, model, stop
 
-    public static func parse(_ input: String) -> Command {
+    static func instruction(_ input: String) -> String {
         let trimmed = input.trimmed
-        let raw = trimmed.lowercased().hasPrefix("please ") ? String(trimmed.dropFirst(7)).trimmed : trimmed
+        return trimmed.lowercased().hasPrefix("please ") ? String(trimmed.dropFirst(7)).trimmed : trimmed
+    }
+
+    public static func parse(_ input: String) -> Command {
+        let raw = instruction(input)
         let s = raw.folded
         if ["stop", "stop now", "cancel", "bellyflop stop", "стоп"].contains(s) { return .stop }
         if ["clear", "clear marks", "clear drawings", "clear annotations", "clear the screen", "clear notes"]

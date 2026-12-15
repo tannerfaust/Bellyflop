@@ -15,14 +15,18 @@ struct Instructions {
         guard !text.contains("\""), !text.contains("“"),
             !["if ", "unless ", "until ", "type ", "note "].contains(where: { text.folded.hasPrefix($0) })
         else { return }
-        let clauses = text.replacingOccurrences(
+        let verbs = ["select", "click", "choose", "open", "launch", "press"]
+        let steps = Command.instruction(text).replacingOccurrences(
             of: #"(?i),?\s+(?:and\s+)?then\s+"#,
+            with: "\n", options: .regularExpression)
+        guard steps.contains("\n") else { return }
+        let clauses = steps.replacingOccurrences(
+            of: #"(?i)\.\s+(?=(?:\#(verbs.joined(separator: "|"))) )"#,
             with: "\n", options: .regularExpression
-        ).split(separator: "\n").map { String($0).trimmed }
-        let verbs = ["select ", "click ", "choose ", "open ", "launch ", "press "]
+        ).split(separator: "\n").map { Command.instruction(String($0)) }
         guard (2...6).contains(clauses.count),
             clauses.allSatisfy({ clause in
-                verbs.contains(where: { clause.folded.hasPrefix($0) })
+                verbs.contains(where: { clause.folded.hasPrefix($0 + " ") })
             })
         else { return }
         ordered = true
@@ -42,41 +46,53 @@ struct Instructions {
 
     /// A clarification is valid at any stage. An annotation would end the
     /// turn without completing the requested inputs.
-    func checkNext(_ action: Action) throws {
+    func checkNext(_ action: Action, near label: String = "") throws {
         guard ordered else { return }
         switch action {
         case .ask, .wait: return
         case .answer where remaining.isEmpty: return
         default:
-            guard !remaining.isEmpty else {
+            guard let next = remaining.first else {
                 throw FlightError.message("All requested steps ran. Check the result before more input.")
             }
             guard action.controlsMac else {
                 throw FlightError.message("The model stopped before completing the requested sequence.")
             }
+            // Allow navigation to reveal a control, but reject an identified
+            // later step before it can reach the classifier or a review card.
+            if !matches(next, action, label),
+                remaining.dropFirst().contains(where: { matches($0, action, label) })
+            {
+                throw FlightError.message("The model proposed a step out of order. Check the current screen.")
+            }
         }
     }
 
     mutating func didPerform(_ action: Action, near label: String) {
-        guard ordered, let clause = remaining.first else { return }
-        // Keep a follow-up sentence for the planner, outside the control name.
-        let step = clause.components(separatedBy: ". ")[0]
-        let words = step.split(separator: " ", maxSplits: 1)
-        guard words.count == 2 else { return }
-        let subject = String(words[1]).folded
-        let value: String
-        switch (String(words[0]).folded, action) {
-        case ("click", .click(_, 1, false)), ("choose", .click(_, 1, false)), ("select", .click(_, 1, false)):
-            value = label.folded
-        case ("open", .open(let name)), ("launch", .open(let name)): value = name.folded
-        case ("press", .key):
-            if Command.parse(step) == .act(action) { remaining.removeFirst() }
-            return
-        default: return
-        }
-        guard !value.isEmpty else { return }
-        if [value, "the " + value, value + " button", "the " + value + " button"].contains(subject) {
+        if ordered, let clause = remaining.first, matches(clause, action, label) {
             remaining.removeFirst()
+        }
+    }
+
+    private func matches(_ clause: String, _ action: Action, _ label: String) -> Bool {
+        // A reporting condition such as Practice’s “Once …, answer Done”
+        // stays in the prompt but is outside the name of the control.
+        let step = clause.replacingOccurrences(
+            of: #"(?i)\.\s+once\s+[^,]+,\s+(?:answer|report|confirm)\s+.*$"#,
+            with: "", options: .regularExpression)
+        let words = step.split(separator: " ", maxSplits: 1)
+        guard words.count == 2 else { return false }
+        let subject = String(words[1]).folded
+        let verb = String(words[0]).folded
+        switch action {
+        case .click(_, 1, false) where ["click", "choose", "select"].contains(verb):
+            let value = label.folded
+            return !value.isEmpty
+                && [value, "the " + value, value + " button", "the " + value + " button"].contains(subject)
+        case .open(let name) where verb == "open" || verb == "launch":
+            return [name.folded, "the " + name.folded].contains(subject)
+        case .key where verb == "press": return Command.parse(step) == .act(action)
+        default: return false
         }
     }
 }

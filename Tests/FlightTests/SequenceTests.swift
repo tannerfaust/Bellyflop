@@ -26,6 +26,30 @@ struct SequenceTests {
         #expect(!f.runner.history.contains { $0.contains("Saved as PDF") })
     }
 
+    @Test func politeRequestStillRejectsAnEarlyAnswer() async throws {
+        let f = FlightFixture([success])
+        #expect(try await f.failure("Please select PDF, then click Save").contains("stopped"))
+        #expect(f.mac.actions.isEmpty)
+    }
+
+    @Test func aLaterNamedTargetCannotJumpTheQueue() async throws {
+        let f = FlightFixture([save])
+        f.settings.sight = .text
+        f.mac.labels = "[120,320] PDF\n[500,800] Save"
+        defer { f.runner.stop() }
+        #expect(try await f.failure("Select PDF, then click Save").contains("order"))
+        #expect(f.mac.actions.isEmpty && f.yielded == 0)
+    }
+
+    @Test func fullStopsInLabelsAndAdditionalSteps() {
+        var plan = Instructions("Select Dr. Smith, then click Save. Press Return.")
+        plan.didPerform(.click(Point(50, 50), count: 1, right: false), near: "Dr. Smith")
+        plan.didPerform(.click(Point(80, 80), count: 1, right: false), near: "Save")
+        #expect(plan.remaining == ["Press Return."])
+        plan.didPerform(.key("return"), near: "")
+        #expect(plan.remaining.isEmpty)
+    }
+
     @Test func canCheckTheResultAfterBothInputs() async throws {
         let f = FlightFixture([select, save, success])
         f.settings.sight = .text
