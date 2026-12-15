@@ -64,6 +64,6 @@ The app keeps session context in memory. **New session** clears the transcript, 
 
 Bellyflop uses a local display stream during screen tasks. Models receive selected frames, OCR and transcripts. This differs from Skydive’s continuous audiovisual inference. The assistant never has a shell tool. Desktop automation carries risk, including misleading screen content, focus changes and partially completed operations. There is no automatic rollback or guarantee of accuracy.
 
-Read the [reference research](docs/Skydive.md), [model measurements](docs/Providers.md), [architecture](docs/Architecture.md), [test record](docs/Testing.md) and [contribution guide](CONTRIBUTING.md).
+Read the [reference research](docs/Skydive.md), [model measurements](docs/Providers.md), [architecture](docs/Architecture.md), [experiments](docs/experiments/README.md), [test record](docs/Testing.md) and [contribution guide](CONTRIBUTING.md).
 
 [MIT license](LICENSE) · [Third-party notices](docs/Notices.md). Independent project, unaffiliated with OpenAI.
