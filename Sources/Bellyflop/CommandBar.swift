@@ -4,17 +4,28 @@ import Providers
 
 /// A button belongs to one edit of the field. Deleting and retyping the same
 /// words must not make an old button valid again.
-struct DraftEdit: Equatable, Sendable {
+struct DraftEdit: Identifiable, Equatable, Sendable {
     let id = UUID()
     let text: String
     var undo = false
+    var starter: AppModel.Starter?
+
+    /// Only filling a field continues a starter. Never revive an old button
+    /// after text changes or an input method commits marked text.
+    func continuingUndo(for draft: String) -> DraftEdit? {
+        guard undo, let starter, starter == .type || starter == .find, draft.hasPrefix(starter.draft)
+        else { return nil }
+        return DraftEdit(text: text, undo: true, starter: starter)
+    }
 }
 
 struct DraftPreview: Sendable {
-    let command: Command
+    /// Undo can be ready while the edited field is still being parsed.
+    let command: Command?
     var edit: DraftEdit?
     /// After Return on an unavailable planner, explain what the edit would do.
     var alternative: Command?
+    var choices: [DraftEdit] = []
 
     /// No model, editor, credentials, screenshots or application lookups.
     /// Keep the grammar on the same trimmed input that submit() will use.
@@ -100,14 +111,24 @@ extension AppModel {
         return nil
     }
 
-    var ordinaryBar: Bool {
-        !phase.active && phase != .paused && live == nil && !confirmingLive
+    private var ordinaryInput: Bool {
+        live == nil && !confirmingLive
             && !listening && !starting && transcript.isEmpty && voiceIssue.isEmpty && !composing
     }
+
+    var ordinaryBar: Bool { !phase.active && phase != .paused && ordinaryInput }
 
     var offeredEdit: DraftEdit? {
         guard ordinaryBar, let edit = preview?.edit, !hasMarkedText() else { return nil }
         return edit
+    }
+
+    /// No default selection. In particular, Command-Return never picks a starter.
+    var builtIns: [DraftEdit] {
+        guard let choices = preview?.choices, !choices.isEmpty, ordinaryBar, !hasMarkedText(),
+            needsSetup(preferences.planner)
+        else { return [] }
+        return choices
     }
 
     var showsPreviousResult: Bool {
@@ -124,35 +145,42 @@ extension AppModel {
             preview?.edit = nil
             preview?.alternative = nil
         }
+        if preview?.choices.isEmpty == false { preview?.choices = [] }
     }
 
     /// Only the ordinary text field supplies candidates. Never classify a
     /// transcript, partial speech, Live input or a model reply here.
     func editDraft(_ text: String) {
         guard !draft.utf8.elementsEqual(text.utf8) else { return }
+        if voiceIssue == Self.missingTarget { voiceIssue = "" }
+        let previous = preview?.edit
         draft = text
-        requestPreview()
+        requestPreview(preserving: previous)
     }
 
     /// Closing the bar cancels pending work. When the user returns, restore
     /// the routing hint without reviving a withdrawn suggestion.
     func refreshBarHint() {
-        guard ordinaryBar, !draft.isEmpty, preview == nil, previewTask == nil else { return }
+        guard ordinaryBar, !draft.isEmpty, preview?.command == nil, previewTask == nil else { return }
         requestPreview(suggest: false)
     }
 
-    func requestPreview(suggest: Bool = true) {
+    func requestPreview(suggest: Bool = true, preserving previous: DraftEdit? = nil) {
         let text = draft
+        let undo = (previous ?? preview?.edit)?.continuingUndo(for: text)
         withdrawEdit()
-        guard ordinaryBar, !text.isEmpty, text.utf8.prefix(8001).count <= 8000 else { return }
+        guard !text.isEmpty, text.utf8.prefix(8001).count <= 8000 else { return }
+        if let undo { preview = DraftPreview(command: nil, edit: undo) }
+        guard ordinaryBar, !hasMarkedText() else { return }
         let mode = preferences.mode
         previewTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
             guard !Task.isCancelled else { return }
-            let value = await Self.analyzeDraft(text, mode: mode, suggest: suggest)
+            var value = await Self.analyzeDraft(text, mode: mode, suggest: suggest && undo == nil)
             guard !Task.isCancelled, let self, ordinaryBar, preferences.mode == mode,
                 draft.utf8.elementsEqual(text.utf8)
             else { return }
+            if let undo { value?.edit = undo }
             preview = value
             previewTask = nil
         }
@@ -166,18 +194,35 @@ extension AppModel {
 
     /// Return and Send may arrive before the debounce finishes. Reuse a
     /// visible button, or compute the same bounded edit now. Never apply it.
-    func offerLocalEdit() -> Bool {
-        guard ordinaryBar, draft.utf8.prefix(161).count <= 160, needsSetup(preferences.planner)
-        else { return false }
-        if offeredEdit == nil {
-            guard let value = DraftPreview.read(draft, mode: preferences.mode, suggest: true),
-                value.edit != nil
-            else { return false }
-            withdrawEdit()
-            preview = value
+    func offerLocalEdit(for command: Command) -> Bool {
+        switch command {
+        case .model, .watchUntil: break
+        default: return false
         }
-        guard let edit = offeredEdit, !edit.undo else { return false }
-        if preview?.alternative == nil { preview?.alternative = Command.parse(edit.text) }
+        guard ordinaryInput, pendingBudget == nil, needsSetup(preferences.planner) else { return false }
+        // A typed correction supersedes the previous step even when the new
+        // request stays in the bar and never reaches Runner.submit.
+        if phase.active || phase == .paused { runner.stop() }
+        if draft.utf8.count > 8000 || preview?.choices.isEmpty == false { return true }
+        let prior = offeredEdit
+        if let prior, !prior.undo {
+            if preview?.alternative == nil { preview?.alternative = Command.parse(prior.text) }
+            return true
+        }
+        withdrawEdit()
+        if command == .model, prior == nil, draft.utf8.count <= 160,
+            var value = DraftPreview.read(draft, mode: preferences.mode, suggest: true), let edit = value.edit
+        {
+            value.alternative = Command.parse(edit.text)
+            preview = value
+            return true
+        }
+        // An ambiguous Find phrase may still have an Undo back to the request.
+        let starters: [Starter] =
+            preferences.mode == .guide
+            ? [.read, .calculate, .help] : Starter.initial + [.scroll, .read]
+        preview = DraftPreview(
+            command: command, edit: prior, choices: starters.map { DraftEdit(text: $0.draft, starter: $0) })
         return true
     }
 
@@ -188,6 +233,7 @@ extension AppModel {
     }
 
     var editAnnouncement: String? {
+        if !builtIns.isEmpty { return draftHint?.text }
         guard let edit = offeredEdit, !edit.undo else { return nil }
         if let action = localAlternative {
             return "Command Return fills the bar with “\(edit.text)”. " + commandHint(action).text
@@ -199,11 +245,15 @@ extension AppModel {
     }
 
     func applyEdit(_ edit: DraftEdit) {
-        guard offeredEdit == edit else { return }
+        guard offeredEdit == edit || builtIns.contains(edit) else { return }
         let before = draft
         draft = edit.text
         preview = .read(draft, mode: preferences.mode, suggest: false)
-        if !edit.undo { preview?.edit = DraftEdit(text: before, undo: true) }
+        if !edit.undo {
+            preview?.edit = DraftEdit(text: before, undo: true, starter: edit.starter)
+        } else if edit.starter != nil, let command = preview?.command {
+            _ = offerLocalEdit(for: command)
+        }
         focus()
     }
 
@@ -235,9 +285,9 @@ extension AppModel {
         if needsSetup(route) {
             if classifier { return BarHint(text: "Action checks need a model.", recovery: .classifier) }
             return BarHint(
-                text: offeredEdit == nil
-                    ? "Set up AI below or type Help for built-in commands."
-                    : "Choose Edit, then Return. The original needs AI.",
+                text: offeredEdit?.undo == false
+                    ? "Choose Edit, then Return. The original needs AI."
+                    : "Press Return to see built-in commands. Your text stays here.",
                 recovery: .models)
         }
         let name = route.connection == .managed ? route.barName : route.host
@@ -254,6 +304,8 @@ extension AppModel {
         return nil
     }
 
+    private static let literalFind = "For this phrase, press ⌘F in the app and enter the words."
+
     var draftHint: BarHint? {
         guard ordinaryBar, !draft.isEmpty else { return nil }
         guard draft.utf8.prefix(8001).count <= 8000 else {
@@ -261,6 +313,10 @@ extension AppModel {
         }
         guard let command = preview?.command else { return nil }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !builtIns.isEmpty {
+            let next = text.hasPrefix("search for ") ? Self.literalFind : "Choose a built-in command to edit."
+            return BarHint(text: "Nothing sent. " + next, recovery: .models)
+        }
         if text == "type" || text == "type:" {
             guard let shortcut = registeredShortcut else {
                 return BarHint(text: "Select the destination field, then click in this bar to add text.")
@@ -289,6 +345,10 @@ extension AppModel {
                     recovery: hint.recovery)
             }
             if text.hasPrefix("search for ") {
+                if hint.recovery == .models {
+                    return BarHint(
+                        text: Self.literalFind + " Return shows built-in commands.", recovery: .models)
+                }
                 return BarHint(
                     text: hint.text
                         + " · For a literal search, press ⌘F in the app, then use Type with your text.",

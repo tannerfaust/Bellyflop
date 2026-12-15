@@ -74,7 +74,8 @@ enum Page: String, CaseIterable, Identifiable {
     @ObservationIgnored var previewTask: Task<Void, Never>?
     @ObservationIgnored var hasMarkedText: () -> Bool = { false }
     var composing = false {
-        didSet { if composing { withdrawEdit() } }
+        // Hide all actions during composition but retain a starter's original text.
+        didSet { if composing { requestPreview() } }
     }
     var transcript = ""
     var live: LiveSession? {
@@ -109,6 +110,7 @@ enum Page: String, CaseIterable, Identifiable {
     var focusID = 0
     var hotkeyIssue = ""
     static let missingWhisper = "Choose or install a Whisper model in Controls first."
+    static let missingTarget = "Select the destination field, then resend the request."
     var voiceIssue = ""
     var lastRequest = ""
     var canResume = false
@@ -216,16 +218,22 @@ enum Page: String, CaseIterable, Identifiable {
         Command.isStopPhrase(text) || ((confirmingLive || live != nil) && LiveSession.stopPhrase(text))
     }
 
-    enum Starter: String, CaseIterable {
+    enum Starter: String, Sendable {
         case safari = "Open Safari"
         case type = "Type text"
         case find = "Find in app"
+        case scroll = "Scroll down"
+        case read = "Read screen"
+        case calculate = "17 × 19"
+        case help = "Help"
+
+        static let initial: [Self] = [.safari, .type, .find]
 
         var draft: String {
             switch self {
-            case .safari: "Open Safari"
             case .type: "Type "
             case .find: "Search for "
+            default: rawValue
             }
         }
         var icon: String {
@@ -233,6 +241,10 @@ enum Page: String, CaseIterable, Identifiable {
             case .safari: "safari"
             case .type: "keyboard"
             case .find: "magnifyingglass"
+            case .scroll: "arrow.down"
+            case .read: "text.viewfinder"
+            case .calculate: "multiply"
+            case .help: "questionmark.circle"
             }
         }
     }
@@ -293,7 +305,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
         guard input != nil || (!composing && !hasMarkedText()) else { return }
         let command = Command.parse(goal)
-        if input == nil, speechTurn != .active, command == .model, offerLocalEdit() { return }
+        if input == nil, speechTurn != .active, offerLocalEdit(for: command) { return }
         guide.finish()
         if input == nil {
             draft = ""
@@ -309,15 +321,14 @@ enum Page: String, CaseIterable, Identifiable {
         inference.config = preferences
         var target: VoiceTarget?
         if command.needsKeyboardTarget && preferences.mode != .guide {
-            let missingTarget = "Select the destination field, then resend the request."
             target = currentTarget()
             guard target != nil else {
                 runner.stop()
                 if draft.isEmpty { draft = goal }
-                voiceIssue = missingTarget
+                voiceIssue = Self.missingTarget
                 return
             }
-            if voiceIssue == missingTarget { voiceIssue = "" }
+            if voiceIssue == Self.missingTarget { voiceIssue = "" }
         }
         runner.submit(
             goal, settings: preferences.settings, earlier: preferences.canSampleSpeech ? earlier : nil,

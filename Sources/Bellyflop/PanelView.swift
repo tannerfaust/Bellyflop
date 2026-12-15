@@ -71,6 +71,9 @@ struct PanelView: View {
                         .frame(width: 30, height: 30).background(
                             canSubmit ? scheme.strong : scheme.strong.opacity(0.07), in: Circle())
                     }.buttonStyle(.plain).disabled(!canSubmit).accessibilityLabel("Send")
+                        .accessibilityHint(
+                            app.draftHint?.recovery == .models
+                                ? "Shows built-in commands without sending your request." : "")
                 }
             }
             .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 12)
@@ -202,7 +205,36 @@ struct PanelView: View {
     }
 
     @ViewBuilder private var suggestions: some View {
-        if !app.draft.isEmpty {
+        let choices = app.builtIns
+        if !choices.isEmpty, let hint = app.draftHint {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 10) {
+                    if let undo = app.offeredEdit, undo.undo {
+                        editButton(undo)
+                    }
+                    Text(verbatim: hint.text).foregroundStyle(scheme.detail)
+                    if app.offeredEdit == nil {
+                        Spacer()
+                        Text("⌘1–\(choices.count)").foregroundStyle(scheme.detail).accessibilityHidden(true)
+                    }
+                }
+                HStack(spacing: 7) {
+                    ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
+                        Button {
+                            app.applyEdit(choice)
+                        } label: {
+                            Text(verbatim: choice.starter?.rawValue ?? choice.text)
+                                .fontWeight(.medium).padding(.horizontal, 9).frame(height: 26)
+                                .background(scheme.strong.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+                        .accessibilityHint("Fills the bar without sending. Undo restores your request.")
+                    }
+                }
+            }
+            .font(.system(size: 12)).padding(.horizontal, 16).padding(.bottom, 10)
+        } else if !app.draft.isEmpty {
             HStack(spacing: 10) {
                 if let edit = app.offeredEdit { editButton(edit) }
                 if let hint = app.draftHint {
@@ -222,7 +254,7 @@ struct PanelView: View {
                     Button("Switch to Review to control apps") { app.preferences.mode = .review }
                         .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(scheme.strong)
                 } else {
-                    ForEach(AppModel.Starter.allCases, id: \.self) { starter in
+                    ForEach(AppModel.Starter.initial, id: \.self) { starter in
                         Button {
                             app.prepare(starter)
                         } label: {
