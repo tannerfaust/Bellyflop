@@ -492,6 +492,16 @@ public enum Policy {
         }
         var settings = settings
         if case .locate = command { settings.mode = .guide }
+        // Waiting or correcting a reply must not take a request to another app or display.
+        var planningTarget: VoiceTarget?
+        func planningScene() async throws -> Observation {
+            let frame = try await scene(settings.sight)
+            if let planningTarget, !planningTarget.matches(frame) {
+                throw FlightError.message("The app or display changed. Check the result before continuing.")
+            }
+            planningTarget = VoiceTarget(pid: frame.pid, displayID: frame.displayID)
+            return frame
+        }
         var plan = Instructions(goal)
         var steps: [String] = []
         var previous: Action?
@@ -500,13 +510,13 @@ public enum Policy {
         for _ in 0..<max(1, min(settings.maxSteps, 40)) {
             // No remote frame may predate the user's permission to share it.
             try await authorize(settings)
-            var frame = try await scene(settings.sight)
+            var frame = try await planningScene()
             var correction: String?
             var action: Action?
             for attempt in 0...1 {
                 if attempt > 0, calls >= settings.maxCalls / 2 + settings.maxCalls % 2, !halfwayAcknowledged {
                     try await authorize(settings)
-                    frame = try await scene(settings.sight)
+                    frame = try await planningScene()
                 }
                 let request = try Planner.request(
                     goal: settings.mode == .guide ? goal : plan.current, preferences: settings.preferences,
@@ -544,6 +554,11 @@ public enum Policy {
             default:
                 try await perform(action, goal, frame, settings, direct: false)
                 if !action.controlsMac { return action.summary }
+                // A completed navigation step can intentionally switch apps.
+                switch action {
+                case .open, .click, .key, .drag: planningTarget = nil
+                default: break
+                }
                 lastInput = action
                 try await Task.sleep(
                     for: .milliseconds(settings.pace == .fast ? 160 : settings.pace == .balanced ? 360 : 760))
