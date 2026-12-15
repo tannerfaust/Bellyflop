@@ -27,7 +27,9 @@ extension Command {
         }
         // Trailing courtesy words or punctuation may belong to a terminal search term or title.
         let lower = request.lowercased()
-        let terminalSlot = lower.hasPrefix("search ") || lower.contains(" says ")
+        let terminalSlot =
+            lower.hasPrefix("search ")
+            || lower.split(separator: " ").dropLast().contains { Intent.captionWords.contains(String($0)) }
         if let last = request.last, ".!?".contains(last) {
             guard !terminalSlot || last == "?" else { return nil }
             request.removeLast()
@@ -234,11 +236,11 @@ private enum Intent: Sendable {
     private static func validQuery(_ query: ArraySlice<String>) -> Bool {
         guard let first = query.first, query.count <= 6, !indirect.contains(first),
             !["out", "similar", "next", "newest"].contains(first),
-            !["button", "field", "tab", "menu", "link", "control"].contains(query.last ?? ""),
+            !descriptors.contains(query.last ?? ""), captionWords.isDisjoint(with: query),
             !query.contains(where: {
                 [
                     "press", "click", "type", "copy", "send", "delete", "translate", "in", "on", "within",
-                    "using", "from", "to", "for", "similar", "under", "named", "called", "containing",
+                    "using", "from", "to", "by", "for", "similar", "under", "marked", "containing",
                     "online", "next", "only", "as", "instead", "except",
                 ].contains($0)
             })
@@ -332,10 +334,23 @@ private enum Intent: Sendable {
         return nil
     }
 
+    static let captionWords: Set<String> = ["says", "labeled", "labelled", "named", "called", "reading"]
+    private static let descriptors: Set<String> = [
+        "button", "menu", "tab", "field", "link", "control", "arrow",
+    ]
+
     private static func pointerDraft(_ words: [String], _ original: [Substring]) -> Candidate? {
-        // A caption stated after "says" can itself begin with "The" or end in "Menu" or "Tab".
-        if let says = words.firstIndex(of: "says"), classify(Array(words[...says]) + ["@label"]) == .point {
-            let title = words.index(after: says)..<words.endIndex
+        // "The Plan" and "Side Menu" must survive intact after an explicit label cue.
+        if let cue = words.firstIndex(where: captionWords.contains) {
+            if classify(Array(words[...cue]) + ["@label"]) != .point {
+                var head = words[..<cue]
+                if words[cue] == "says", head.last == "that" { head = head.dropLast() }
+                guard let kind = head.last, descriptors.contains(kind) else { return nil }
+                head = head.dropLast()
+                if head.last == "the" { head = head.dropLast() }
+                guard classify(Array(head) + ["@label"]) == .point else { return nil }
+            }
+            let title = words.index(after: cue)..<words.endIndex
             guard (1...4).contains(title.count), !words[title].contains("like"),
                 words[title].allSatisfy({ $0.contains(where: { $0.isLetter || $0.isNumber }) })
             else { return nil }
@@ -349,8 +364,7 @@ private enum Intent: Sendable {
                 .contains(
                     words.suffix(3).joined(separator: " ")) ? 3 : 0
         let visible = words.dropLast(scope)
-        let descriptor = ["button", "menu", "tab", "field", "link", "control", "arrow"].contains(
-            visible.last ?? "")
+        let descriptor = descriptors.contains(visible.last ?? "")
         // "New Tab" can itself be a title. Don't silently shorten it to "New".
         let controls = LabelMap.controlTitles
         let known = (2...3).contains { controls.contains(visible.suffix($0).joined(separator: " ")) }
@@ -362,6 +376,8 @@ private enum Intent: Sendable {
                 return ("Point to " + title, .locate(title, .pointer))
             }
         }
+        // An unknown title like "Horizon Menu" might also mean the menu named "Horizon".
+        if descriptor && !known && original[visible.count - 1].first?.isUppercase == true { return nil }
         let end = visible.count - (descriptor && !known ? 1 : 0)
         for length in [1, 2, 3] where end > length {
             let span = (end - length)..<end
@@ -369,7 +385,8 @@ private enum Intent: Sendable {
             let title = slot.joined(separator: " ")
             guard let first = slot.first,
                 slot.allSatisfy({ $0.contains(where: { $0.isLetter || $0.isNumber }) }),
-                !slot.starts(with: ["label", "for"]),
+                !slot.starts(with: ["label", "for"]), !slot.contains("marked"),
+                !slot.contains("now"), !slot.dropLast().contains(where: { ["in", "on", "by"].contains($0) }),
                 controls.contains(title)
                     || (!indirect.contains(first)
                         && !["red", "green", "yellow", "blue", "grey", "gray", "deleted", "selected"].contains(

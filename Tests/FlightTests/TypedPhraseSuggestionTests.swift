@@ -34,6 +34,27 @@ struct TypedPhraseSuggestionTests {
         }
     }
 
+    @Test func explicitCaptionPreservesTheWholeControlTitle() {
+        for cue in [
+            "Point at the button labeled ", "Where is the tab called ", "Point out the field labelled ",
+            "Help me find the link named ", "Where is the menu that says ", "Show me the control reading ",
+        ] {
+            for label in ["Side Menu", "The  Plan", "Guest Tab", "Save"] {
+                let draft = Command.suggestion(for: cue + label)
+                #expect(draft == "Point to " + label, "\(cue + label)")
+            }
+        }
+        for input in [
+            "Point at Horizon Menu", "Point at Horizon Tab", "Point at Save right now",
+            "Point out Save in Mail",
+            "Point at the button labeled ‘Save’", "Point at the button labelled Save or Cancel",
+            "Find field labeled Save on this page", "Find Cedar by Friday in this app",
+            "Point at the button labeled Save after I click", "Point out the tab named Wait for me",
+        ] {
+            #expect(Command.suggestion(for: input) == nil, "\(input)")
+        }
+    }
+
     @Test func declineAmbiguousScopeTargetsAndEffects() {
         for text in [
             "Find Iris in Finder on this page", "Locate a link on this page",
