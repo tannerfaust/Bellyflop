@@ -453,6 +453,7 @@ public enum Policy {
 
     /// A shortcut alone is not evidence that the document now has a Find field.
     private func findField(after origin: Observation) async throws -> Observation {
+        try Task.checkCancellation()
         phase = .running("Looking for the Find field…")
         try Task.checkCancellation()
         let field = try await computer.observeFindField(after: origin)
