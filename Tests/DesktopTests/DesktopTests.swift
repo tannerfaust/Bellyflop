@@ -31,6 +31,28 @@ struct DesktopTests {
         #expect(left.captureSize == left.quartz.size)
     }
 
+    @Test func keyboardTargetMustBeOnTheCapturedDisplay() throws {
+        let local = CGRect(x: -500, y: 300, width: 120, height: 26)
+        let other = CGRect(x: 220, y: 300, width: 120, height: 26)
+        let spanning = CGRect(x: -900, y: 10, width: 1800, height: 730)
+        try left.verifyKeyboardFocus(element: local, window: spanning)
+        try left.verifyKeyboardFocus(element: nil, window: spanning)
+        try left.verifyKeyboardFocus(element: local, window: nil)
+        try left.verifyKeyboardFocus(element: .zero, window: spanning)
+        #expect(throws: DesktopError.keyboardDisplay) {
+            try left.verifyKeyboardFocus(element: other, window: spanning)
+        }
+        #expect(throws: DesktopError.keyboardDisplay) {
+            try left.verifyKeyboardFocus(element: nil, window: other)
+        }
+        #expect(throws: DesktopError.keyboardDisplay) {
+            try left.verifyKeyboardFocus(element: .zero, window: nil)
+        }
+        #expect(throws: DesktopError.keyboardDisplay) {
+            try left.verifyKeyboardFocus(element: CGRect(x: 0, y: 30, width: 20, height: 20), window: spanning)
+        }
+    }
+
     @Test func visionBoxesFlipAndNormalize() {
         #expect(Frame.textCenter(CGRect(x: 0.25, y: 0.7, width: 0.20, height: 0.1)) == Point(350, 250))
         #expect(Frame.textCenter(CGRect(x: -0.02, y: 1.0, width: 0.01, height: 0.1)) == Point(0, 0))
@@ -253,6 +275,127 @@ struct DesktopTests {
         await #expect(throws: DesktopError.inactive) {
             try await desktop.perform(.open("Calculator"), on: fake, pace: .fast)
         }
+    }
+
+    @Test @MainActor func endingAnObservationIsIdempotentAndDoesNotCreateMarks() async {
+        let desktop = MacDesktop()
+        desktop.endObservation()
+        desktop.endObservation()
+        #expect(throws: DesktopError.missingMark) { try desktop.removeLastMark() }
+        #expect(throws: DesktopError.missingMark) { try desktop.resizeLastMark(larger: true) }
+        #expect(throws: DesktopError.missingMark) {
+            try desktop.restyleLastMark(color: "white", background: "blue")
+        }
+        await #expect(throws: DesktopError.inactive) { try await desktop.observe(image: true, ocr: true) }
+    }
+
+    @Test @MainActor func partialRestyleKeepsTextPositionAndPreviousChanges() throws {
+        let note = Mark(.note, at: Point(97, 855), text: "Try this", color: "red", background: "black")
+        let original = try Artwork(note, on: left)
+        let recolored = try original.restyled(color: "#02ABCF", background: nil)
+        #expect(recolored.color == Palette.parse("#02abcf"))
+        #expect(recolored.fill == .black)
+        let changed = try recolored.restyled(color: nil, background: "white")
+        #expect(changed.bounds == original.bounds && changed.bubble == original.bubble)
+        #expect(changed.label.string == note.text)
+        #expect(changed.fill == .white && changed.color == recolored.color)
+        #expect(
+            changed.label.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == changed.color)
+        #expect(throws: DesktopError.invalidColor) { try changed.restyled(color: "mistake", background: nil) }
+        #expect(throws: DesktopError.invalidColor) { try changed.restyled(color: nil, background: nil) }
+    }
+
+    @Test @MainActor func recoloredShapeKeepsItsGeometryAndOutline() throws {
+        let mark = Mark(.circle, at: Point(325, 150), to: Point(670, 880))
+        let original = try Artwork(mark, on: left)
+        let changed = try original.restyled(color: "yellow", background: "black")
+        #expect(changed.outline == .black && changed.color == .systemYellow)
+        #expect(changed.kind == .circle)
+        #expect(changed.shape?.bounds == original.shape?.bounds)
+        #expect(changed.bounds == original.bounds)
+        let resized = try changed.resized(larger: false)
+        #expect(resized.outline == .black && resized.color == .systemYellow)
+    }
+
+    @Test @MainActor func drawingsScaleAroundTheirCenterAndStayInsideTheDisplay() throws {
+        for mark in [
+            Mark(.circle, at: Point(320, 350), to: Point(640, 650)),
+            Mark(.box, at: Point(960, 880), to: Point(890, 725)),
+            Mark(.line, at: Point(570, 510), to: Point(430, 490)),
+            Mark(.line, at: Point(400, 500), to: Point(600, 500)),
+            Mark(.line, at: Point(500, 600), to: Point(500, 400)),
+        ] {
+            var art = try Artwork(mark, on: left)
+            let initial = try #require(art.shape?.bounds)
+            for _ in 0..<20 { art = try art.resized(larger: true) }
+            let large = try #require(art.shape?.bounds)
+            #expect(abs(large.midX - initial.midX) < 0.001 && abs(large.midY - initial.midY) < 0.001)
+            #expect(large.minX >= 0 && large.minY >= 0)
+            #expect(large.maxX <= left.quartz.width && large.maxY <= left.quartz.height)
+            #expect(large.width + large.height > initial.width + initial.height)
+            #expect(large.width <= 4 * initial.width + 0.001 && large.height <= 4 * initial.height + 0.001)
+            #expect(abs(large.width * initial.height - large.height * initial.width) < 0.01)
+            let red = try art.restyled(color: "red", background: nil)
+            #expect(red.shape?.bounds == large)
+            #expect(!red.bounds.isEmpty)
+            for _ in 0..<20 { art = try art.resized(larger: false) }
+            let small = try #require(art.shape?.bounds)
+            #expect(abs(small.midX - initial.midX) < 0.001 && abs(small.midY - initial.midY) < 0.001)
+            #expect(abs(small.width - initial.width / 4) < 0.001)
+            #expect(abs(small.height - initial.height / 4) < 0.001)
+        }
+    }
+
+    @Test @MainActor func drawingsValidateCoordinatesBeforeAnyTransformation() throws {
+        #expect(throws: DesktopError.coordinate) {
+            try Artwork(Mark(.box, at: Point(-1, 0), to: Point(20, 80)), on: left)
+        }
+        #expect(throws: DesktopError.coordinate) {
+            try Artwork(Mark(.line, at: Point(80, 250), to: Point(1001, 250)), on: left)
+        }
+        let original = try Artwork(Mark(.circle, at: Point(0, 0)), on: left)
+        let clamped = try original.resized(larger: true)
+        #expect(original.shape?.bounds == clamped.shape?.bounds)
+        let pointer = try Artwork(Mark(.pointer, at: Point(450, 500)), on: left)
+        #expect(throws: DesktopError.missingLabel) { try pointer.resized(larger: false) }
+    }
+
+    @Test @MainActor func aSingleExplicitColorKeepsTheLabelReadable() throws {
+        let original = try Artwork(Mark(.note, at: Point(80, 95), text: "Here"), on: left)
+        let blackText = try original.restyled(color: "black", background: nil)
+        #expect(blackText.fill == .white)
+        let whiteFill = try original.restyled(color: nil, background: "white")
+        #expect(
+            whiteFill.label.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == Palette.ink)
+    }
+
+    @Test @MainActor func resizedNotesStayBoundedOnTheirOriginalDisplay() throws {
+        func fontSize(_ art: Artwork) -> CGFloat? {
+            (art.label.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize
+        }
+        let note = Mark(.note, at: Point(980, 950), text: "Remember this", color: "black", background: "white")
+        let original = try Artwork(note, on: left)
+        var art = original
+        for _ in 0..<20 { art = try art.resized(larger: true) }
+        #expect(fontSize(art) == 34)
+        #expect(art.bubble.height > original.bubble.height)
+        #expect(CGRect(origin: .zero, size: left.quartz.size).contains(art.bubble))
+        #expect(art.windowFrame.midX < 0)
+        #expect(art.color == .black && art.fill == .white)
+        art = try art.restyled(color: "blue", background: nil)
+        #expect(fontSize(art) == 34)
+        for _ in 0..<20 { art = try art.resized(larger: false) }
+        #expect(fontSize(art) == 10)
+        #expect(art.color == Palette.blue && art.fill == .white)
+        #expect(art.bubble.height < original.bubble.height)
+    }
+
+    @Test @MainActor func resizedLabelDoesNotMoveItsArrow() throws {
+        let original = try Artwork(Mark(.pointer, at: Point(320, 560), text: "Choose this"), on: left)
+        let resized = try original.resized(larger: true)
+        #expect(resized.shape?.bounds == original.shape?.bounds)
+        #expect(resized.bubble.width > original.bubble.width)
+        #expect(resized.label.string == original.label.string)
     }
 
     @Test @MainActor func overlayFitsNotesAtCornersAndHonorsColors() throws {

@@ -34,6 +34,7 @@ extension Action {
         case .type(let s): "Type “\(s)”"
         case .key(let k): "Press \(k)"
         case .mark(let m): "\(m.kind.rawValue.capitalized) at \(m.start.label) \(m.text)".trimmed
+        case .sketch(let marks, let caption): caption.isEmpty ? "Drew \(marks.count) marks." : caption
         case .clear: "Clear drawings"
         case .wait(let ms): "Wait \(ms) ms"
         case .answer(let s), .ask(let s): s
@@ -90,6 +91,9 @@ extension Action {
             else { throw invalid }
         case .mark(let m):
             guard m.start.valid, m.end?.valid != false, m.text.count <= 500 else { throw invalid }
+        case .sketch(let marks, let caption):
+            guard (1...6).contains(marks.count), caption.count <= 1000 else { throw invalid }
+            for mark in marks { try Action.mark(mark).validate() }
         case .answer(let s), .ask(let s):
             guard (1...8000).contains(s.trimmed.count) else { throw invalid }
         default: break
@@ -102,6 +106,8 @@ public enum Command: Equatable, Sendable {
     case act(Action)
     case locate(String, Mark.Kind?)
     case watch(String)
+    case watchUntil(String)
+    case edit(MarkEdit)
     case read, model, stop
 
     public static func parse(_ input: String) -> Command {
@@ -114,6 +120,7 @@ public enum Command: Equatable, Sendable {
         {
             return .act(.clear)
         }
+        if let edit = MarkEdit.parse(s) { return .edit(edit) }
         if ["help", "commands", "?"].contains(raw.lowercased()) { return .act(.answer(help)) }
         if let answer = Arithmetic.answer(raw) { return .act(.answer(answer)) }
         if ["read screen", "read the screen"].contains(s) { return .read }
@@ -134,6 +141,7 @@ public enum Command: Equatable, Sendable {
             let value = String(raw.dropFirst(prefix.count)).trimmed
             return value.isEmpty ? nil : value
         }
+        if let t = tail("watch until ") ?? tail("tell me when ") { return .watchUntil(t) }
         if let t = tail("watch for ") { return .watch(t) }
         if let t = tail("click ") { return .locate(t, nil) }
         if let t = tail("type ") { return .act(.type(t)) }
@@ -160,8 +168,8 @@ public enum Command: Equatable, Sendable {
 
     public static let help = """
         Try “Open Calculator”, “Scroll down”, “Press cmd+f” or “Type hello”.
-        Find labels with “Point to File”, “Circle Edit”, “Click Search”, “Watch for Ready” or “Read screen”.
-        Draw with “Note hello” or “Clear drawings”. Ask a model anything else.
+        Find labels with “Point to File”, “Circle Edit”, “Click Search”, “Watch for Ready” or “Read screen”. Ask a model to “Watch until the progress bar is full”.
+        Try “Note hello”, “Make the text larger”, “Make the background red”, “Remove last drawing” or “Clear drawings”.
         """
 }
 

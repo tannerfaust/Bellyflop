@@ -4,9 +4,6 @@ import Voice
 struct SpeechSettings: View {
     @Bindable var app: AppModel
     @State private var locales = [Locale]()
-    @State private var installed = SpeechWeights.installed
-    @State private var download: Task<Void, Never>?
-    @State private var issue = ""
 
     var body: some View {
         Row("Speech recognition") {
@@ -42,33 +39,23 @@ struct SpeechSettings: View {
                 if let custom = app.preferences.speechModel {
                     Text(custom.lastPathComponent).lineLimit(1).truncationMode(.middle)
                     Button("Use default") { app.preferences.speechModel = nil }
-                } else if installed {
+                } else if app.speechInstalled {
                     Label("Whisper Base", systemImage: "checkmark.circle.fill")
-                } else if let download {
+                } else if let download = app.speechDownload {
                     ProgressView().controlSize(.small)
                     Button("Cancel") { download.cancel() }
                 } else {
-                    Button("Get Base · 148 MB") { install() }
+                    Button("Get Base · 148 MB") { app.installSpeech() }
                 }
-                Button("Choose file…") { browse() }
+                Button("Choose file…") { browse() }.disabled(app.speechDownload != nil)
             }
-            if !issue.isEmpty { Text(issue).foregroundStyle(.orange) }
+            if !app.speechInstallIssue.isEmpty { Text(app.speechInstallIssue).foregroundStyle(.orange) }
             caption(
                 "Speak, then pause. Whisper detects the language and transcribes each phrase on this Mac. Only microphone access is needed. Choose a trusted whisper.cpp GGML .bin file for another model."
             )
         }
     }
 
-    private func install() {
-        issue = ""
-        download = Task {
-            defer { download = nil }
-            do {
-                try await SpeechWeights.install()
-                installed = true
-            } catch { if !Task.isCancelled { issue = error.localizedDescription } }
-        }
-    }
     private func browse() {
         let dialog = NSOpenPanel()
         dialog.title = "Choose whisper.cpp weights"
@@ -76,10 +63,10 @@ struct SpeechSettings: View {
         dialog.allowsMultipleSelection = false
         if dialog.runModal() == .OK, let url = dialog.url {
             guard url.pathExtension.lowercased() == "bin" else {
-                issue = "Choose a GGML .bin file."
+                app.speechInstallIssue = "Choose a GGML .bin file."
                 return
             }
-            issue = ""
+            app.speechInstallIssue = ""
             app.preferences.speechModel = url
         }
     }

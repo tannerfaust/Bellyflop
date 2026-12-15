@@ -121,7 +121,7 @@ struct PaletteView: View {
             let shape = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 15)
             ctx.fill(
                 shape,
-                with: .color(simulator.applied?.color.opacity(0.45) ?? Color(red: 0.92, green: 0.95, blue: 1)))
+                with: .color(simulator.applied?.color.opacity(0.45) ?? Color(white: 0.935)))
             ctx.draw(
                 Text(simulator.title).font(.system(size: 15, weight: .semibold)).foregroundColor(.ink),
                 at: point(500, 132))
@@ -146,7 +146,7 @@ struct PaletteView: View {
                 let c = point(p.x, p.y)
                 let ring = Path(ellipseIn: CGRect(x: c.x - 18, y: c.y - 18, width: 36, height: 36))
                 ctx.stroke(ring, with: .color(.white), lineWidth: 5)
-                ctx.stroke(ring, with: .color(.pool), lineWidth: 2.5)
+                ctx.stroke(ring, with: .color(.ink), lineWidth: 2.5)
             }
         }.accessibilityLabel("Practice palette. \(simulator.title)")
     }

@@ -8,14 +8,27 @@ import Testing
 struct UtteranceTests {
     @Test func revisionsAndRepeatedHypotheses() {
         var turn = Utterance(started: 100)
-        #expect(turn.transcription("   ", final: false, at: 100) == nil)
-        #expect(turn.transcription(" click ", final: false, at: 101) == .partial("click"))
-        #expect(turn.transcription("click here", final: false, at: 101.75) == .partial("click here"))
+        #expect(turn.transcription("   ", final: false, at: 100).isEmpty)
+        #expect(turn.transcription(" click ", final: false, at: 101) == [.speechBegan, .partial("click")])
+        #expect(turn.transcription("click here", final: false, at: 101.75) == [.partial("click here")])
         #expect(turn.observe(decibels: -70, at: 102) == .listen)
-        #expect(turn.transcription("click here", final: false, at: 102.5) == nil)
+        #expect(turn.transcription("click here", final: false, at: 102.5).isEmpty)
         #expect(turn.observe(decibels: -70, at: 102.6) == .finish)
         #expect(turn.observe(decibels: -70, at: 102.7) == .listen)
-        #expect(turn.transcription("click there", final: true, at: 102.8) == .final("click there"))
+        #expect(turn.transcription("click there", final: true, at: 102.8) == [.final("click there")])
+    }
+
+    @Test func firstMeaningfulPartialSignalsSpeechOncePerTurn() {
+        var turn = Utterance(started: 0)
+        #expect(turn.transcription("…!", final: false, at: 0).isEmpty)
+        #expect(turn.transcription("开", final: false, at: 0.2) == [.speechBegan, .partial("开")])
+        #expect(turn.transcription("", final: false, at: 0.3) == [.partial("")])
+        #expect(turn.transcription("打开", final: false, at: 0.4) == [.partial("打开")])
+        #expect(turn.transcription("打开", final: true, at: 0.6) == [.final("打开")])
+        turn = Utterance(started: 1)
+        #expect(turn.transcription("2", final: false, at: 1.1) == [.speechBegan, .partial("2")])
+        turn = Utterance(started: 2)
+        #expect(turn.transcription("stop", final: true, at: 2.2) == [.final("stop")])
     }
 
     @Test func activeSpeechDefersEndpoint() {
@@ -31,15 +44,15 @@ struct UtteranceTests {
         var turn = Utterance(started: 100)
         #expect(turn.observe(decibels: -90, at: 150) == .listen)
         #expect(turn.observe(decibels: -90, at: 155) == .finish)
-        #expect(turn.transcription(" ", final: true, at: 155.1) == nil)
+        #expect(turn.transcription(" ", final: true, at: 155.1).isEmpty)
     }
 
     @Test func blankCorrectionDropsPartial() {
         var turn = Utterance(started: 30)
         _ = turn.transcription("don't", final: false, at: 31)
-        #expect(turn.transcription("", final: false, at: 31.1) == .partial(""))
+        #expect(turn.transcription("", final: false, at: 31.1) == [.partial("")])
         #expect(turn.observe(decibels: -70, at: 32) == .listen)
-        #expect(turn.transcription("", final: true, at: 32.1) == nil)
+        #expect(turn.transcription("", final: true, at: 32.1).isEmpty)
     }
 
     @Test func meterHandlesClippingAndMissingLevels() {
@@ -97,13 +110,15 @@ struct VoiceControllerTests {
         let (selected, sink) = try #require(await starts.next())
         #expect(selected == locale)
         let transcript: [VoiceEvent] = [
-            .listening(true), .level(0.51), .partial("открой"), .final("открой Notes"), .final("стоп"),
+            .listening(true), .level(0.51), .speechBegan, .partial("открой"), .final("открой Notes"),
+            .speechBegan, .final("стоп"),
         ]
         for event in transcript {
             sink.yield(event)
             #expect(await received.next() == event)
         }
         #expect(voice.isListening && !voice.isStarting)
+        sink.yield(.speechBegan)
         sink.yield(.final("discard"))
         voice.stop()
         voice.stop()

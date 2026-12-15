@@ -13,18 +13,49 @@ final class Overlay {
 
     func add(_ mark: Mark, on display: DisplaySpace) throws {
         let drawing = try Artwork(mark, on: display)
-        let bounds = drawing.bounds
-        let frame = CGRect(
-            x: display.appKit.minX + bounds.minX, y: display.appKit.maxY - bounds.maxY,
-            width: bounds.width, height: bounds.height)
-        let panel = OverlayPanel(frame)
-        let view = Canvas(frame: CGRect(origin: .zero, size: bounds.size))
+        let panel = OverlayPanel(drawing.windowFrame)
+        let view = Canvas(frame: CGRect(origin: .zero, size: drawing.bounds.size))
         view.drawing = drawing
         panel.contentView = view
         panel.orderFrontRegardless()
         marks.append(panel)
-        if marks.count > 24 { marks.removeFirst().orderOut(nil) }
+        if marks.count > 24 { remove(marks[0]) }
         trackHover()
+    }
+
+    func restyleLast(color: String?, background: String?) throws {
+        try editLast { try $0.restyled(color: color, background: background) }
+    }
+
+    func resizeLast(larger: Bool) throws {
+        try editLast { current in
+            let next = try current.resized(larger: larger)
+            guard next.shape?.bounds != current.shape?.bounds || !next.label.isEqual(to: current.label)
+            else { throw DesktopError.markLimit }
+            return next
+        }
+    }
+
+    private func editLast(_ update: (Artwork) throws -> Artwork) throws {
+        guard let panel = marks.last, let canvas = panel.contentView as? Canvas, let current = canvas.drawing
+        else {
+            throw DesktopError.missingMark
+        }
+        let next = try update(current)
+        canvas.drawing = next
+        if next.windowFrame != current.windowFrame {
+            panel.setFrame(next.windowFrame, display: false)
+            if hovered === panel {
+                hovered = nil
+                closePanel?.orderOut(nil)
+            }
+        }
+        canvas.needsDisplay = true
+    }
+
+    func removeLast() throws {
+        guard let panel = marks.last else { throw DesktopError.missingMark }
+        remove(panel)
     }
 
     func showCursor(at point: CGPoint, on display: DisplaySpace, preview: Bool = false) {
@@ -106,11 +137,16 @@ final class Overlay {
     }
 
     @objc private func removeHovered() {
-        guard let hovered else { return }
-        hovered.orderOut(nil)
-        marks.removeAll { $0 === hovered }
-        self.hovered = nil
-        closePanel?.orderOut(nil)
+        if let hovered { remove(hovered) }
+    }
+
+    private func remove(_ panel: OverlayPanel) {
+        if hovered === panel {
+            hovered = nil
+            closePanel?.orderOut(nil)
+        }
+        panel.orderOut(nil)
+        marks.removeAll { $0 === panel }
         if marks.isEmpty { stopHover() }
     }
 }
@@ -165,34 +201,66 @@ enum Palette {
 
     static func contrasting(_ fill: NSColor) -> NSColor {
         guard let rgb = fill.usingColorSpace(.sRGB) else { return .white }
-        return rgb.redComponent * 0.299 + rgb.greenComponent * 0.587 + rgb.blueComponent * 0.114 > 0.58
-            ? ink : .white
+        func linear(_ value: CGFloat) -> CGFloat {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let light =
+            linear(rgb.redComponent) * 0.2126 + linear(rgb.greenComponent) * 0.7152
+            + linear(rgb.blueComponent) * 0.0722
+        return light > 0.2 ? ink : .white
     }
 }
 
 @MainActor
 struct Artwork {
+    private let mark: Mark
+    private let display: DisplaySpace
+    private let pointSize: CGFloat
+    private let shapeScale: CGFloat
     let kind: Mark.Kind
     let bounds: CGRect
     let shape: NSBezierPath?
     let color: NSColor
     let fill: NSColor
+    let outline: NSColor
     let label: NSAttributedString
     let bubble: CGRect
 
+    var windowFrame: CGRect {
+        CGRect(
+            x: display.appKit.minX + bounds.minX, y: display.appKit.maxY - bounds.maxY,
+            width: bounds.width, height: bounds.height)
+    }
+
     init(_ mark: Mark, on display: DisplaySpace) throws {
+        try self.init(mark, on: display, pointSize: 14, shapeScale: 1)
+    }
+
+    private init(_ mark: Mark, on display: DisplaySpace, pointSize: CGFloat, shapeScale: CGFloat) throws {
+        self.mark = mark
+        self.display = display
+        self.pointSize = min(34, max(10, pointSize))
+        self.shapeScale = shapeScale
         kind = mark.kind
-        color = Palette.parse(mark.color) ?? Palette.blue
-        fill = Palette.parse(mark.background) ?? Palette.ink
+        let foreground = Palette.parse(mark.color)
+        let background = Palette.parse(mark.background)
+        color = foreground ?? Palette.blue
+        fill = background ?? foreground.map(Palette.contrasting) ?? Palette.ink
+        outline = background ?? Palette.contrasting(color)
         let start = try display.local(mark.start)
         let end = try mark.end.map(display.local)
+        let screen = display.quartz.size
         let target: CGRect
         if let end, start != end {
+            let width = max(2, abs(start.x - end.x))
+            let height = max(2, abs(start.y - end.y))
             target = CGRect(
-                x: min(start.x, end.x), y: min(start.y, end.y),
-                width: max(2, abs(start.x - end.x)), height: max(2, abs(start.y - end.y)))
+                x: min(start.x, end.x, screen.width - width), y: min(start.y, end.y, screen.height - height),
+                width: width, height: height)
         } else {
-            target = CGRect(x: start.x - 48, y: start.y - 22, width: 96, height: 44)
+            target = CGRect(
+                x: max(0, min(screen.width - 96, start.x - 48)),
+                y: max(0, min(screen.height - 44, start.y - 22)), width: 96, height: 44)
         }
         switch kind {
         case .pointer:
@@ -204,12 +272,20 @@ struct Artwork {
         case .line:
             let line = NSBezierPath()
             line.move(to: start)
-            line.line(to: end ?? CGPoint(x: start.x + 72, y: start.y))
+            line.line(to: end ?? CGPoint(x: start.x + (start.x < screen.width - 72 ? 72 : -72), y: start.y))
             shape = line
         case .note: shape = nil
         }
 
-        let foreground = kind == .note ? Palette.parse(mark.color) : nil
+        // Always transform the validated original geometry, avoiding cumulative
+        // rounding and keeping the center and line direction fixed.
+        if let shape, shapeScale != 1 {
+            let rect = shape.bounds
+            shape.transform(
+                using: AffineTransform(
+                    m11: shapeScale, m12: 0, m21: 0, m22: shapeScale,
+                    tX: rect.midX * (1 - shapeScale), tY: rect.midY * (1 - shapeScale)))
+        }
         let body = mark.text.isEmpty && kind == .note ? "Here" : mark.text
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 2
@@ -217,16 +293,16 @@ struct Artwork {
         label = NSAttributedString(
             string: body,
             attributes: [
-                .font: NSFont.systemFont(ofSize: 14, weight: .medium),
+                .font: NSFont.systemFont(ofSize: self.pointSize, weight: .medium),
                 .paragraphStyle: style, .foregroundColor: foreground ?? Palette.contrasting(fill),
             ])
         let frame = shape?.bounds ?? CGRect(origin: start, size: .zero)
         if body.isEmpty {
             bubble = .null
         } else {
-            let screen = display.quartz.size
             let text = label.boundingRect(
-                with: CGSize(width: min(310, screen.width - 50), height: screen.height - 50),
+                with: CGSize(
+                    width: min(max(310, self.pointSize * 22), screen.width - 50), height: screen.height - 50),
                 options: [.usesLineFragmentOrigin, .usesFontLeading])
             let width = ceil(text.width) + 26
             let height = ceil(text.height) + 18
@@ -242,6 +318,35 @@ struct Artwork {
         bounds = (shape?.bounds ?? .null).union(bubble).insetBy(dx: -12, dy: -12).integral
     }
 
+    func restyled(color: String?, background: String?) throws -> Artwork {
+        let changes = [color, background].compactMap { $0 }
+        guard !changes.isEmpty && changes.allSatisfy({ Palette.parse($0) != nil }) else {
+            throw DesktopError.invalidColor
+        }
+        let updated = Mark(
+            kind, at: mark.start, to: mark.end, text: mark.text,
+            color: color ?? mark.color, background: background ?? mark.background)
+        return try Artwork(updated, on: display, pointSize: pointSize, shapeScale: shapeScale)
+    }
+
+    func resized(larger: Bool) throws -> Artwork {
+        if label.length > 0 {
+            return try Artwork(
+                mark, on: display, pointSize: pointSize + (larger ? 2 : -2), shapeScale: shapeScale)
+        }
+        guard kind != .pointer, let rect = shape?.bounds else { throw DesktopError.missingLabel }
+        let screen = display.quartz.size
+        func available(_ center: CGFloat, _ span: CGFloat, _ edge: CGFloat) -> CGFloat {
+            guard span > 0 else { return .infinity }
+            return 2 * (min(center, edge - center) - 3) / span
+        }
+        let fit = min(
+            available(rect.midX, rect.width, screen.width),
+            available(rect.midY, rect.height, screen.height))
+        let next = larger ? min(4, shapeScale * max(1, min(1.25, fit))) : max(0.25, shapeScale / 1.25)
+        return try Artwork(mark, on: display, pointSize: pointSize, shapeScale: next)
+    }
+
     static func arrow(_ point: CGPoint, dx: CGFloat = 1, dy: CGFloat = 1) -> NSBezierPath {
         let path = NSBezierPath()
         path.move(to: point)
@@ -253,10 +358,10 @@ struct Artwork {
         return path
     }
 
-    static func draw(_ path: NSBezierPath, color: NSColor, filled: Bool) {
+    static func draw(_ path: NSBezierPath, color: NSColor, filled: Bool, outline: NSColor = .white) {
         path.lineCapStyle = .round
         path.lineWidth = filled ? 4 : 6
-        NSColor.white.setStroke()
+        outline.setStroke()
         path.stroke()
         color.set()
         if filled {
@@ -280,7 +385,9 @@ private final class Canvas: NSView {
         context.setShadow(
             offset: CGSize(width: 0, height: -2), blur: 6,
             color: NSColor.black.withAlphaComponent(0.24).cgColor)
-        if let path = art.shape { Artwork.draw(path, color: art.color, filled: art.kind == .pointer) }
+        if let path = art.shape {
+            Artwork.draw(path, color: art.color, filled: art.kind == .pointer, outline: art.outline)
+        }
         if !art.bubble.isNull {
             art.fill.setFill()
             NSBezierPath(roundedRect: art.bubble, xRadius: 12, yRadius: 12).fill()

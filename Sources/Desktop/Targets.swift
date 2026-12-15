@@ -91,7 +91,27 @@ struct Focus {
         return (subrole as? String) == kAXSecureTextFieldSubrole
     }
 
-    func validate(_ scene: Observation, typing: Bool, selectionMayChange: Bool) throws {
+    private static func frame(of target: AXUIElement?) -> CGRect? {
+        guard let target else { return nil }
+        AXUIElementSetMessagingTimeout(target, 0.06)
+        func attribute(_ key: String) -> AXValue? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(target, key as CFString, &value) == .success,
+                let value, CFGetTypeID(value) == AXValueGetTypeID()
+            else { return nil }
+            return (value as! AXValue)
+        }
+        var origin = CGPoint.zero
+        var size = CGSize.zero
+        guard let position = attribute(kAXPositionAttribute), let dimensions = attribute(kAXSizeAttribute),
+            AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(dimensions, .cgSize, &size)
+        else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+
+    func validate(_ scene: Observation, typing: Bool, selectionMayChange: Bool, keyboardDisplay: DisplaySpace?)
+        throws
+    {
         guard app.processIdentifier == scene.pid, scene.pid != getpid(),
             !AppTarget.protected(name: app.localizedName, bundleID: app.bundleIdentifier)
         else {
@@ -106,6 +126,8 @@ struct Focus {
         else {
             throw DesktopError.stale
         }
+        try keyboardDisplay?.verifyKeyboardFocus(
+            element: Self.frame(of: now.element), window: Self.frame(of: now.window))
     }
 
     /// Recheck a click or drop at its actual destination. Own windows are

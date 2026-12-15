@@ -11,6 +11,7 @@ enum Connection: String, Codable, CaseIterable, Identifiable {
     case compatible = "OpenAI compatible"
 
     var id: Self { self }
+    var canChooseReasoning: Bool { self == .compatible || self == .studio }
     var kind: ProviderKind {
         switch self {
         case .managed, .ollama: .ollama
@@ -24,6 +25,12 @@ struct Route: Equatable, Codable, Sendable {
     var connection: Connection = .managed
     var url = "http://127.0.0.1:21438"
     var model = "qwen3.5:2b"
+    // Routes saved before the reasoning picker have no value for this key.
+    private var savedReasoning: Reasoning?
+    var reasoning: Reasoning {
+        get { connection.canChooseReasoning ? savedReasoning ?? .automatic : .automatic }
+        set { savedReasoning = newValue == .automatic ? nil : newValue }
+    }
 
     init(_ connection: Connection = .managed) {
         self.connection = connection
@@ -59,8 +66,21 @@ struct Route: Equatable, Codable, Sendable {
         if remote && key == nil && [.openAI, .anthropic].contains(connection) {
             throw FlightError.message("Save the API key for this server in Models first.")
         }
-        return try ModelClient(kind: connection.kind, baseURL: url, key: key)
+        return try ModelClient(kind: connection.kind, baseURL: url, key: key, reasoning: reasoning)
     }
+
+    /// Test and live requests share the same provider options and token limits.
+    @MainActor func predict(_ request: Request, runtime: Runtime) async throws -> ModelReply {
+        guard !model.isEmpty else { throw FlightError.message("Choose a model in Settings → Models.") }
+        let client = try await client(runtime)
+        return try await client.complete(
+            model: model, system: request.system, prompt: request.prompt,
+            jpeg: request.jpeg, schema: request.schema, maxTokens: request.outputLimit)
+    }
+}
+
+extension Request {
+    var outputLimit: Int { review ? 512 : 2048 }
 }
 
 enum Shortcut: String, Codable, CaseIterable {
@@ -140,12 +160,7 @@ struct Preferences: Codable, Equatable {
     var config = Preferences()
     func predict(_ request: Request) async throws -> Reply {
         let route = request.review ? config.classifier : config.planner
-        guard !route.model.isEmpty else { throw FlightError.message("Choose a model in Settings → Models.") }
-        let client = try await route.client(runtime)
-        let result = try await client.complete(
-            model: route.model, system: request.system, prompt: request.prompt,
-            jpeg: request.jpeg, schema: request.schema,
-            maxTokens: request.review ? 512 : 2048)
+        let result = try await route.predict(request, runtime: runtime)
         return Reply(result.text, tokens: result.inputTokens + result.outputTokens)
     }
 }

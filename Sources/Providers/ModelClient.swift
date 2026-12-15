@@ -1,5 +1,24 @@
 import Foundation
 
+/// Chat Completions servers differ in how they handle optional reasoning parameters.
+public enum Reasoning: String, Codable, CaseIterable, Sendable {
+    case automatic, disabled, serverDefault
+
+    fileprivate func requestsNone(model: String, local: Bool, luna: Bool) -> Bool {
+        switch self {
+        case .disabled: return true
+        case .serverDefault: return false
+        case .automatic:
+            if luna { return true }
+            guard local else { return false }
+            // Common IDs include qwen3.5:2b, Qwen/Qwen3-8B and mlx-community/Qwen3-VL-4B.
+            let words = model.lowercased().split { !$0.isLetter && !$0.isNumber }
+            return words.contains("qwen3") || words.contains("qwen3vl")
+                || zip(words, words.dropFirst()).contains { $0 == "qwen" && $1 == "3" }
+        }
+    }
+}
+
 public struct ModelReply: Sendable, Equatable {
     public let text: String
     /// Zero when an upstream server omits usage.
@@ -22,6 +41,7 @@ public struct ModelReply: Sendable, Equatable {
 /// context may be sent. There is no automatic fallback to another model or server.
 public struct ModelClient: Sendable, CustomDebugStringConvertible {
     private let server: Transport
+    private let reasoning: Reasoning
     public var debugDescription: String { "ModelClient(\(server.endpoint.kind.rawValue))" }
 
     /// Describes the first hop only. A local OpenAI-compatible proxy can have its own upstream.
@@ -29,8 +49,11 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
 
     /// Base URLs include the API version for OpenAI-compatible and Anthropic servers.
     /// Native Ollama takes the local origin, e.g. http://127.0.0.1:11434.
-    public init(kind: ProviderKind, baseURL: String, key: String? = nil) throws {
+    public init(kind: ProviderKind, baseURL: String, key: String? = nil, reasoning: Reasoning = .automatic)
+        throws
+    {
         let endpoint = try Endpoint(kind: kind, baseURL: baseURL)
+        self.reasoning = reasoning
         server = Transport(
             endpoint: endpoint, key: try key.flatMap { $0.isEmpty ? nil : try Endpoint.validatedKey($0) })
     }
@@ -134,14 +157,18 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
                     ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(image)"]],
                 ] as [[String: Any]]
         }
-        let instruction = ["role": luna ? "developer" : "system", "content": system]
+        // Hosted JSON mode requires an explicit JSON instruction, even when the classifier
+        // prompt already contains example objects.
+        let needsJSON = luna && json
+        let content = needsJSON && !system.contains("JSON") ? system + "\nReturn one JSON object." : system
+        let instruction = ["role": luna ? "developer" : "system", "content": content]
         var payload: [String: Any] = ["model": model, "stream": false, "messages": [instruction, user]]
         // LM Studio, llama.cpp and many compatible local servers accept the older field.
         payload[hosted ? "max_completion_tokens" : "max_tokens"] = maxTokens
-        if luna {
+        if reasoning.requestsNone(model: model, local: isLoopback, luna: luna) {
             payload["reasoning_effort"] = "none"
-            if json { payload["response_format"] = ["type": "json_object"] }
         }
+        if needsJSON { payload["response_format"] = ["type": "json_object"] }
         return try server.request("chat/completions", body: payload)
     }
 

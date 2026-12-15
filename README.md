@@ -2,7 +2,12 @@
 <h1 align="center">Bellyflop</h1>
 <p align="center">A voice and text command bar for your Mac. Bring your own models.</p>
 <p align="center"><a href="https://github.com/tannerfaust/Bellyflop/releases">Download</a> · <a href="#build-on-your-mac">Build</a> · <a href="docs/Guide.md">Guide</a> · <a href="docs/Providers.md">Models</a> · <a href="docs/Testing.md">Tests</a></p>
-<p align="center"><img src="docs/images/Bar.png" width="508" alt="Bellyflop command bar with Review mode, Vision and a local Qwen model"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/Bar.png">
+    <img src="docs/images/BarLight.png" width="508" alt="The Bellyflop command bar with Review mode and a local Qwen model">
+  </picture>
+</p>
 
 Press **Control Option Space** from another app. Ask where a control is, watch for a label, mark up the screen or walk through an edit. Give a new instruction mid-task. Press **Esc twice** to stop.
 
@@ -10,7 +15,12 @@ Bellyflop is an independent, MIT-licensed alternative to [Skydive](https://opena
 
 **Preview release.** The command bar, local models and practice task are usable today. Live capture and input depend on macOS permissions. Small models make mistakes. Read the proposed action and check its target before you approve it.
 
-<p align="center"><img src="docs/images/Start.png" width="760" alt="Bellyflop start page with a swimmer diving across a blue pool"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/Dark.png">
+    <img src="docs/images/Start.png" width="760" alt="Start page with built-in commands and a diver silhouetted beside an orange sun">
+  </picture>
+</p>
 
 ## Start in a minute
 
@@ -36,13 +46,14 @@ For an Apple Speech build without the C++ helper or network dependencies, run `W
 
 | Task | How it works |
 | --- | --- |
-| Guide | Explain a screen, point at a control, draw a circle, rectangle or line, leave a colored note. No app control. |
+| Guide | Explain a screen, point at a control, draw several shapes, leave a note, change its colors or size. No app control. |
+| Watch | Watch for a text label locally or check a visible condition with a model. The watcher can only report what it sees. |
 | Review | Check each model action before it runs. Direct launch and scrolling commands can run immediately. |
 | Assist | Allow common navigation while retaining review for clicks, drags, typing and other consequential inputs. |
 | Voice | Apple on-device speech with live partials, or local whisper.cpp with multilingual Base or your own GGML weights. |
 | Models | Managed Ollama, existing Ollama, LM Studio, llama.cpp, OpenAI, Anthropic and compatible Chat Completions servers. |
 | Classifier | A second model and your own rules can block an action or ask for review. Built-in checks still apply. |
-| Interrupt | Move the mouse or type in another app to pause. Review the request before retrying. Stop, close or double Escape to cancel. |
+| Interrupt | Start a new phrase, move the mouse or type in another app to pause. Resume before any input has started, or edit your request. Stop, close or double Escape to cancel. |
 
 <p align="center"><img src="docs/images/Review.png" width="508" alt="Review in Notes with proposed text, Cancel and Allow once"></p>
 

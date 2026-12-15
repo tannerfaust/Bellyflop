@@ -135,7 +135,8 @@ struct WhisperCLI: Sendable {
         guard let text = String(data: bytes, encoding: .utf8) else { return nil }
         let words = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { line in
-                !line.isEmpty && !(line.hasPrefix("[") && line.hasSuffix("]"))
+                line.contains(where: { $0.isLetter || $0.isNumber })
+                    && !(line.hasPrefix("[") && line.hasSuffix("]"))
                     && !(line.hasPrefix("(") && line.hasSuffix(")"))
             }.joined(separator: " ")
         return words.isEmpty ? nil : words

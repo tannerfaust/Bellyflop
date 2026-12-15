@@ -26,17 +26,18 @@ app=.build/Bellyflop.app/Contents/MacOS/Bellyflop
 
 ## Preview test record
 
-Test host on 14 December 2026 was an Apple silicon Mac with 16 GB memory, macOS 27.0.1, Xcode 27.2 and Swift 6.4.2.
+Test host on 14–15 December 2026 was an Apple silicon Mac with 16 GB memory, macOS 27.0.1, Xcode 27.2 and Swift 6.4.2.
 
 | Coverage | Result |
 | --- | --- |
-| Flight | 50 tests cover commands, steps, approvals, malformed outputs, cancellation, sharing and request budgets. |
-| Desktop | 18 tests cover screen geometry, small labels, image conversion, changed targets, Unicode and input metadata. |
-| Voice | 19 tests include a synthesized English sentence processed by the signed Whisper helper, segmentation, cancellation and simulated Apple recognition. |
-| Providers | 13 tests cover request formats, download progress, redirect rejection, authentication scope, cloud aliases and Keychain. |
-| App | 6 tests cover routing, preferences, practice isolation and both temporary installer downloads. |
+| Flight | 59 tests cover commands, steps, consent, grammar, cancellation, request budgets, read-only watching, grouped marks and speech interruptions. |
+| Desktop | 27 tests cover screen geometry, OCR, changed targets, Unicode, cross-display checks and resizable annotations. |
+| Voice | 23 tests include a synthesized English sentence processed by the signed Whisper helper, segmentation, cancellation and simulated Apple recognition. |
+| Providers | 16 tests cover reasoning settings, request formats, download progress, redirect rejection, authentication scope, cloud aliases and Keychain. |
+| App | 11 tests cover routing, per-role settings, practice isolation, download lifecycle and both temporary installer downloads. |
 | Running app | Opened Calculator, confirmed the review named Calculator, cancelled typing with two Esc presses, placed and cleared a note, discovered and tested the installed model and completed image-backed Practice. |
 | Local inference | Qwen3.5 2B returned the target at (755, 820) for a synthetic Export label. The same model acting as planner and classifier completed the two-click palette task with text, then with text and image. |
+| Further checks | Synthetic English and Russian audio transcribed through the bundled helper. Local Qwen identified Save from a Russian request, drew two pointers at distinct coordinates and waited for a simulated download status to change before reporting completion. |
 | Delivery | Local release package, independent source build, signature and unpacked app checks. |
 
 The default suite skips four optional tests for networking, Keychain and the external helper. Performance on the small synthetic tasks is not a benchmark of real desktop reliability. See [model measurements](Providers.md).

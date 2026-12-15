@@ -21,7 +21,6 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private let whisper: WhisperCLI?
     private var segmenter = WhisperSegmenter()
-    private var clips: AsyncStream<Data>.Continuation?
     private var transcription: Task<Void, Never>?
 
     init(whisper: WhisperCLI? = nil) {
@@ -72,11 +71,7 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
         audio.setSampleBufferDelegate(self, queue: queue)
         session.startRunning()
         guard session.isRunning else { throw VoiceError("Couldn’t start the microphone. Check Sound → Input.") }
-        if let whisper {
-            startTranscription(whisper)
-        } else {
-            try nextTurn()
-        }
+        if whisper == nil { try nextTurn() }
         lastSample = now
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1)
@@ -89,24 +84,25 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
         sink?.yield(.listening(true))
     }
 
-    private func startTranscription(_ cli: WhisperCLI) {
-        // Maintain order and bound pending audio even when a large model runs slowly.
-        let (stream, clips) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingOldest(1))
-        self.clips = clips
-        transcription = Task { [sink] in
+    private func transcribe(_ wav: Data, with cli: WhisperCLI) {
+        let id = turnID
+        transcription = Task { [weak self] in
+            let event: VoiceEvent
             do {
-                for await wav in stream {
-                    guard let text = try await cli.transcribe(wav) else { continue }
-                    try Task.checkCancellation()
-                    sink?.yield(.final(text))
-                }
+                guard let text = try await cli.transcribe(wav) else { return }
+                event = .final(text)
             } catch {
-                if !Task.isCancelled { sink?.yield(.failure(error.localizedDescription)) }
+                event = .failure(error.localizedDescription)
+            }
+            // Serialize completion with speech onset and stop, including cancellation races.
+            self?.queue.async { [weak self] in
+                guard let self, turnID == id else { return }
+                sink?.yield(event)
             }
         }
     }
 
-    private func appendWhisper(_ buffer: CMSampleBuffer, time: TimeInterval) throws {
+    private func appendWhisper(_ buffer: CMSampleBuffer, time: TimeInterval, cli: WhisperCLI) throws {
         let unsupported = VoiceError("The microphone did not deliver 16 kHz mono PCM. Choose another input.")
         guard let format = buffer.formatDescription?.audioStreamBasicDescription,
             format.mFormatID == kAudioFormatLinearPCM, format.mBitsPerChannel == 16,
@@ -119,10 +115,15 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
             let pcm = UnsafeBufferPointer(
                 start: data.assumingMemoryBound(to: Int16.self),
                 count: Int(buffers[0].mDataByteSize) / 2)
-            for clip in try segmenter.append(pcm) {
-                if case .dropped = clips?.yield(clip) {
-                    throw VoiceError(
-                        "Whisper fell behind. Try a smaller model or pause longer between requests.")
+            for event in try segmenter.append(pcm) {
+                switch event {
+                case .speechBegan:
+                    turnID = UUID()
+                    transcription?.cancel()
+                    transcription = nil
+                    sink?.yield(.speechBegan)
+                case .clip(let clip):
+                    transcribe(clip, with: cli)
                 }
             }
         }
@@ -171,8 +172,8 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
                 close(Self.explanation(for: error))
                 return
             }
-        } else if let event = turn.transcription(text, final: final, at: now) {
-            sink?.yield(event)
+        } else {
+            for event in turn.transcription(text, final: final, at: now) { sink?.yield(event) }
         }
         guard final || error != nil else { return }
         if turn.finishingSince == nil { request?.endAudio() }
@@ -204,8 +205,10 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
         guard output === self.output, sampleBuffer.isValid else { return }
         let time = now
         lastSample = time
-        if whisper != nil {
-            do { try appendWhisper(sampleBuffer, time: time) } catch { close(error.localizedDescription) }
+        if let whisper {
+            do { try appendWhisper(sampleBuffer, time: time, cli: whisper) } catch {
+                close(error.localizedDescription)
+            }
             return
         }
         guard let request else { return }
@@ -232,8 +235,6 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
         watchdog = nil
         transcription?.cancel()
         transcription = nil
-        clips?.finish()
-        clips = nil
         segmenter = WhisperSegmenter()
         if turn.finishingSince == nil { request?.endAudio() }
         recognition?.cancel()

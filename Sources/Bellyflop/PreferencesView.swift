@@ -8,14 +8,14 @@ import Voice
 struct PreferencesView: View {
     @Bindable var app: AppModel
     @Environment(\.colorScheme) private var scheme
-    @State private var locales = [Locale]()
+    @State private var showShortcuts = false
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 9) {
-                    Dive().frame(width: 25, height: 25).padding(5).background(
-                        Color.pool, in: RoundedRectangle(cornerRadius: 9))
+                    Dive(onTile: true).frame(width: 25, height: 25).padding(5).background(
+                        Color.ink, in: RoundedRectangle(cornerRadius: 9))
                     Text("Bellyflop").font(.system(size: 20, weight: .bold)).tracking(-0.65)
                 }.padding(.bottom, 23).padding(.leading, 8)
                 ForEach(Page.allCases) { page in
@@ -30,9 +30,10 @@ struct PreferencesView: View {
                         }
                         .padding(.leading, 11).frame(height: 35)
                         .background(
-                            app.page == page ? Color.pool : .clear, in: RoundedRectangle(cornerRadius: 9)
+                            app.page == page ? scheme.strong.opacity(0.09) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 9)
                         )
-                        .foregroundStyle(app.page == page ? Color.white : .primary)
+                        .foregroundStyle(app.page == page ? scheme.strong : scheme.strong.opacity(0.82))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
@@ -44,19 +45,50 @@ struct PreferencesView: View {
                 if !app.hotkeyIssue.isEmpty {
                     Text(app.hotkeyIssue).font(.caption).foregroundStyle(.orange)
                 }
-                Button {
-                    app.openPanel()
-                } label: {
-                    HStack {
-                        Text("Open bar").font(.system(size: 12, weight: .medium))
-                        Spacer()
-                        Text(app.preferences.shortcut.rawValue).font(.system(size: 11)).foregroundStyle(
-                            .secondary)
-                    }.padding(10).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
-                }.buttonStyle(.plain)
+                if app.page == .start {
+                    Button {
+                        showShortcuts.toggle()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "keyboard")
+                            Text("Keyboard shortcuts").font(.system(size: 12, weight: .medium))
+                        }.padding(8).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(scheme.detail).popover(
+                        isPresented: $showShortcuts, arrowEdge: .trailing
+                    ) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("Keyboard shortcuts").font(.headline)
+                            ForEach(
+                                [
+                                    ("Show or hide", app.preferences.shortcut.rawValue),
+                                    ("Send request", "Return"),
+                                    ("Toggle voice", "⌘D"), ("Open settings", "⌘,"), ("Stop task", "Esc  Esc"),
+                                ], id: \.0
+                            ) { item in
+                                HStack {
+                                    Text(item.0)
+                                    Spacer()
+                                    Text(item.1).fontWeight(.semibold).monospacedDigit()
+                                }
+                            }
+                        }.frame(width: 230).padding(20)
+                    }
+                } else {
+                    Button {
+                        app.openPanel()
+                    } label: {
+                        HStack {
+                            Text("Open bar").font(.system(size: 12, weight: .medium))
+                            Spacer()
+                            Text(app.preferences.shortcut.rawValue).font(.system(size: 11)).foregroundStyle(
+                                .secondary)
+                        }.padding(10).background(
+                            .primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+                    }.buttonStyle(.plain)
+                }
             }.padding(.horizontal, 13).padding(.top, 45).padding(.bottom, 16).frame(width: 193)
-                .background(Color(nsColor: .windowBackgroundColor))
-            Divider()
+                .background(scheme == .light ? Color(white: 0.957) : Color(white: 0.16))
+            Rectangle().fill(scheme == .light ? Color(white: 0.875) : Color(white: 0.24)).frame(width: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 19) {
                     switch app.page {
@@ -70,16 +102,16 @@ struct PreferencesView: View {
                 }.padding(.horizontal, 34).padding(.top, 43).padding(.bottom, 27)
             }.id(app.page).scrollBounceBehavior(.basedOnSize)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(
-                    scheme == .light ? .white : Color(nsColor: .textBackgroundColor))
-        }.ignoresSafeArea().tint(Color.pool)
+                    scheme == .light ? Color.white : Color(white: 0.107))
+        }.ignoresSafeArea().tint(scheme.strong)
     }
 
     @ViewBuilder private var start: some View {
         PoolArt()
         VStack(alignment: .leading, spacing: 6) {
-            Text("Take the plunge.").font(.system(size: 32, weight: .bold)).tracking(-1)
+            Text("Take the plunge.").font(.system(size: 30, weight: .semibold)).tracking(-0.9)
             Text(
-                "Ask by voice or text. Bellyflop can point things out, draw on your screen and work across Mac apps."
+                "Speak or type a request. Bellyflop can point to a control, mark up your screen or work across your Mac apps."
             )
             .font(.system(size: 14)).lineSpacing(2).foregroundStyle(.secondary).fixedSize(
                 horizontal: false, vertical: true)
@@ -93,11 +125,12 @@ struct PreferencesView: View {
                     Text(app.preferences.shortcut.rawValue).opacity(0.82)
                 }
             }.buttonStyle(Primary())
-            Button("Set up a model") { app.page = .models }.buttonStyle(.link)
+            Button(app.installed ? "Choose models" : "Set up a model") { app.page = .models }.buttonStyle(
+                InlineAction())
         }
         Divider()
         VStack(alignment: .leading, spacing: 12) {
-            Text("Try it without a model").font(.headline)
+            Text("Try a built-in command").font(.headline)
             ForEach(
                 [
                     ("app", "Open Calculator"), ("square.and.pencil", "Note Take a break"),
@@ -118,8 +151,8 @@ struct PreferencesView: View {
         }
         HStack(spacing: 9) {
             Image(systemName: "hand.raised")
-            Text("Press Esc twice to stop. ").foregroundStyle(.secondary)
-            Button("Manage permissions") { app.page = .access }.buttonStyle(.link)
+            Text("Press Esc twice to stop.").foregroundStyle(.secondary)
+            Button("Manage permissions") { app.page = .access }.buttonStyle(InlineAction())
         }.font(.callout)
     }
 

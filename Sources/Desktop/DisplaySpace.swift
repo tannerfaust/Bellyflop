@@ -10,7 +10,9 @@ struct DisplaySpace: Equatable, Sendable {
 
     @MainActor static func underPointer() throws -> DisplaySpace {
         let location = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(location) }) ?? NSScreen.main
+        guard
+            let screen = NSScreen.screens.first(where: { NSMouseInRect(location, $0.frame, false) })
+                ?? NSScreen.main
         else {
             throw DesktopError.display
         }
@@ -53,6 +55,18 @@ struct DisplaySpace: Equatable, Sendable {
         CGPoint(x: appKit.minX + global.x - quartz.minX, y: appKit.maxY - (global.y - quartz.minY))
     }
 
+    /// AX positions and sizes are global Quartz points. A window may straddle
+    /// two displays even though the actual text field is entirely on one.
+    func verifyKeyboardFocus(element: CGRect?, window: CGRect?) throws {
+        let targets = [element, window].compactMap { $0 }.filter {
+            !$0.isEmpty && !$0.isInfinite && $0.minX.isFinite && $0.minY.isFinite && $0.width.isFinite
+                && $0.height.isFinite
+        }
+        guard !targets.isEmpty, targets.allSatisfy({ !quartz.intersection($0).isEmpty }) else {
+            throw DesktopError.keyboardDisplay
+        }
+    }
+
     var captureSize: CGSize {
         // Keep sufficient detail for OCR without shipping Retina-sized frames.
         let scale = min(1.5, 1920 / max(quartz.width, quartz.height))
@@ -62,11 +76,14 @@ struct DisplaySpace: Equatable, Sendable {
 
 enum DesktopError: LocalizedError {
     case display, coordinate, recording, noFrame, unavailable, inaccessible, stale, secure, protectedApp
-    case unknownApp, invalidKey, badEvent, obstruction, inactive, changed
+    case unknownApp, invalidKey, badEvent, obstruction, inactive, changed, keyboardDisplay
+    case missingMark, invalidColor, missingLabel, markLimit
 
     var errorDescription: String? {
         switch self {
         case .display: "The display changed. Move your pointer to the right screen and try again."
+        case .keyboardDisplay:
+            "Couldn’t locate the keyboard target on this display. Move your pointer to the active app and retry."
         case .coordinate: "The requested position is outside the display."
         case .recording: "Allow Screen Recording for Bellyflop, then quit and reopen it."
         case .noFrame: "The screen stream stopped. Check Screen Recording access and try again."
@@ -81,6 +98,10 @@ enum DesktopError: LocalizedError {
         case .badEvent: "Could not create that input event."
         case .obstruction: "A Bellyflop window covers the target. Move it aside and retry."
         case .inactive: "Start a task before capturing or controlling the screen."
+        case .missingMark: "Add a note or drawing first."
+        case .missingLabel: "The last drawing has no text to resize."
+        case .markLimit: "That drawing has reached its size limit."
+        case .invalidColor: "Use a color name like blue or a six-digit hex color."
         }
     }
 }

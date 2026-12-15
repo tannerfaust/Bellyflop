@@ -3,6 +3,8 @@ import Speech
 
 public enum VoiceEvent: Sendable, Equatable {
     case listening(Bool)
+    /// Sent once when speech starts. Use this to pause work, never to authorize an action.
+    case speechBegan
     /// Replaces the current hypothesis. The recognizer may still revise these words.
     case partial(String)
     /// One completed utterance. Listening continues until stopped or interrupted.

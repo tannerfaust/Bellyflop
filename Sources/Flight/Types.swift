@@ -40,6 +40,7 @@ public enum Action: Equatable, Sendable {
     case type(String)
     case key(String)
     case mark(Mark)
+    case sketch([Mark], caption: String)
     case clear
     case wait(Int)
     case answer(String)
@@ -69,4 +70,21 @@ public struct Observation: Sendable {
     func observe(image: Bool, ocr: Bool) async throws -> Observation
     func perform(_ action: Action, on scene: Observation, pace: Pace) async throws
     func clear()
+    func endObservation()
+    func restyleLastMark(color: String?, background: String?) throws
+    func resizeLastMark(larger: Bool) throws
+    func removeLastMark() throws
+}
+
+extension Computer {
+    public func endObservation() {}
+    public func restyleLastMark(color: String?, background: String?) throws {
+        throw FlightError.message("This window does not support editing drawings.")
+    }
+    public func resizeLastMark(larger: Bool) throws {
+        throw FlightError.message("This window does not support resizing drawings.")
+    }
+    public func removeLastMark() throws {
+        throw FlightError.message("This window does not support removing a drawing.")
+    }
 }

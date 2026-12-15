@@ -1,6 +1,6 @@
 # Skydive on Mac
 
-Public product research · 14 December 2026
+Public product research · 14–15 December 2026
 
 OpenAI calls the feature **Skydive**. It combines screen guidance and desktop control in a single session. This reference covers launch documentation. It makes no claims about feature parity, benchmark results or hands-on testing. [Launch announcement](https://openai.com/index/meet-skydive/)
 
@@ -28,3 +28,20 @@ The [system card, sections 10.1 and 10.4.2](https://deploymentsafety.openai.com/
 - **Identify where inference happens.** A server on localhost can route requests to [Ollama Cloud](https://docs.ollama.com/cloud). For strictly local inference, use local weights and [disable cloud features](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1` on the server. Check both the planner and any secondary reviewer.
 - **Separate observations from authority.** Screen text can mislead a model. Validate proposed actions in the app, recheck focus after delays, limit steps and verify the result. A model response cannot authorize its own action. See the [computer-use guide](https://developers.openai.com/api/docs/guides/tools-computer-use) and [driver guidance](https://developers.openai.com/api/docs/guides/tools-computer-use-sdk-drivers).
 - **Measure the whole interaction.** Time the first visible response, a verified edit and a stop during inference separately. A model accepting [still images](https://docs.ollama.com/capabilities/vision) and transcribed speech has different latency and context from a continuous audiovisual stream. Report results by model and hardware.
+
+
+## Implementation review
+
+The [Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) and [interactive walkthrough](https://learn.chatgpt.com/docs/features/skydive) informed a second interaction pass. These are observable similarities and limits of this independent implementation.
+
+| Area | Bellyflop behavior and limits |
+| --- | --- |
+| Entry | Dock, menu bar, configurable hotkey, top-center panel and corner snapping. The default adds Option to avoid the common input-source shortcut. |
+| Typed and spoken work | The same session accepts both. Apple Speech can start selected launches and clear marks on stable partials. Whisper detects speech onset to interrupt and transcribes after pauses. Clicks, typing and drags wait for approval. |
+| Visual guidance | Local text lookup and model annotations. Up to six marks per sketch. Hover to close, resize and recolor the latest drawing, or clear them all. An overlay can be wrong even if its coordinates are valid. |
+| Changing screens | Local OCR can watch for text. A separate bounded model loop checks conditions against new observations. It stops if the observed app or display changes. Continuous audiovisual model processing and video-timeline accuracy are outside this preview. |
+| Takeover | Pointer movement or keyboard input elsewhere can pause the task. Before input begins, Resume rechecks the screen. Once input may have started, edit the request. The app never silently replays an interrupted edit. Double Escape within one second stops work without erasing a draft. |
+| Budget | Brief notices at tenth intervals, a halfway microphone pause, Return to continue, ⌘D to continue with voice. The limit counts local or remote inference requests. There is no shared ChatGPT quota or credit billing in Bellyflop. |
+| Privacy | Account-independent preferences and an in-memory session. API keys use Keychain. Remote inference requires sharing consent. A local model has no access to ChatGPT memories, account data or personalizations. |
+
+See the [verification record](Testing.md) for live and simulated checks. The [OpenAI launch description](https://openai.com/index/meet-skydive/) describes direct audiovisual inputs. Bellyflop’s public adapters instead process selected screen frames, OCR and text from local speech recognition.

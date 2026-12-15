@@ -12,6 +12,15 @@ final class TestComputer: Computer {
     var actions: [Action] = []
     var performedOn: [Observation] = []
     var clearCount = 0
+    var endedAt: [Int] = []
+    var edits: [MarkEdit] = []
+    var pid: Int32 = 42
+    func endObservation() { endedAt.append(captures.count) }
+    func restyleLastMark(color: String?, background: String?) throws {
+        edits.append(.style(color: color, background: background))
+    }
+    func resizeLastMark(larger: Bool) throws { edits.append(.size(larger: larger)) }
+    func removeLastMark() throws { edits.append(.remove) }
     var failure: FlightError?
     var beforeFrame: (() async -> Void)?
 
@@ -19,7 +28,7 @@ final class TestComputer: Computer {
         captures.append(Capture(image: image, ocr: ocr))
         await beforeFrame?()
         return Observation(
-            app: "Editor", pid: 42, displayID: 7,
+            app: "Editor", pid: pid, displayID: 7,
             jpeg: image ? Data([1, 2, 3]) : nil,
             text: ocr ? labels : "", secure: secure)
     }

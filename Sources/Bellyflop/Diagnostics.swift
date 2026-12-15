@@ -53,7 +53,7 @@ import SwiftUI
                 PreferencesView(app: dark), width: 816, height: 645, url: directory.appending(path: "Dark.png"),
                 dark: true)
             for (name, phase) in [
-                ("Bar", Phase.idle),
+                ("Bar", Phase.idle), ("BarLight", Phase.idle), ("Draft", Phase.idle),
                 ("Review", .approval(Approval("Review · Notes", "Type “Lunch with Ada at noon”"))),
                 ("Answer", .done("Choose Format, then select Bold. You can also press ⌘B.")),
                 ("Long", .done(String(repeating: "Go to the next page. ", count: 70))),
@@ -61,7 +61,8 @@ import SwiftUI
             ] {
                 let app = AppModel(preview: true)
                 app.phase = phase
-                app.preferences.sight = .vision
+                if name != "BarLight" { app.preferences.sight = .vision }
+                if name == "Draft" { app.draft = "Highlight the Export button" }
                 if name == "Listening" {
                     app.volume = 0.72
                     app.listening = true
@@ -70,7 +71,8 @@ import SwiftUI
                 let view = PanelView(app: app)
                 let height = NSHostingView(rootView: view).fittingSize.height.rounded(.up)
                 try await write(
-                    view, width: 508, height: height, url: directory.appending(path: name + ".png"), dark: true)
+                    view, width: 508, height: height, url: directory.appending(path: name + ".png"),
+                    dark: name != "BarLight" && name != "Draft")
             }
             exit(0)
         } catch {
@@ -124,6 +126,17 @@ extension Host {
             state.submit("Note Hello from Bellyflop")
             try? await Task.sleep(for: .milliseconds(300))
             check(state.phase == .done("Note at 500, 300 Hello from Bellyflop"), "native note")
+            for (goal, reply) in [
+                ("Make the background red", "Updated the last drawing."),
+                ("Make the text larger", "Enlarged the drawing."),
+                ("Remove last drawing", "Removed the last drawing."),
+            ] {
+                state.submit(goal)
+                try? await Task.sleep(for: .milliseconds(120))
+                check(state.phase == .done(reply), goal)
+            }
+            state.submit("Note Clear me")
+            try? await Task.sleep(for: .milliseconds(150))
             state.submit("Clear drawings")
             try? await Task.sleep(for: .milliseconds(150))
             check(state.phase == .done("Clear drawings"), "clear marks")

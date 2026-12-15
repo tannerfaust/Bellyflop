@@ -4,27 +4,32 @@ import SwiftUI
 struct PanelView: View {
     @Bindable var app: AppModel
     @FocusState private var editing: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var scale
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var stroke: Color { scheme.strong.opacity(contrast == .increased ? 0.46 : 0.145) }
+    private var surface: RoundedRectangle { RoundedRectangle(cornerRadius: 19, style: .continuous) }
     private var canSubmit: Bool { !app.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var busy: Bool { app.phase.active || app.phase == .paused }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                Dive().frame(width: 31, height: 31).overlay(Grip()).help("Drag to a top corner or the center")
+            HStack(spacing: 12) {
+                Dive().frame(width: 28, height: 28).overlay(Grip()).help("Drag to a top corner or the center")
                 TextField("", text: $app.draft)
                     .font(.system(size: 16, weight: .regular)).textFieldStyle(.plain)
                     .background(alignment: .leading) {
                         if app.draft.isEmpty {
-                            Text(busy ? "Change direction…" : "Ask or give a command…")
-                                .font(.system(size: 16)).foregroundStyle(.white.opacity(0.67))
+                            Text(busy ? "Change direction…" : "Ask Bellyflop…")
+                                .font(.system(size: 16)).foregroundStyle(scheme.detail)
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
-                    .focused($editing).onSubmit { app.submit() }
+                    .focused($editing).onSubmit { app.submitDraft() }
                     .accessibilityLabel("Command")
                 PanelButton(
                     icon: app.listening ? "mic.fill" : app.starting ? "ellipsis" : "mic",
                     hint: app.listening ? "Mute (⌘D)" : "Start voice (⌘D)",
-                    color: app.listening ? .sun : .white.opacity(0.88)
+                    color: app.listening ? scheme.notice : scheme.strong
                 ) { app.toggleVoice() }
                 if busy {
                     Button {
@@ -32,46 +37,54 @@ struct PanelView: View {
                     } label: {
                         Label("Stop", systemImage: "stop.fill").font(.system(size: 12, weight: .semibold))
                             .padding(.horizontal, 11).frame(height: 29).background(
-                                Color(red: 0.77, green: 0.17, blue: 0.21), in: Capsule())
+                                scheme.strong.opacity(0.07), in: RoundedRectangle(cornerRadius: 8)
+                            )
+                            .foregroundStyle(scheme.notice)
                     }.buttonStyle(.plain).help("Stop the task and microphone (Esc twice)")
                 }
-                if !busy || canSubmit {
+                if !busy || (canSubmit && app.pendingBudget == nil) {
                     Button {
                         app.submit()
                     } label: {
                         Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(
-                            canSubmit ? Color.ink : .white.opacity(0.5)
+                            canSubmit ? scheme.reversed : scheme.detail.opacity(0.64)
                         )
                         .frame(width: 30, height: 30).background(
-                            canSubmit ? Color.sky : Color.white.opacity(0.12), in: Circle())
+                            canSubmit ? scheme.strong : scheme.strong.opacity(0.07), in: Circle())
                     }.buttonStyle(.plain).disabled(!canSubmit).accessibilityLabel("Send")
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
+            .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 12)
             if app.listening {
                 HStack(spacing: 10) {
                     HStack(spacing: 2) {
                         ForEach(0..<9, id: \.self) { n in
-                            Capsule().fill(Color.sun).frame(
+                            Capsule().fill(Color.vermilion).frame(
                                 width: 2,
                                 height: 3
                                     + min(16, app.volume * Double([7, 16, 28, 20, 32, 24, 19, 13, 11][n])))
                         }
                     }.frame(height: 20)
-                    Text(app.transcript.isEmpty ? "Listening on this Mac" : app.transcript)
-                        .lineLimit(3).font(.system(size: 13)).foregroundStyle(Color.sun)
+                    Text(app.transcript.isEmpty ? "Listening on this Mac…" : app.transcript)
+                        .lineLimit(3).font(.system(size: 13)).foregroundStyle(scheme.strong)
                 }.padding(.horizontal, 19).padding(.bottom, 10)
             }
             if !app.voiceIssue.isEmpty {
                 HStack {
-                    Text(app.voiceIssue).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    Text(app.voiceIssue).foregroundStyle(scheme.notice).fixedSize(
+                        horizontal: false, vertical: true)
                     Spacer()
                     PanelButton(icon: "xmark", hint: "Dismiss voice error") { app.voiceIssue = "" }
                 }.padding(.horizontal, 16).padding(.bottom, 8)
             }
             status
-            Rectangle().fill(.white.opacity(0.12)).frame(height: 1).padding(.horizontal, 15)
-            HStack(spacing: 10) {
+            if !app.budgetNotice.isEmpty {
+                Text(app.budgetNotice).font(.system(size: 11).monospacedDigit()).foregroundStyle(scheme.detail)
+                    .padding(.horizontal, 18).padding(.bottom, 7)
+                    .accessibilityLabel("Session usage " + app.budgetNotice)
+            }
+            Rectangle().fill(stroke).frame(height: 1 / scale).padding(.horizontal, 15)
+            HStack(spacing: 12) {
                 panelMenu(app.preferences.mode.rawValue.capitalized, symbol: "cursorarrow") {
                     ForEach(Mode.allCases, id: \.self) { mode in
                         Button(mode.rawValue.capitalized) { app.preferences.mode = mode }
@@ -79,7 +92,7 @@ struct PanelView: View {
                 }
                 panelMenu(
                     app.preferences.sight == .off ? "Screen off" : app.preferences.sight.rawValue.capitalized,
-                    symbol: "display"
+                    symbol: app.preferences.sight == .off ? "eye.slash" : "display"
                 ) {
                     ForEach(Sight.allCases, id: \.self) { sight in
                         Button(sight == .off ? "Screen off" : sight == .text ? "Read text" : "Vision + text") {
@@ -99,23 +112,18 @@ struct PanelView: View {
                                 : app.preferences.destinations.joined(separator: " + ")
                         )
                         .lineLimit(1).truncationMode(.middle)
-                    }.foregroundStyle(app.preferences.destinations.isEmpty ? Color.sky : .sun)
+                    }.foregroundStyle(app.preferences.destinations.isEmpty ? scheme.detail : scheme.notice)
                 }.buttonStyle(.plain).help("Models and routing")
                 PanelButton(icon: "gearshape", hint: "Settings (⌘,)") { app.openSettings(.control) }
                 PanelButton(icon: "xmark", hint: "Close and stop") { app.hidePanel() }
             }
-            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.76))
+            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(scheme.detail)
             .padding(.leading, 18).padding(.trailing, 11).padding(.vertical, 5)
         }
-        .foregroundStyle(.white).tint(Color.sky).frame(width: 508).fixedSize(horizontal: false, vertical: true)
-        .background(
-            LinearGradient(
-                colors: [Color(red: 0.13, green: 0.15, blue: 0.225), Color.ink], startPoint: .top,
-                endPoint: .bottom),
-            in: RoundedRectangle(cornerRadius: 23, style: .continuous)
-        )
-        .overlay(RoundedRectangle(cornerRadius: 23, style: .continuous).strokeBorder(.white.opacity(0.18)))
-        .environment(\.colorScheme, .dark)
+        .foregroundStyle(scheme.strong).tint(scheme.strong).frame(width: 508)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(scheme.panel, in: surface)
+        .overlay(surface.strokeBorder(stroke, lineWidth: 1 / scale).allowsHitTesting(false))
         .onGeometryChange(for: CGFloat.self) {
             $0.size.height
         } action: { height in
@@ -132,7 +140,7 @@ struct PanelView: View {
                 Image(systemName: symbol)
                 Text(name)
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
-            }.fixedSize()
+            }.foregroundStyle(scheme.detail).fixedSize()
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(name)
     }
 
@@ -141,27 +149,32 @@ struct PanelView: View {
         case .idle: EmptyView()
         case .approval(let request):
             VStack(alignment: .leading, spacing: 10) {
-                Label(request.title, systemImage: "hand.raised.fill").foregroundStyle(Color.sun)
+                Label(request.title, systemImage: "hand.raised.fill").foregroundStyle(scheme.notice)
                     .font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                 result(request.detail)
+                if request.kind == .budget {
+                    Text("Return to continue  ·  ⌘D to continue with voice").font(.callout).foregroundStyle(
+                        scheme.detail)
+                }
                 HStack {
                     Button("Cancel") { app.stop() }.buttonStyle(.plain)
                     Spacer()
                     Button(request.button) { app.runner.approve(request) }.id(request.id).buttonStyle(
                         Primary(compact: true))
                 }
-            }.padding(12).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
+            }.padding(12).background(scheme.strong.opacity(0.049), in: RoundedRectangle(cornerRadius: 13))
                 .padding(.horizontal, 12).padding(.bottom, 11)
         case .running(let title):
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text(title).foregroundStyle(Color.sky).lineLimit(2)
+                Text(title).foregroundStyle(scheme.detail).lineLimit(2)
             }.padding(.horizontal, 19).padding(.bottom, 11)
         case .paused:
             HStack {
                 Text("Paused for you").foregroundStyle(.secondary)
                 Spacer()
-                Button("Edit request") { app.restoreDraft() }.buttonStyle(Primary(compact: true))
+                Button("Edit request") { app.restoreDraft() }.buttonStyle(.plain)
+                if app.canResume { Button("Resume") { app.resume() }.buttonStyle(Primary(compact: true)) }
             }.padding(.horizontal, 18).padding(.bottom, 10)
         case .done(let message):
             HStack(alignment: .top, spacing: 8) {
@@ -173,7 +186,7 @@ struct PanelView: View {
             }.padding(.leading, 19).padding(.trailing, 11).padding(.bottom, 10)
         case .failed(let issue):
             HStack {
-                result(issue).foregroundStyle(Color.sun)
+                result(issue).foregroundStyle(scheme.notice)
                 PanelButton(icon: "arrow.clockwise", hint: "Edit request") { app.restoreDraft() }
             }.padding(.leading, 19).padding(.trailing, 11).padding(.bottom, 10)
         }
@@ -197,10 +210,25 @@ private struct Grip: NSViewRepresentable {
     func makeNSView(context: Context) -> DragView { DragView() }
     func updateNSView(_ nsView: DragView, context: Context) {}
     final class DragView: NSView {
+        // Track the release explicitly. NSWindow.performDrag returns before a
+        // drag is complete and the system may consume the final mouseUp.
+        private var start: (pointer: NSPoint, origin: NSPoint)?
         override func mouseDown(with event: NSEvent) {
             guard let panel = window as? Deck else { return }
-            panel.performDrag(with: event)
-            panel.didDrop()
+            start = (NSEvent.mouseLocation, panel.frame.origin)
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard let start, let panel = window as? Deck else { return }
+            let point = NSEvent.mouseLocation
+            panel.setFrameOrigin(
+                NSPoint(
+                    x: start.origin.x + point.x - start.pointer.x,
+                    y: start.origin.y + point.y - start.pointer.y))
+        }
+        override func mouseUp(with event: NSEvent) {
+            guard start != nil else { return }
+            start = nil
+            (window as? Deck)?.didDrop()
         }
         override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     }

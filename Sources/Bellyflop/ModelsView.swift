@@ -70,7 +70,10 @@ private struct RouteForm: View {
                     Button("Save key") { saveKey() }.disabled(secret.isEmpty)
                     Button("Remove") { removeKey() }
                 }
-                caption("Keys live in macOS Keychain, scoped to the provider and base URL.")
+                caption(
+                    secret.isEmpty
+                        ? "Keys live in macOS Keychain, scoped to the provider and base URL."
+                        : "Save the edited key or clear the field before refreshing or testing.")
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Model ID").fontWeight(.medium)
@@ -81,23 +84,47 @@ private struct RouteForm: View {
                             ForEach(names, id: \.self) { name in Button(name) { route.model = name } }
                         }.frame(width: 118)
                     }
-                    Button("Refresh") { connect(infer: false) }.disabled(managed && !app.installed)
+                    Button("Refresh") { connect(infer: false) }
+                        .disabled(!secret.isEmpty || (managed && !app.installed))
+                }
+            }
+            if route.connection.canChooseReasoning {
+                VStack(alignment: .leading, spacing: 6) {
+                    Row("Reasoning") {
+                        Picker("Reasoning", selection: $route.reasoning) {
+                            Text("Automatic").tag(Reasoning.automatic)
+                            Text("Disabled").tag(Reasoning.disabled)
+                            Text("Server default").tag(Reasoning.serverDefault)
+                        }.labelsHidden().frame(width: 218)
+                    }
+                    switch route.reasoning {
+                    case .automatic:
+                        caption("Ask local Qwen3 models to skip extra reasoning for faster replies.")
+                    case .disabled:
+                        caption(
+                            "Ask for a direct reply. If your server rejects this setting, choose Server default."
+                        )
+                    case .serverDefault:
+                        caption("Let the server decide. If replies take too long or end early, try Disabled.")
+                    }
                 }
             }
             if route.connection.kind == .ollama {
                 HStack {
-                    Button("Qwen3.5 · 2B") { route.model = "qwen3.5:2b" }
-                    Button("Qwen3.5 · 4B") { route.model = "qwen3.5:4b" }
+                    Button("Qwen3.5 · 2B") { route.model = "qwen3.5:2b" }.buttonStyle(InlineAction())
+                    Button("Qwen3.5 · 4B") { route.model = "qwen3.5:4b" }.buttonStyle(InlineAction())
                     Spacer()
                     Link("Model library ↗", destination: URL(string: "https://ollama.com/library")!)
-                }.buttonStyle(.link).font(.callout)
+                        .buttonStyle(.link)
+                }.font(.callout)
                 if names.contains(route.model) {
                     HStack {
                         Label("Installed on this Mac", systemImage: "checkmark.circle.fill")
                             .font(.callout).foregroundStyle(.secondary)
                         Spacer()
                         if managed {
-                            Button("Remove model…") { removal = route }.buttonStyle(.link).font(.callout)
+                            Button("Remove model…") { removal = route }.buttonStyle(InlineAction()).font(
+                                .callout)
                         }
                     }
                 }
@@ -137,7 +164,7 @@ private struct RouteForm: View {
                     .buttonStyle(Primary(compact: true)).disabled(route.model.isEmpty)
                 }
                 Button("Test model") { connect(infer: true) }
-                    .disabled(route.model.isEmpty || (managed && !app.installed))
+                    .disabled(!secret.isEmpty || route.model.isEmpty || (managed && !app.installed))
                 if managed {
                     Spacer()
                     Button("Show files") { NSWorkspace.shared.open(Runtime.directory) }.disabled(!app.installed)
@@ -145,7 +172,7 @@ private struct RouteForm: View {
             }
         }
         if !message.isEmpty && !app.pulling { Text(message).font(.callout).textSelection(.enabled) }
-        if !app.modelStatus.isEmpty && (app.pulling || message.isEmpty) {
+        if !app.modelStatus.isEmpty && (app.pulling || (message.isEmpty && route.connection.kind == .ollama)) {
             Text(app.modelStatus).font(.callout).lineLimit(3)
         }
         Divider()
@@ -166,11 +193,11 @@ private struct RouteForm: View {
                 app.modelsRoute = snapshot
                 app.modelList = models
             }
-            .onChange(of: route.url) { _, _ in
-                secret = ""
+            .onChange(of: route) { old, new in
+                if old.url != new.url || old.connection != new.connection { secret = "" }
                 message = ""
+                if !app.pulling { app.modelStatus = "" }
             }
-            .onChange(of: route.model) { _, _ in message = "" }
             .onChange(of: app.pulling) { _, _ in message = "" }
             .onDisappear {
                 test?.cancel()
@@ -187,6 +214,7 @@ private struct RouteForm: View {
             do {
                 let client = try await value.client(app.inference.runtime)
                 try await client.remove(model: value.model)
+                app.modelStatus = ""
                 app.modelList = try await client.models()
                 message = "Removed \(value.model)."
             } catch { message = error.localizedDescription }
@@ -214,7 +242,6 @@ private struct RouteForm: View {
         test = Task {
             defer { testing = false }
             do {
-                let client = try await value.client(app.inference.runtime)
                 if infer {
                     let request =
                         classifier
@@ -224,9 +251,7 @@ private struct RouteForm: View {
                             goal: "Answer with only the word Ready.", preferences: "",
                             scene: Flight.Observation(app: "Example", pid: 0, displayID: 0), history: [],
                             guide: true)
-                    let reply = try await client.complete(
-                        model: value.model, system: request.system,
-                        prompt: request.prompt, schema: request.schema)
+                    let reply = try await value.predict(request, runtime: app.inference.runtime)
                     if classifier {
                         let verdict = try Planner.verdict(reply.text)
                         message = "Ready · Classifier returned “\(verdict.rawValue)”."
@@ -237,6 +262,7 @@ private struct RouteForm: View {
                     }
                     message = "Ready · \(value.model) returned a valid answer."
                 } else {
+                    let client = try await value.client(app.inference.runtime)
                     let available = try await client.models()
                     app.modelList = available
                     app.modelsRoute = value

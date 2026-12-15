@@ -13,11 +13,11 @@ Bellyflop is a Swift package. AppKit owns the application lifetime, global short
 ## A request
 
 1. Typed and finalized spoken requests enter the same parser. Simple explicit commands avoid inference. A few stable Apple Speech partials can start safe steps. Model output and recognized screen text never enter this parser.
-2. The runner captures a generation number. A new submission cancels previous work and resolves any waiting approval. Stale completions cannot commit another action or replace the current result.
+2. The runner captures a generation number. A new submission cancels previous work, drops the active screen stream and resolves any waiting approval. A replacement spoken instruction revokes the prior input review at voice onset. Stale completions cannot commit another action or replace the current result.
 3. Before a remote planner observation, the runner checks sharing consent and request limits. Each model step sees the current goal, recent context and an observation. For explicit ordered tasks it can retain separate clauses until the observed target matches the completed action.
-4. The planner requests one JSON object. An invalid reply gets one correction attempt. An independent decoder validates types, ranges, text and action names. No action accepts scripts or shell commands.
+4. The planner requests one JSON object. An invalid reply gets one correction attempt. An independent decoder validates types, ranges, text and action names. No action accepts scripts or shell commands. A sketch can contain up to six validated drawings. The watch loop has a separate schema that only reports visible evidence or waits.
 5. Policy decides whether the action can be attempted. An optional second model sees the proposal and can tighten the decision. If manual review is required, the bar highlights the target and waits for a single approval.
-6. The nonactivating panel releases key focus. The adapter checks focus and target stability before posting events. A fresh observation follows each model control step. An answer, clarification, annotation, repeated step or configured limit ends the loop.
+6. The nonactivating panel releases key focus. The adapter checks focus and target stability before posting events. A fresh observation follows each model control step. A user pause offers a full recheck only until input starts. Once typing or other input may have begun, resumption requires editing or resubmitting the goal. An answer, clarification, annotation, repeated step or configured limit ends the loop.
 
 ## Extending the app
 

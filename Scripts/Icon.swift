@@ -18,18 +18,13 @@ func draw(_ c: CGContext, size: Int) {
     c.setShadow(
         offset: CGSize(width: 0, height: -15), blur: 22, color: NSColor.black.withAlphaComponent(0.28).cgColor)
     c.addPath(path)
-    c.setFillColor(rgb(0x122071))
+    c.setFillColor(rgb(0x1c1d1c))
     c.fillPath()
     c.restoreGState()
     c.addPath(path)
     c.clip()
-    let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    let gradient = CGGradient(
-        colorsSpace: space, colors: [rgb(0x568aff), rgb(0x2747ec), rgb(0x192bb4)] as CFArray,
-        locations: [0, 0.58, 1])!
-    c.drawLinearGradient(
-        gradient, start: CGPoint(x: 400, y: 100), end: CGPoint(x: 600, y: 924),
-        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    c.setFillColor(rgb(0x202120))
+    c.fill(tile)
     c.addPath(path)
     c.setLineWidth(7)
     c.setStrokeColor(NSColor.white.withAlphaComponent(0.25).cgColor)
@@ -54,23 +49,22 @@ func draw(_ c: CGContext, size: Int) {
         c.setStrokeColor(rgb(color))
         c.strokePath()
     }
-    wave(y: 710, color: 0x85eaff, width: 45)
-    if size >= 64 { wave(y: 790, color: 0x4086fb, width: 16) }
+    wave(y: 710, color: 0xc3c5c1, width: 45)
+    if size >= 64 { wave(y: 790, color: 0x737672, width: 16) }
     // A flat dive. The arm passes below a sun-shaped head.
     c.saveGState()
-    c.setShadow(offset: CGSize(width: 0, height: -12), blur: 18, color: rgb(0x1d34be))
     c.beginTransparencyLayer(auxiliaryInfo: nil)
-    let white = 0xfffef4
+    let white = 0xf9f8f3
     stroke([(243, 319), (317, 441), (504, 505), (615, 544), (779, 559)], 83, white)
     stroke([(215, 488), (325, 514), (490, 503)], 68, white)
     stroke([(406, 477), (533, 516)], 110, white)
-    c.setFillColor(rgb(0xffae3c))
+    c.setFillColor(rgb(0xff603a))
     c.fillEllipse(in: CGRect(x: 598, y: 305, width: 175, height: 175))
     c.endTransparencyLayer()
     c.restoreGState()
     if size >= 32 {
-        stroke([(476, 245), (497, 310)], 29, 0xaceaff)
-        stroke([(371, 305), (424, 353)], 29, 0xaceaff)
+        stroke([(476, 245), (497, 310)], 29, 0xc3c5c1)
+        stroke([(371, 305), (424, 353)], 29, 0xc3c5c1)
     }
 }
 

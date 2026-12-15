@@ -7,7 +7,50 @@ import Testing
 struct WhisperTests {
     private let frameSize = WhisperSegmenter.frameSize
     private func frames(_ count: Int, value: Int16 = 0) -> [Int16] {
-        Array(repeating: value, count: count * frameSize)
+        (0..<(count * frameSize)).map { ($0 / 32).isMultiple(of: 2) ? value : -value }
+    }
+
+    @Test func onsetRejectsOffsetsAndIsolatedClicks() throws {
+        var detector = WhisperSegmenter()
+        let offset = Array(repeating: Int16(2000), count: frameSize * 30)
+        #expect(try detector.append(offset).isEmpty)
+        #expect(detector.level == 0)
+        #expect(try detector.append(frames(40, value: 30)).isEmpty)
+        for _ in 0..<10 {
+            #expect(try detector.append(frames(2, value: 32000) + frames(3)).isEmpty)
+        }
+        #expect(try detector.append(frames(40)).isEmpty)
+    }
+
+    @Test func humAndHissDoNotInterruptOrDrownOutTheNextTurn() throws {
+        var detector = WhisperSegmenter()
+        let hum = (0..<WhisperSegmenter.rate).map { i in
+            Int16(1800 * sin(2 * Double.pi * 50 * Double(i) / Double(WhisperSegmenter.rate)))
+        }
+        var seed: UInt32 = 42
+        let hiss = (0..<WhisperSegmenter.rate).map { _ -> Int16 in
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            return Int16(truncatingIfNeeded: seed >> 16) / 15
+        }
+        #expect(try detector.append(hum + hiss).isEmpty)
+        #expect(try detector.append(frames(6, value: 500)) == [.speechBegan])
+    }
+
+    @Test func oneOnsetBeforeEachClip() throws {
+        var detector = WhisperSegmenter()
+        for _ in 0..<2 {
+            #expect(try detector.append(frames(3, value: 2700)).isEmpty)
+            #expect(try detector.append(frames(2)).isEmpty)
+            #expect(try detector.append(frames(2, value: 3000)).isEmpty)
+            #expect(try detector.append(frames(1, value: 2200)) == [.speechBegan])
+            #expect(try detector.append(frames(30, value: 1800)).isEmpty)
+            let events = try detector.append(frames(36))
+            try #require(events.count == 1)
+            guard case .clip = events[0] else {
+                Issue.record("Expected a completed WAV clip")
+                return
+            }
+        }
     }
 
     @Test func silenceClicksAndShortPauses() throws {
@@ -16,7 +59,7 @@ struct WhisperTests {
         #expect(try detector.append(frames(2, value: 32000)).isEmpty)
         #expect(try detector.append(frames(40)).isEmpty)
         #expect(detector.level == 0)
-        #expect(try detector.append(frames(10, value: 2900)).isEmpty)
+        #expect(try detector.append(frames(10, value: 2900)) == [.speechBegan])
         #expect(detector.level > 0 && detector.level < 1)
         #expect(try detector.append(frames(35)).isEmpty)
         #expect(try detector.append(frames(6, value: 2900)).isEmpty)
@@ -29,9 +72,9 @@ struct WhisperTests {
         let source = phrase + phrase
         var single = WhisperSegmenter()
         let expected = try single.append(source)
-        #expect(expected.count == 2)
+        #expect(expected.count == 4)
         var segmented = WhisperSegmenter()
-        var clips: [Data] = []
+        var clips: [WhisperSegmenter.Event] = []
         for offset in stride(from: 0, to: source.count, by: 473) {
             clips += try segmented.append(source[offset..<min(source.count, offset + 473)])
         }
@@ -56,6 +99,8 @@ struct WhisperTests {
 
     @Test func ignoresNonSpeechAndJoinsSegments() {
         #expect(WhisperCLI.words(Data("\n[BLANK_AUDIO]\n(music)\r".utf8)) == nil)
+        #expect(WhisperCLI.words(Data("…\n....\n".utf8)) == nil)
+        #expect(WhisperCLI.words(Data("…\n打开\n2".utf8)) == "打开 2")
         #expect(WhisperCLI.words(Data([0xff])) == nil)
         #expect(WhisperCLI.words(Data("  Open\n Notes.  \n".utf8)) == "Open Notes.")
     }
@@ -104,9 +149,14 @@ struct WhisperTests {
             }
         }
         var detector = WhisperSegmenter()
-        let clips = try detector.append(samples + frames(40))
-        try #require(clips.count == 1)
-        let words = try await cli.transcribe(clips[0])
+        let events = try detector.append(samples + frames(40))
+        try #require(events.count == 2)
+        #expect(events.first == .speechBegan)
+        guard case .clip(let clip) = events[1] else {
+            Issue.record("Expected a completed WAV clip after speech onset")
+            return
+        }
+        let words = try await cli.transcribe(clip)
         #expect(words?.localizedCaseInsensitiveContains("calculator") == true)
 
         let longClip = WhisperSegmenter.wav(frames(1300, value: 2000))

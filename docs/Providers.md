@@ -19,6 +19,20 @@ Bellyflop stores each key in macOS Keychain under the provider and a hash of the
 
 Native Ollama rejects cloud tags and checks for remote aliases through `/api/show` before sending prompts or screenshots. For a separately managed daemon, [disable cloud features](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) as well. Cancelling a pull disconnects the request. Ollama manages partial files and may keep downloading if another client requested the same layers.
 
+## Faster replies on compatible servers
+
+If a model spends its whole reply thinking, open **Models**, choose **Planner** or **Classifier**, and change **Reasoning**. LM Studio and OpenAI compatible connections have separate settings for each role.
+
+| Setting | When to use it |
+| --- | --- |
+| Automatic | Start here. Bellyflop asks local Qwen3 models to skip extra reasoning. Other compatible models use their server settings. |
+| Disabled | Try this when replies end early or take too long. The server receives `reasoning_effort: "none"`. |
+| Server default | Use this if the server rejects the setting or you prefer its own reasoning policy. Bellyflop omits the option. |
+
+Run **Test model** after changing the setting. The test uses the same reply limit as a live request, 2,048 tokens for the planner and 512 for the classifier. It sends a sample text request without your screen or session history.
+
+Support depends on the server and model. [Ollama](https://docs.ollama.com/api/openai-compatibility), [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) and [vLLM](https://docs.vllm.ai/en/latest/features/reasoning_outputs/) describe how they interpret this option. A model that always reasons may still do some work before replying. [Qwen3.5 2B](https://huggingface.co/Qwen/Qwen3.5-2B#thinking-mode) can get stuck in a reasoning loop, and the model authors recommend controlling the mode through the server.
+
 ## Synthetic screen test
 
 On 14 December 2026 we compared two local models on one M2 Pro with 16 GB memory and Ollama 0.40.22. This small test informed the default model choice. It measures one prediction at a time, with no live screen capture, OCR processing, mouse input or cloud requests.
@@ -39,6 +53,12 @@ Each trial used the guide prompt from `Planner.request`, an empty history, no pr
 `qwen3.5:2b` used MLX with MXFP8 weights and returned six valid pointers in 20–21 output tokens each. It missed the unlabelled square twice. `qwen3-vl:2b` used GGUF Q4_K_M weights and exhausted the 160-token limit in all six trials. At a 1,024-token limit, a retry on Export with OCR hit the centre in 8.10 seconds using 654 output tokens. Reports without OCR still exceeded the limit after 11.62 seconds.
 
 The engines and quantizations differed. First-use loading, prompt caching and concurrent work can affect timing. These single trials on a simple layout cannot predict performance on other screens, tasks or hardware.
+
+## Local adapter checks
+
+On 15 December we used Ollama’s local compatibility endpoints with the same Qwen3.5 2B weights and synthetic OCR for two buttons. The target was Export at (744, 233). With server-default thinking, one Chat Completions request exhausted 2,048 output tokens. With the automatic reasoning option the adapter found the exact target in 3.8 seconds and returned 21 output tokens. Native Ollama remains the recommended route for this model.
+
+We also exercised the Messages adapter against [Ollama’s compatible endpoint](https://docs.ollama.com/api/anthropic-compatibility). One run found the target in 32 seconds, another exhausted its token budget. These results describe a local compatibility server. They say nothing about the performance of Claude or hosted OpenAI models.
 
 ## Verification and references
 

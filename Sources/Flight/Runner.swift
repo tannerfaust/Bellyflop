@@ -17,6 +17,8 @@ public struct Settings: Sendable {
 }
 
 public struct Approval: Identifiable, Sendable, Equatable {
+    public enum Kind: Equatable, Sendable { case action, sharing, budget }
+    public let kind: Kind
     public let id = UUID()
     public let title: String
     public let detail: String
@@ -25,8 +27,9 @@ public struct Approval: Identifiable, Sendable, Equatable {
     public let button: String
     public init(
         _ title: String, _ detail: String, point: Point? = nil, displayID: UInt32 = 0,
-        button: String = "Allow once"
+        button: String = "Allow once", kind: Kind = .action
     ) {
+        self.kind = kind
         self.title = title
         self.detail = detail
         self.point = point
@@ -88,6 +91,8 @@ public enum Policy {
     public private(set) var calls = 0
     public private(set) var tokens = 0
     public private(set) var lastGoal = ""
+    private var inputStarted = false
+    public var canResume: Bool { phase == .paused && !inputStarted && !lastGoal.isEmpty }
     private var allowedDestination: String?
     private var halfwayAcknowledged = false
     private let computer: any Computer
@@ -102,6 +107,7 @@ public enum Policy {
     }
     private func cancel() {
         generation &+= 1
+        computer.endObservation()
         task?.cancel()
         task = nil
         let waiting = consent
@@ -112,11 +118,24 @@ public enum Policy {
         cancel()
         phase = .idle
     }
-    public func pause() {
-        guard case .running = phase else { return }
+    public func pause(forSpeech: Bool = false) {
+        // Moving to a review button is expected. Starting a new utterance
+        // instead withdraws that proposal before the transcript arrives.
+        switch phase {
+        case .running: break
+        case .approval(let approval) where forSpeech && approval.kind != .budget: break
+        default: return
+        }
         cancel()
         phase = .paused
     }
+    public func resume(settings: Settings) {
+        guard canResume else { return }
+        // Restart observation and policy. Never reuse a plan, an approved
+        // coordinate or a command that may have partially posted input.
+        submit(lastGoal, settings: settings)
+    }
+
     public func approve(_ proposal: Approval) {
         guard case .approval(let current) = phase, current.id == proposal.id,
             let waiting = consent
@@ -150,6 +169,7 @@ public enum Policy {
             return
         }
         let current = generation
+        inputStarted = false
         lastGoal = goal
         task = Task {
             guard current == generation else { return }
@@ -193,7 +213,7 @@ public enum Policy {
                 Approval(
                     "Share with \(destination)?",
                     "This session can send requests, preferences, recent turns, proposed actions and selected screen context to these servers. Check every visible window for private content. Audio stays on this Mac.",
-                    button: "Allow session"))
+                    button: "Allow session", kind: .sharing))
             allowedDestination = destination
         }
         if calls >= settings.maxCalls / 2 + settings.maxCalls % 2 && !halfwayAcknowledged {
@@ -201,7 +221,7 @@ public enum Policy {
                 Approval(
                     "Halfway through the request budget",
                     "\(calls) of \(settings.maxCalls) requests used. Provider charges may apply.",
-                    button: "Continue"))
+                    button: "Continue", kind: .budget))
             halfwayAcknowledged = true
         }
     }
@@ -242,11 +262,29 @@ public enum Policy {
             try await perform(a, goal, frame, settings, direct: true)
             if case .type = a { return "Typed the requested text." }
             return a.summary
+        case .watchUntil(let condition):
+            return try await watchUntil(condition, settings: settings)
         case .read, .watch, .locate:
             guard settings.sight != .off else {
                 throw FlightError.message("Choose Text or Vision to read the screen.")
             }
             if let reply = try await locate(command, goal: goal, settings: settings) { return reply }
+            // A local label miss can lead to a remote planner. Discard the
+            // old stream before asking permission for a new observation.
+            computer.endObservation()
+        case .edit(let change):
+            try Task.checkCancellation()
+            switch change {
+            case .remove:
+                try computer.removeLastMark()
+                return "Removed the last drawing."
+            case .size(let larger):
+                try computer.resizeLastMark(larger: larger)
+                return larger ? "Enlarged the drawing." : "Reduced the drawing."
+            case .style(let color, let background):
+                try computer.restyleLastMark(color: color, background: background)
+                return "Updated the last drawing."
+            }
         case .model: break
         }
         var settings = settings
@@ -306,6 +344,31 @@ public enum Policy {
         }
         throw FlightError.message("Reached the step limit. Check the result before continuing.")
     }
+    /// Only inspect a bounded number of fresh observations. This path has
+    /// no way to post an input event, even if a model returns one.
+    private func watchUntil(_ condition: String, settings: Settings) async throws -> String {
+        guard settings.sight != .off else {
+            throw FlightError.message("Choose Text or Vision to watch the screen.")
+        }
+        var origin: (Int32, UInt32)?
+        for step in 0..<min(40, max(1, settings.maxSteps)) {
+            if step > 0 {
+                phase = .running("Watching the screen…")
+                try await Task.sleep(for: .milliseconds(850))
+            }
+            try await authorize(settings)
+            let frame = try await scene(settings.sight)
+            if let origin, origin != (frame.pid, frame.displayID) {
+                throw FlightError.message("The app or display changed. Start watching again if needed.")
+            }
+            origin = (frame.pid, frame.displayID)
+            let request = try Planner.watch(condition, scene: frame)
+            let reply = try await predict(request, settings: settings)
+            if let result = try Planner.watchResult(reply) { return result }
+        }
+        throw FlightError.message("Stopped watching at the step limit without seeing the change.")
+    }
+
     private func needsSingleUse(_ action: Action) -> Bool {
         switch action {
         case .type, .open, .click, .drag: true
@@ -396,7 +459,15 @@ public enum Policy {
         try Task.checkCancellation()
         phase = .running(String(action.summary.prefix(100)))
         try Task.checkCancellation()
-        try await computer.perform(action, on: frame, pace: settings.pace)
+        if action.controlsMac { inputStarted = true }
+        if case .sketch(let marks, _) = action {
+            for mark in marks {
+                try Task.checkCancellation()
+                try await computer.perform(.mark(mark), on: frame, pace: settings.pace)
+            }
+        } else {
+            try await computer.perform(action, on: frame, pace: settings.pace)
+        }
         try Task.checkCancellation()
         if case .type = action {
             remember("Performed: Typed text")

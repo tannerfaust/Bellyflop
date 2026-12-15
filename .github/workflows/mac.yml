@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     # Exercise the same build path as a Mac user with spaces in a folder name.
     defaults:

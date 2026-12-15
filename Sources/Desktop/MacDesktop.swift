@@ -11,19 +11,25 @@ public final class MacDesktop: Computer {
     private let feed = ScreenFeed()
     private let overlay = Overlay()
     private var eventMonitor: Any?
-    private var observed: (screen: DisplaySpace, focus: Focus, pointer: CGPoint)?
+    private var observed: (screen: DisplaySpace, focus: Focus, pointer: CGPoint, screenBacked: Bool)?
     private var active = false
     private var generation = 0
 
     public init() {}
 
+    /// Invalidate the previous command's pixels and target even if voice or
+    /// takeover monitoring remains active across consecutive commands.
+    public func endObservation() {
+        generation &+= 1
+        observed = nil
+        feed.stop()
+        overlay.hideCursor()
+    }
+
     public func monitor(_ enabled: Bool) {
         if !enabled {
             active = false
-            generation &+= 1
-            observed = nil
-            feed.stop()
-            overlay.hideCursor()
+            endObservation()
             if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
             eventMonitor = nil
             return
@@ -57,6 +63,14 @@ public final class MacDesktop: Computer {
 
     public func clear() { overlay.clear() }
 
+    public func restyleLastMark(color: String?, background: String?) throws {
+        try overlay.restyleLast(color: color, background: background)
+    }
+
+    public func removeLastMark() throws { try overlay.removeLast() }
+
+    public func resizeLastMark(larger: Bool) throws { try overlay.resizeLast(larger: larger) }
+
     public func observe(image: Bool, ocr: Bool) async throws -> Observation {
         try Task.checkCancellation()
         guard active else { throw DesktopError.inactive }
@@ -74,7 +88,7 @@ public final class MacDesktop: Computer {
         {
             pointer = CGPoint(x: display.quartz.midX, y: display.quartz.midY)
         }
-        observed = (display, focus, pointer)
+        observed = nil
         var frame = Frame()
         if image || ocr {
             guard pid != getpid(), !AppTarget.protected(name: name, bundleID: focus.app.bundleIdentifier) else {
@@ -100,6 +114,7 @@ public final class MacDesktop: Computer {
         } else {
             feed.stop()
         }
+        observed = (display, focus, pointer, image || ocr)
         return Observation(
             app: name, pid: pid, displayID: display.id, jpeg: frame.jpeg, text: frame.text,
             secure: focus.secure)
@@ -121,7 +136,9 @@ public final class MacDesktop: Computer {
             configuration.createsNewApplicationInstance = false
             try Task.checkCancellation()
             _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
-        default: try await control(action, scene, pace)
+        default:
+            guard action.controlsMac else { throw DesktopError.badEvent }
+            try await control(action, scene, pace)
         }
     }
 
@@ -132,6 +149,12 @@ public final class MacDesktop: Computer {
         let focus = observed.focus
         guard scene.displayID == display.id else { throw DesktopError.stale }
         let input = try Input()
+        let keyboardDisplay: DisplaySpace?
+        switch action {
+        case .type, .key:
+            keyboardDisplay = observed.screenBacked && NSScreen.screens.count > 1 ? display : nil
+        default: keyboardDisplay = nil
+        }
 
         func check() throws {
             try Task.checkCancellation()
@@ -144,7 +167,8 @@ public final class MacDesktop: Computer {
         func preflight(at position: CGPoint? = nil, typing: Bool = false, secondClick: Bool = false) throws {
             try check()
             guard try DisplaySpace.resolve(scene.displayID) == display else { throw DesktopError.display }
-            try focus.validate(scene, typing: typing, selectionMayChange: secondClick)
+            try focus.validate(
+                scene, typing: typing, selectionMayChange: secondClick, keyboardDisplay: keyboardDisplay)
             if let position { try Focus.validateDestination(position, on: display) }
             try check()
         }

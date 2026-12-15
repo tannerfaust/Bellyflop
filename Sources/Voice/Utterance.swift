@@ -8,6 +8,7 @@ struct Utterance {
     let started: TimeInterval
     private(set) var finishingSince: TimeInterval?
     private(set) var partial = ""
+    private var announced = false
     private var lastChange: TimeInterval = 0
     private var lastVoice: TimeInterval = 0
 
@@ -15,13 +16,20 @@ struct Utterance {
         self.started = started
     }
 
-    mutating func transcription(_ text: String, final: Bool, at time: TimeInterval) -> VoiceEvent? {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if final { return words.isEmpty ? nil : .final(words) }
-        guard words != partial else { return nil }
+    mutating func transcription(_ text: String, final: Bool, at time: TimeInterval) -> [VoiceEvent] {
+        // Apple can return punctuation alone or withdraw and replace a previous partial.
+        let words =
+            text.contains(where: { $0.isLetter || $0.isNumber })
+            ? text.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        if final { return words.isEmpty ? [] : [.final(words)] }
+        guard words != partial else { return [] }
         partial = words
         lastChange = time
-        return .partial(words)
+        if !announced && !words.isEmpty {
+            announced = true
+            return [.speechBegan, .partial(words)]
+        }
+        return [.partial(words)]
     }
 
     mutating func observe(decibels: Float, at time: TimeInterval) -> Decision {

@@ -4,6 +4,7 @@ import Observation
 import Providers
 import Voice
 
+import struct Flight.Approval
 import enum Flight.Command
 import enum Flight.Phase
 import class Flight.Runner
@@ -42,7 +43,7 @@ enum Page: String, CaseIterable, Identifiable {
                 let pending = draft
                 reset()
                 draft = pending
-            } else if runner.phase.active {
+            } else if runner.phase.active && oldValue.dock == preferences.dock {
                 stop()
             }
             preferences.save()
@@ -65,10 +66,20 @@ enum Page: String, CaseIterable, Identifiable {
     var hotkeyIssue = ""
     var voiceIssue = ""
     var lastRequest = ""
+    var canResume = false
+    var budgetNotice = ""
+    @ObservationIgnored private var budgetTimer: Task<Void, Never>?
+    var pendingBudget: Approval? {
+        if case .approval(let request) = phase, request.kind == .budget { return request }
+        return nil
+    }
     var modelStatus = ""
     var pulling = false
     var pullFraction: Double?
     var installed = Runtime.installed
+    var speechInstalled = SpeechWeights.installed
+    var speechDownload: Task<Void, Never>?
+    var speechInstallIssue = ""
     var modelList: [String] = []
     var modelsRoute: Route?
     @ObservationIgnored var openSettings: (Page) -> Void = { _ in }
@@ -105,10 +116,13 @@ enum Page: String, CaseIterable, Identifiable {
     private func changed(_ value: Phase) {
         phase = value
         history = runner.history
+        canResume = runner.canResume
+        updateBudget(from: calls, to: runner.calls)
         calls = runner.calls
         tokens = runner.tokens
         refreshMonitor()
         if case .approval(let approval) = value {
+            if approval.kind == .budget, listening || starting { mute() }
             desktop.preview(approval.point, displayID: approval.displayID)
             focus()
         } else {
@@ -124,6 +138,32 @@ enum Page: String, CaseIterable, Identifiable {
         }
         priorActive = value.active
         activityChanged()
+    }
+
+    private func updateBudget(from previous: Int, to current: Int) {
+        let total = max(1, preferences.maxCalls)
+        let proportion = current * 10 / total
+        if current == 0 || proportion == 5 {
+            budgetTimer?.cancel()
+            budgetNotice = ""
+            return
+        }
+        guard proportion > previous * 10 / total else { return }
+        budgetTimer?.cancel()
+        budgetNotice = "\(current)/\(total) requests"
+        budgetTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            self?.budgetNotice = ""
+        }
+    }
+
+    func submitDraft() {
+        if let pendingBudget { runner.approve(pendingBudget) } else { submit() }
+    }
+
+    func resume() {
+        inference.config = preferences
+        runner.resume(settings: preferences.settings)
     }
 
     func submit(_ input: String? = nil) {
@@ -171,6 +211,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     func toggleVoice() {
+        if let pendingBudget { runner.approve(pendingBudget) }
         if listening || starting {
             mute()
             return
@@ -214,6 +255,8 @@ enum Page: String, CaseIterable, Identifiable {
             }
             refreshMonitor()
             activityChanged()
+        case .speechBegan:
+            if earlyPhrase.isEmpty { runner.pause(forSpeech: true) }
         case .level(let level): volume = level
         case .failure(let problem): voiceIssue = problem
         case .partial(let value):
@@ -262,7 +305,22 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
 
+    func installSpeech(
+        using installer: @escaping @Sendable () async throws -> Void = { try await SpeechWeights.install() }
+    ) {
+        guard speechDownload == nil, !speechInstalled else { return }
+        speechInstallIssue = ""
+        speechDownload = Task {
+            defer { speechDownload = nil }
+            do {
+                try await installer()
+                speechInstalled = true
+            } catch { if !Task.isCancelled { speechInstallIssue = error.localizedDescription } }
+        }
+    }
+
     func cancelInstall() {
+        speechDownload?.cancel()
         installTask?.cancel()
     }
     func install(_ route: Route) {
