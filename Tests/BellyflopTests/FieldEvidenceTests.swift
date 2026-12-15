@@ -1,6 +1,7 @@
 import Flight
 import Testing
 
+@testable import Bellyflop
 @testable import FieldSupport
 
 /// Synthetic observations only, independent of the microphone and the display.
@@ -17,16 +18,24 @@ struct FieldEvidenceTests {
     @Test func acceptsOnlyOneFinishedAnswerForTheCurrentCard() {
         let speech = FieldEvidence.afterSpeech
         let followUp = FieldEvidence.whileMuted
-        #expect(speech.matches(" 83.\n", finals: 1, working: false))
+        #expect(speech.matches(" 83.\n", finals: 1, answered: true, working: false))
         for text in ["183", "83.1", "83?", "61 or 83", "-83", "83 27", ""] {
-            #expect(!speech.matches(text, finals: 1, working: false))
+            #expect(!speech.matches(text, finals: 1, answered: true, working: false))
         }
-        #expect(!speech.matches("83", finals: 0, working: false))
-        #expect(!speech.matches("83", finals: 1, working: true))
-        #expect(!speech.matches("83", finals: 2, working: false))
-        #expect(!followUp.matches("83", finals: 2, working: false))
-        #expect(!followUp.matches("27", finals: 1, working: false))
-        #expect(followUp.matches("27", finals: 2, working: false))
+        #expect(!speech.matches("83", finals: 0, answered: true, working: false))
+        #expect(!speech.matches("83", finals: 1, answered: true, working: true))
+        #expect(!speech.matches("83", finals: 2, answered: true, working: false))
+        #expect(!followUp.matches("83", finals: 2, answered: true, working: false))
+        #expect(!followUp.matches("27", finals: 1, answered: true, working: false))
+        #expect(followUp.matches("27", finals: 2, answered: true, working: false))
+    }
+
+    @Test func aClarificationCannotStandInForAnAnswer() {
+        let question = LiveResult(heard: "Number?", action: .ask("27"))
+        let answer = LiveResult(heard: "Number?", action: .answer("27"))
+        let followUp = FieldEvidence.whileMuted
+        #expect(!followUp.matches("27", finals: 2, answered: question.isAnswer, working: false))
+        #expect(followUp.matches("27", finals: 2, answered: answer.isAnswer, working: false))
     }
 
     @Test func silentReportMustPutTheNumbersInOrder() {

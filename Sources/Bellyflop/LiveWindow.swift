@@ -16,6 +16,10 @@ struct LiveWindow: Sendable {
 struct LiveResult: Sendable {
     let heard: String
     let action: Action?
+    var isAnswer: Bool {
+        if case .answer = action { return true }
+        return false
+    }
 }
 
 struct LiveWindows {

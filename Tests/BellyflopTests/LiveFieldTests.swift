@@ -30,8 +30,8 @@ import Testing
 enum FieldEvidence {
     case afterSpeech, whileMuted
 
-    func matches(_ text: String, finals: Int, working: Bool) -> Bool {
-        guard !working, finals == (self == .afterSpeech ? 1 : 2) else { return false }
+    func matches(_ text: String, finals: Int, answered: Bool, working: Bool) -> Bool {
+        guard answered, !working, finals == (self == .afterSpeech ? 1 : 2) else { return false }
         let number = self == .afterSpeech ? "83" : "27"
         let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return reply == number || reply == number + "."
@@ -60,7 +60,7 @@ enum FieldEvidence {
 @MainActor @Suite(.serialized) struct LiveFieldTests {
     private static let batch = FieldBatch()
 
-    private enum Failure: Error { case missingApproval, missingPadOptIn }
+    private enum Failure: Error { case missingApproval, missingPadOptIn, missingEditor }
 
     private func run(_ check: @MainActor (URL) async throws -> Void) async throws {
         try await Self.batch.run {
@@ -78,6 +78,35 @@ enum FieldEvidence {
         try await run(spokenEdit)
     }
 
+    private func awaitStartup(_ live: LiveSession) async throws {
+        // Asset verification, model startup, first frame and first microphone
+        // packet are sequential. The model alone has a 60 second deadline.
+        let deadline = ContinuousClock.now + .seconds(90)
+        while !live.listening && !live.stopped && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// The disposable pad owns one editable field. A PID match alone does
+    /// not tell us whether that same field still has keyboard focus.
+    private func focusedEditor(in pid: pid_t) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value) == .success,
+            let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        let field = value as! AXUIElement
+        AXUIElementSetMessagingTimeout(field, 0.15)
+        var owner: pid_t = 0
+        var role: CFTypeRef?
+        guard AXUIElementGetPid(field, &owner) == .success, owner == pid,
+            AXUIElementCopyAttributeValue(field, kAXRoleAttribute as CFString, &role) == .success,
+            role as? String == kAXTextFieldRole
+        else { return nil }
+        return field
+    }
+
     private func spokenEdit(pad: URL) async throws {
         try #require(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)
         try await FieldRoutine.run(
@@ -92,6 +121,7 @@ enum FieldEvidence {
                     output.stopSpeaking(at: .immediate)
                 }
                 try #require(app.currentTarget() == target)
+                guard let editor = focusedEditor(in: target.pid) else { throw Failure.missingEditor }
                 app.toggleLive()
                 app.confirmLive()
                 let live = try #require(app.live)
@@ -102,10 +132,7 @@ enum FieldEvidence {
                     exact = true
                     handle(action, spoken, jpeg)
                 }
-                for _ in 0..<600 {
-                    if live.listening || live.stopped { break }
-                    try await Task.sleep(for: .milliseconds(100))
-                }
+                try await awaitStartup(live)
                 try #require(live.listening, "Check device grants. \(app.voiceIssue)")
                 let message = AVSpeechUtterance(string: "Type the word hello.")
                 message.voice = AVSpeechSynthesisVoice(language: "en-US")
@@ -123,6 +150,9 @@ enum FieldEvidence {
                     throw Failure.missingApproval
                 }
                 // Only this literal test word, only the frontmost disposable field.
+                guard focusedEditor(in: target.pid) == editor, app.currentTarget() == target else {
+                    throw Failure.missingEditor
+                }
                 try Task.checkCancellation()
                 app.runner.approve(request)
                 for _ in 0..<60 {
@@ -151,10 +181,7 @@ enum FieldEvidence {
                 app.toggleLive()
                 app.confirmLive(startMuted: true)
                 let live = try #require(app.live)
-                for _ in 0..<600 {
-                    if live.listening || live.stopped { break }
-                    try await Task.sleep(for: .milliseconds(100))
-                }
+                try await awaitStartup(live)
                 try #require(live.listening && live.muted, "\(app.voiceIssue)")
                 try await Task.sleep(for: .seconds(1))
                 let before = live.frames
@@ -193,10 +220,7 @@ enum FieldEvidence {
                 try #require(app.confirmingLive)
                 app.confirmLive()
                 let live = try #require(app.live)
-                for _ in 0..<600 {
-                    if live.listening || live.stopped { break }
-                    try await Task.sleep(for: .milliseconds(100))
-                }
+                try await awaitStartup(live)
                 try #require(live.listening, "Check device grants. \(app.voiceIssue)")
                 let message = AVSpeechUtterance(
                     string:
@@ -227,7 +251,8 @@ enum FieldEvidence {
                     if !output.isSpeaking && live.finalCount > 0 && !live.working { break }
                 }
                 let correct = FieldEvidence.afterSpeech.matches(
-                    live.reply, finals: live.finalCount, working: live.working)
+                    live.reply, finals: live.finalCount, answered: live.lastFinalWasAnswer,
+                    working: live.working)
                 let asked = live.heard.localizedCaseInsensitiveContains("number")
                 print(
                     "Live hardware · frames \(live.frames), early \(early), previews \(live.previewCount), finals \(live.finalCount), audible \(level > 0.27), heard question \(asked), latest value correct \(correct)"
@@ -260,17 +285,18 @@ enum FieldEvidence {
                 let typedSucceeded =
                     !live.stopped && live.heard == question
                     && FieldEvidence.whileMuted.matches(
-                        live.reply, finals: live.finalCount, working: live.working)
+                        live.reply, finals: live.finalCount, answered: live.lastFinalWasAnswer,
+                        working: live.working)
                 try #require(typedSucceeded)
                 try #require(live.level == 0 && live.muted)
                 app.toggleVoice()
-                for _ in 0..<40 {
-                    if live.status == "Listening" || live.stopped { break }
+                let deadline = ContinuousClock.now + .seconds(6)
+                while !live.acceptsVoice && !live.stopped && ContinuousClock.now < deadline {
                     try await Task.sleep(for: .milliseconds(80))
                 }
-                try #require(!live.muted && live.status == "Listening")
+                try #require(live.acceptsVoice)
                 print(
-                    "Live hardware · typed while muted \(typedSucceeded), microphone resumed \(!live.muted && live.status == "Listening")"
+                    "Live hardware · typed while muted \(typedSucceeded), microphone resumed \(live.acceptsVoice)"
                 )
                 app.escape()
                 app.escape()

@@ -38,6 +38,7 @@ import struct Flight.VoiceTarget
     private(set) var frames = 0
     private(set) var previewCount = 0
     private(set) var finalCount = 0
+    @ObservationIgnored private(set) var lastFinalWasAnswer = false
     private(set) var elapsed = 0
     private(set) var stopped = false
     var playReplies: Bool
@@ -337,6 +338,7 @@ import struct Flight.VoiceTarget
                 return
             }
             finalCount += 1
+            lastFinalWasAnswer = result.isAnswer
             switch result.action {
             case .answer(let text), .ask(let text):
                 reply = text

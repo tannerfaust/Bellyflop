@@ -49,14 +49,17 @@ import Testing
     /// An answer listing every candidate or a typed action is not evidence.
     private func answered(_ action: Action?, _ expected: String) -> Bool {
         guard case .answer(let text) = action else { return false }
-        let padding = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
-        return text.trimmingCharacters(in: padding).lowercased() == expected.lowercased()
+        let reply = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let target = expected.lowercased()
+        return reply == target || reply == target + "."
     }
 
     @Test func scoringRequiresOneAnswer() {
         #expect(answered(.answer("  BLUE.  "), "blue"))
         #expect(!answered(.answer("61 83 blue red"), "83"))
         #expect(!answered(.answer("183"), "83"))
+        #expect(!answered(.answer("-83"), "83"))
+        #expect(!answered(.answer("83?"), "83"))
         #expect(!answered(.type("83"), "83"))
         #expect(!answered(.ask("83"), "83"))
     }
@@ -124,7 +127,11 @@ import Testing
                 "Live test stream \(window.stage) · \(window.pcm.count/32) ms input · \(result.action?.summary ?? "no action")"
             )
             if window.stage == .final { commit = result }
-            if window.stage == .preview && !finishedSpeaking { updatesWhileTalking += 1 }
+            if window.stage == .preview && !finishedSpeaking,
+                case .answer(let text) = result.action, !text.isEmpty
+            {
+                updatesWhileTalking += 1
+            }
         }
         stream.onError = { error = $0 }
         stream.frame(blue)
@@ -183,15 +190,15 @@ import Testing
             Issue.record("Ignored a major change.")
             return
         }
-        #expect(summary.contains("83") || summary.lowercased().contains("red"))
+        #expect(FieldEvidence.identifiedChange(summary))
         let voice = try audio("Type the word hello.")
         let command = try await model.infer(
             .init(turn: 2, stage: .final, pcm: voice, jpeg: red), guide: false, instructions: "", history: [])
         print("Live test · \(command.heard) · \(command.action?.summary ?? "nil")")
-        guard case .type(let text) = command.action else {
+        guard let action = command.action else {
             Issue.record("Expected a typing proposal")
             return
         }
-        #expect(text.lowercased() == "hello")
+        #expect(FieldEvidence.canReview(action, heard: command.heard))
     }
 }
