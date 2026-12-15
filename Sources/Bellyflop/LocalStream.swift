@@ -10,6 +10,7 @@ import Foundation
     private var task: Task<Void, Never>?
     private var queued: LiveWindow?
     private var history = [String]()
+    private var comparisonID: UUID?
     private var anchor: Data?
     private var observedAt: ContinuousClock.Instant?
     private var latest: Data?
@@ -21,6 +22,8 @@ import Foundation
     init(predict: @escaping Predict) { self.predict = predict }
 
     func frame(_ jpeg: Data) {
+        // Only silent Guide comparisons expire on a new image. Preserve spoken Stop.
+        if comparisonID != nil && latest != jpeg { task?.cancel() }
         windows.frame(jpeg)
         latest = jpeg
     }
@@ -37,7 +40,6 @@ import Foundation
             return
         }
         guard latest != anchor, observedAt.duration(to: now) >= .seconds(4) else { return }
-        self.anchor = latest
         self.observedAt = now
         enqueue(
             LiveWindow(
@@ -74,6 +76,7 @@ import Foundation
         task = nil
         queued = nil
         windows = LiveWindows()
+        comparisonID = nil
         anchor = nil
         observedAt = nil
         latest = nil
@@ -82,6 +85,7 @@ import Foundation
     }
 
     private func interrupt() {
+        comparisonID = nil
         anchor = nil
         observedAt = nil
         task?.cancel()
@@ -101,6 +105,8 @@ import Foundation
         } else {
             onWorking(true)
         }
+        let comparison = request.stage == .change ? UUID() : nil
+        comparisonID = comparison
         task = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled, let input = queued {
@@ -109,13 +115,8 @@ import Foundation
                 if input.stage == .preview && !windows.canPreview { continue }
                 do {
                     let output = try await predict(input, history)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled else { break }
                     guard windows.turn == input.turn else { continue }
-                    if input.stage == .change && latest != input.jpeg {
-                        // Compare the next stable screen to the last one the user saw.
-                        anchor = input.earlier
-                        continue
-                    }
                     if input.stage == .preview {
                         guard windows.speaking else { continue }
                         // A new frame invalidates visual guidance, never a spoken Stop.
@@ -139,10 +140,17 @@ import Foundation
                     }
                 }
             }
-            if !Task.isCancelled {
-                task = nil
-                onWorking(false)
+            // Drain a cancelled comparison before starting another. A user turn
+            // takes over immediately and owns its own busy state.
+            if Task.isCancelled {
+                guard let comparison, comparisonID == comparison else { return }
+                queued = nil
+            } else if comparison != nil {
+                anchor = latest
             }
+            comparisonID = nil
+            task = nil
+            onWorking(false)
         }
     }
 }

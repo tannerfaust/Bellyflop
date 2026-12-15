@@ -78,6 +78,48 @@ import Testing
         try await finish(followUp, heard: followUp.window.text, answer: "Review the summary.")
     }
 
+    private func startComparison(at start: ContinuousClock.Instant) async throws -> Prediction {
+        stream.frame(first)
+        stream.noticeChanges(at: start)
+        stream.frame(second)
+        stream.noticeChanges(at: start + .seconds(4))
+        return try await next()
+    }
+
+    @Test func aNewFrameRetiresASilentComparisonBeforeItReturns() async throws {
+        defer { cleanUp() }
+        let start = ContinuousClock.now
+        let stale = try await startComparison(at: start)
+        stream.frame(second)
+        #expect(working)
+        stream.frame(third)
+        stream.noticeChanges(at: start + .seconds(8))
+        #expect(working && count == 1)
+        let cancelled = try await finish(stale, heard: "", answer: "Obsolete")
+        #expect(cancelled && !working && results.isEmpty && interruptions == 0)
+        stream.noticeChanges(at: start + .seconds(9))
+        let fresh = try await next()
+        #expect(fresh.window.stage == .change && fresh.window.earlier == first && fresh.window.jpeg == third)
+        try await finish(fresh, heard: "", answer: "Current")
+        #expect(results.map(\.window.jpeg) == [third] && !working)
+        try await checkNextHistory([])
+    }
+
+    @Test(arguments: [false, true])
+    func typedCorrectionBypassesActiveOrCancelledGuideWork(changeFirst: Bool) async throws {
+        defer { cleanUp() }
+        let start = ContinuousClock.now
+        let stale = try await startComparison(at: start)
+        if changeFirst { stream.frame(third) }
+        stream.type("Where is Save?")
+        let typed = try await next()
+        stream.frame(first)
+        let cancelled = try await release(stale, with: .failure(CancellationError()))
+        #expect(cancelled && working && interruptions == 1)
+        let dropped = try await finish(typed, heard: typed.window.text, answer: "Top right")
+        #expect(!dropped && results.map(\.window.stage) == [.typed])
+    }
+
     @Test func newerPreviewReplacesAnAnswerAboutAnOldFrame() async throws {
         defer { cleanUp() }
         stream.frame(first)
