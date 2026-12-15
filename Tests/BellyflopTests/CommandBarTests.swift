@@ -13,6 +13,7 @@ import Testing
         var requests: [Request] = []
         var observations = 0
         var screenReads = 0
+        var rejectPlanner = false
         func clear() {}
         func observe(image: Bool, ocr: Bool) async throws -> Observation {
             observations += 1
@@ -28,6 +29,7 @@ import Testing
         }
         func predict(_ request: Request) async throws -> Reply {
             requests.append(request)
+            if rejectPlanner && !request.review { throw FlightError.message("No planner installed.") }
             return Reply(request.review ? #"{"verdict":"review"}"# : #"{"action":"answer","text":"Ready"}"#)
         }
     }
@@ -294,6 +296,244 @@ import Testing
             #expect(app.draftHint?.text.contains("Hello") == false)
         }
         #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func unknownRequestStaysLocalWhenSetupIsMissing(waitForHint: Bool, sendButton: Bool) async throws {
+        app.installed = false
+        app.preferences.sight = .vision
+        pad.rejectPlanner = true
+        let original = "  Summarize yesterday’s orchard notes  "
+        try #require(Command.parse(original) == .model && Command.suggestion(for: original) == nil)
+        app.editDraft(original)
+        let pending = app.previewTask
+        if waitForHint { await pending?.value }
+        if sendButton { app.submit() } else { app.submitDraft() }
+        if app.phase.active { _ = try await next() }
+        await pending?.value
+        print(
+            "Unknown · waited \(waitForHint) · click \(sendButton) · kept \(app.draft == original) · screen \(pad.screenReads) · model \(pad.requests.count)"
+        )
+        #expect(app.draft == original && app.phase == .idle && app.lastRequest.isEmpty)
+        #expect(pad.observations == 0 && pad.requests.isEmpty && app.runner.calls == 0)
+        #expect(app.offeredEdit == nil && pad.steps.isEmpty)
+        let choices = app.builtIns
+        #expect(choices.map(\.text) == ["Open Safari", "Type ", "Search for ", "Scroll down", "Read screen"])
+        app.submitDraft()
+        #expect(app.builtIns == choices && app.draft == original)
+        #expect(app.editAnnouncement == app.draftHint?.text && app.editAnnouncement != nil)
+        app.applyEdit(try #require(choices.first))
+        #expect(app.draft == "Open Safari" && pad.steps.isEmpty && app.builtIns.isEmpty)
+        app.submitDraft()
+        #expect(try await next() == .done("Open Safari"))
+        #expect(pad.steps == [.open("Safari")] && pad.screenReads == 0 && pad.requests.isEmpty)
+    }
+
+    @Test func longUnknownRequestNeverDependsOnTheSuggestionLimit() async throws {
+        app.modelsRoute = app.preferences.planner
+        app.preferences.sight = .vision
+        pad.rejectPlanner = true
+        let original = "  Sort these records by date " + String(repeating: "Δ ", count: 70)
+        try #require(original.utf8.count > 160 && Command.parse(original) == .model)
+        app.editDraft(original)
+        app.submitDraft()
+        if app.phase.active { _ = try await next() }
+        #expect(app.draft == original && app.phase == .idle)
+        #expect(!app.builtIns.isEmpty)
+        #expect(pad.observations == 0 && pad.requests.isEmpty && pad.steps.isEmpty)
+    }
+
+    @Test(arguments: [AppModel.Starter.find, .type])
+    func restoreUnknownRequestAfterFillingAStarter(_ starter: AppModel.Starter) async throws {
+        app.installed = false
+        let original = "  Summarize yesterday’s orchard notes  "
+        app.editDraft(original)
+        app.submitDraft()
+        let choice = try #require(app.builtIns.first { $0.starter == starter })
+        app.applyEdit(choice)
+        #expect(app.draft == starter.draft && !app.canSubmitDraft)
+        let stale = try #require(app.offeredEdit)
+        app.editDraft(starter.draft + "C")
+        #expect(app.offeredEdit?.undo == true)
+        app.applyEdit(stale)
+        #expect(app.draft == starter.draft + "C")
+        app.editDraft(starter.draft + "Café 42")
+        await app.previewTask?.value
+        app.applyEdit(try #require(app.offeredEdit))
+        #expect(app.draft == original && !app.builtIns.isEmpty)
+        app.applyEdit(choice)
+        #expect(app.draft == original && pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test func unknownCorrectionWithdrawsOldApprovalWithoutScreenOrModelWork() async throws {
+        app.installed = false
+        app.preferences.sight = .vision
+        pad.rejectPlanner = true
+        app.editDraft("Type:old draft")
+        app.submitDraft()
+        guard case .approval(let previous) = try await next() else {
+            Issue.record("Expected a typing review")
+            return
+        }
+        let correction = "  Wait, use a different note instead.  "
+        app.editDraft(correction)
+        app.submitDraft()
+        app.runner.approve(previous)
+        #expect(try await next() == .idle)
+        #expect(app.draft == correction && !app.builtIns.isEmpty)
+        #expect(pad.steps.isEmpty && pad.screenReads == 0 && pad.requests.isEmpty)
+    }
+
+    @Test(arguments: [("Bring up Safari", "Open Safari"), ("Move down a bit", "Scroll down")])
+    func editingAfterAMissingTargetRestoresTheOrdinaryBar(_ replacement: String, _ expected: String)
+        async throws
+    {
+        app.installed = false
+        app.preferences.sight = .vision
+        pad.rejectPlanner = true
+        app.currentTarget = { nil }
+        app.editDraft("Type:old draft")
+        app.submitDraft()
+        try #require(try await next() == .idle && !app.voiceIssue.isEmpty)
+        app.editDraft(replacement)
+        app.submitDraft()
+        if app.phase.active { _ = try await next() }
+        #expect(app.draft == replacement && app.offeredEdit?.text == expected && app.voiceIssue.isEmpty)
+        #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test func unknownGuideRequestsOfferOnlyNonControlEdits() async throws {
+        app.installed = false
+        app.preferences.mode = .guide
+        app.editDraft("Bring up Safari")
+        app.submitDraft()
+        #expect(app.builtIns.map(\.text) == ["Read screen", "17 × 19", "Help"])
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .calculate }))
+        #expect(app.draft == "17 × 19" && app.phase == .idle)
+        app.submitDraft()
+        #expect(try await next() == .done("323"))
+        #expect(pad.steps.isEmpty && pad.requests.isEmpty && pad.observations == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func ambiguousFindCanStillRestoreTheOriginalAfterReturn(waitForHint: Bool) async throws {
+        app.installed = false
+        let original = "  Help me organize the autumn collection  "
+        app.editDraft(original)
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .find }))
+        let query = "Search for terms and conditions"
+        app.editDraft(query)
+        try #require(Command.parse(query) == .model)
+        let pending = app.previewTask
+        if waitForHint { await pending?.value }
+        app.submitDraft()
+        await pending?.value
+        app.submitDraft()
+        #expect(app.draft == query && pad.requests.isEmpty && pad.observations == 0)
+        #expect(app.draftHint?.text.contains("⌘F") == true)
+        let undo = try #require(app.offeredEdit)
+        #expect(undo.undo)
+        app.applyEdit(undo)
+        #expect(app.draft == original && !app.builtIns.isEmpty)
+    }
+
+    @Test func choicesExpireOnStopModeChangeCompositionAndPlannerSetup() async throws {
+        app.installed = false
+        let question = "Explain this paragraph"
+        app.editDraft(question)
+        await app.previewTask?.value
+        #expect(app.draftHint?.text.contains("Press Return") == true)
+        app.submitDraft()
+        let stale = try #require(app.builtIns.first)
+        app.stop()
+        try #require(try await next() == .idle)
+        app.applyEdit(stale)
+        #expect(app.builtIns.isEmpty && app.draft == question)
+        app.submitDraft()
+        let control = try #require(app.builtIns.first)
+        app.preferences.mode = .guide
+        app.applyEdit(control)
+        #expect(app.builtIns.isEmpty && app.draft == question)
+        app.submitDraft()
+        let guide = try #require(app.builtIns.first)
+        app.composing = true
+        app.submitDraft()
+        app.composing = false
+        app.applyEdit(guide)
+        #expect(app.builtIns.isEmpty && app.draft == question)
+        app.submitDraft()
+        let last = try #require(app.builtIns.first)
+        app.installed = true
+        app.applyEdit(last)
+        #expect(app.draft == question && app.builtIns.isEmpty && pad.observations == 0)
+        app.submitDraft()
+        #expect(try await next() == .done("Ready"))
+        #expect(pad.requests.count == 1 && pad.requests.first?.prompt.contains(question) == true)
+    }
+
+    @Test func localChoiceStillRequiresClassifierSharingAndReview() async throws {
+        app.preferences.planner = Route(.studio)
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.openAI)
+        app.editDraft("Describe the afternoon schedule")
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .type }))
+        app.editDraft("Type Stop")
+        #expect(pad.requests.isEmpty && pad.observations == 0)
+        app.submitDraft()
+        guard case .approval(let sharing) = try await next() else {
+            Issue.record("Missing classifier consent")
+            return
+        }
+        #expect(sharing.kind == .sharing && pad.requests.isEmpty && pad.steps.isEmpty)
+        app.runner.approve(sharing)
+        guard case .approval(let review) = try await next() else {
+            Issue.record("Missing typing approval")
+            return
+        }
+        #expect(review.kind == .action && review.detail == Action.type("Stop").summary)
+        #expect(pad.steps.isEmpty && pad.requests.count == 1 && pad.requests.first?.review == true)
+        app.runner.approve(review)
+        #expect(try await next() == .done("Typed the requested text."))
+        #expect(pad.steps == [.type("Stop")])
+    }
+
+    @Test func watchUntilWithoutAPlannerDoesNotStartCapture() async throws {
+        app.installed = false
+        app.preferences.sight = .vision
+        let text = "Tell me when the last receipt is ready."
+        app.editDraft(text)
+        app.submitDraft()
+        #expect(app.draft == text && !app.builtIns.isEmpty && app.runner.lastGoal.isEmpty)
+        #expect(pad.requests.isEmpty && pad.observations == 0)
+    }
+
+    @Test(arguments: ["내일", "柱", "Cafe\u{301}", "Stop"])
+    func composingInAStarterKeepsOnlyAFreshUndo(_ word: String) async throws {
+        app.installed = false
+        let original = "  Explain tomorrow’s itinerary  "
+        app.editDraft(original)
+        app.submitDraft()
+        let field: AppModel.Starter = word == "柱" ? .find : .type
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == field }))
+        let stale = try #require(app.offeredEdit)
+        app.hasMarkedText = { true }
+        app.composing = true
+        app.editDraft(field.draft + word)
+        app.submitDraft()
+        #expect(app.offeredEdit == nil && app.builtIns.isEmpty && app.previewTask == nil)
+        app.hasMarkedText = { false }
+        app.composing = false
+        app.requestPreview()
+        await app.previewTask?.value
+        app.applyEdit(stale)
+        #expect(app.draft.utf8.elementsEqual((field.draft + word).utf8))
+        let current = try #require(app.offeredEdit)
+        #expect(current.undo && current.id != stale.id)
+        app.applyEdit(current)
+        #expect(app.draft.utf8.elementsEqual(original.utf8))
+        #expect(pad.observations == 0 && pad.requests.isEmpty && pad.steps.isEmpty)
     }
 
     @Test func setupAndFailureRecoveryKeepTheDraftAndNeverResend() async throws {
@@ -665,6 +905,29 @@ import Testing
         editor.insertText(" now", replacementRange: editor.selectedRange())
         try await settle()
         #expect(app.draft == "Scroll down now" && app.offeredEdit == nil)
+
+        app.installed = false
+        let original = "  Explain tomorrow’s itinerary  "
+        editor.insertText(original, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        editor.setSelectedRange(NSRange(location: 9, length: 0))
+        try await settle()
+        app.submitDraft()
+        try await settle()
+        #expect(editor.string == original && editor.selectedRange() == NSRange(location: 9, length: 0))
+        let find = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1,
+                windowNumber: window.windowNumber, context: nil, characters: "3",
+                charactersIgnoringModifiers: "3", isARepeat: false, keyCode: UInt16(kVK_ANSI_3)))
+        try #require(view.performKeyEquivalent(with: find))
+        try await settle()
+        #expect(editor.string == "Search for " && editor.selectedRange() == NSRange(location: 11, length: 0))
+        editor.insertText("Café", replacementRange: editor.selectedRange())
+        try await settle()
+        #expect(editor.string == "Search for Café")
+        app.applyEdit(try #require(app.offeredEdit))
+        try await settle()
+        #expect(editor.string == original && app.draft == original)
         #expect(pad.observations == 0 && pad.requests.isEmpty)
     }
 }
