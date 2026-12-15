@@ -28,6 +28,8 @@ Run `BELLYFLOP_FIELD=1 BELLYFLOP_FIELD_CYCLES=1 Scripts/Field/run.sh` to display
 
 After installing local Gemma on Apple silicon, run this in a quiet room with speakers and an already authorized microphone. The command posts real input and plays two short questions. It uses a disposable window for each pass. Keep the display free of private material.
 
+An interruption or failed check ends the batch. Later checks cannot open another pad or start audio. Start the command again when ready. To test the handoff with synthetic callbacks and no desktop access, run `swift test --filter FieldBatchTests`.
+
 ~~~sh
 BELLYFLOP_FIELD=1 Scripts/test-live.sh desktop
 ~~~

@@ -6,15 +6,52 @@ import Testing
 
 @testable import Bellyflop
 
+/// Swift Testing serializes the tests but would continue after a thrown error.
+/// A fresh test process is the only way to retry an interrupted batch.
+@MainActor final class FieldBatch {
+    struct Stopped: Error, CustomStringConvertible {
+        let description = "Field batch stopped. Start a new run to open another pad."
+    }
+
+    private var ready = true
+
+    func run(_ check: @MainActor () async throws -> Void) async throws {
+        guard ready else { throw Stopped() }
+        ready = false
+        try Task.checkCancellation()
+        try await check()
+        try Task.checkCancellation()
+        ready = true
+    }
+}
+
 /// Optional field test. It is locally scoped, never requests access and never
 /// logs, sends or persists a recording, transcript, frame or model answer.
 @MainActor @Suite(.serialized) struct LiveFieldTests {
+    private static let batch = FieldBatch()
+
+    private enum Failure: Error { case missingApproval, missingPadOptIn }
+
+    private func run(_ check: @MainActor (URL) async throws -> Void) async throws {
+        try await Self.batch.run {
+            // Check explicit opt-in before even querying hardware permissions.
+            let environment = ProcessInfo.processInfo.environment
+            guard environment["BELLYFLOP_FIELD"] == "1", let path = environment["BELLYFLOP_PAD"],
+                !path.isEmpty
+            else { throw Failure.missingPadOptIn }
+            try await check(URL(fileURLWithPath: path, isDirectory: true))
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_EDIT"] == "1"))
     func reviewsSpeechThenTypesIntoThePad() async throws {
+        try await run(spokenEdit)
+    }
+
+    private func spokenEdit(pad: URL) async throws {
         try #require(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)
-        let path = try #require(ProcessInfo.processInfo.environment["BELLYFLOP_PAD"])
         try await FieldRoutine.run(
-            padURL: URL(fileURLWithPath: path, isDirectory: true),
+            padURL: pad,
             voiceCheck: { target in
                 let app = AppModel(preview: true)
                 app.preferences.mode = .review
@@ -55,8 +92,7 @@ import Testing
                 guard case .approval(let request) = app.phase, request.kind == .action,
                     request.detail.lowercased() == "type “hello”"
                 else {
-                    Issue.record("Exact test approval missing.")
-                    return
+                    throw Failure.missingApproval
                 }
                 // Only this literal test word, only the frontmost disposable field.
                 try Task.checkCancellation()
@@ -65,15 +101,18 @@ import Testing
                     if !app.phase.active { break }
                     try await Task.sleep(for: .milliseconds(80))
                 }
-                #expect(app.phase == .done("Typed the requested text."))
+                try #require(app.phase == .done("Typed the requested text."))
             })
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_AV"] == "1"))
     func noticesRealChangeWhileStartingWithoutAudio() async throws {
-        let path = try #require(ProcessInfo.processInfo.environment["BELLYFLOP_PAD"])
+        try await run(silentChange)
+    }
+
+    private func silentChange(pad: URL) async throws {
         try await FieldRoutine.run(
-            padURL: URL(fileURLWithPath: path, isDirectory: true), controls: false,
+            padURL: pad, controls: false,
             liveCheck: { target, show83 in
                 let app = AppModel(preview: true)
                 app.preferences.mode = .guide
@@ -97,16 +136,18 @@ import Testing
                 }
                 let noticed = live.reply.contains("83") && live.frames >= 2
                 print("Live hardware · automatic change noticed \(noticed), started muted \(live.muted)")
-                #expect(noticed)
-                #expect(live.heard.isEmpty && live.level == 0 && live.muted && !live.stopped)
+                try #require(noticed)
+                try #require(live.heard.isEmpty && live.level == 0 && live.muted && !live.stopped)
             })
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_AV"] == "1"))
     func hearsSpeechAsTheRealScreenChanges() async throws {
+        try await run(spokenQuestion)
+    }
+
+    private func spokenQuestion(pad: URL) async throws {
         try #require(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)
-        let path = try #require(ProcessInfo.processInfo.environment["BELLYFLOP_PAD"])
-        let pad = URL(fileURLWithPath: path, isDirectory: true)
         try await FieldRoutine.run(
             padURL: pad, controls: false,
             liveCheck: { target, show83 in
@@ -154,12 +195,12 @@ import Testing
                 print(
                     "Live hardware · frames \(live.frames), early \(early), previews \(live.previewCount), finals \(live.finalCount), audible \(level > 0.27), heard question \(asked), latest value correct \(correct)"
                 )
-                #expect(!live.stopped, "\(app.voiceIssue)")
-                #expect(live.frames >= 2)
-                #expect(level > 0.27)
-                #expect(asked)
-                #expect(early)
-                #expect(correct)
+                try #require(!live.stopped, "\(app.voiceIssue)")
+                try #require(live.frames >= 2)
+                try #require(level > 0.27)
+                try #require(asked)
+                try #require(early)
+                try #require(correct)
                 app.toggleVoice()
                 try #require(live.muted && live.listening && live.level == 0)
                 let previous = live.finalCount
@@ -170,22 +211,22 @@ import Testing
                     try await Task.sleep(for: .milliseconds(100))
                 }
                 let typedSucceeded = live.finalCount == previous + 1 && live.reply.contains("83")
-                #expect(typedSucceeded)
-                #expect(live.level == 0 && live.muted)
+                try #require(typedSucceeded)
+                try #require(live.level == 0 && live.muted)
                 app.toggleVoice()
                 for _ in 0..<40 {
                     if live.status == "Listening" || live.stopped { break }
                     try await Task.sleep(for: .milliseconds(80))
                 }
-                #expect(!live.muted && live.status == "Listening")
+                try #require(!live.muted && live.status == "Listening")
                 print(
                     "Live hardware · typed while muted \(typedSucceeded), microphone resumed \(!live.muted && live.status == "Listening")"
                 )
                 app.escape()
                 app.escape()
-                #expect(live.stopped)
-                #expect(!live.listening)
-                #expect(app.live == nil)
+                try #require(live.stopped)
+                try #require(!live.listening)
+                try #require(app.live == nil)
             })
     }
 }
