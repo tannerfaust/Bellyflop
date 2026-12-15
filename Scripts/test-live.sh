@@ -19,7 +19,7 @@ case "${1:-model}" in
             echo "Read Scripts/Field/README.md and set BELLYFLOP_FIELD=1 for the real desktop test." >&2
             exit 2
         fi
-        echo "Keep the pointer still. The disposable pad opens several times. Escape cancels the current check."
+        echo "Keep the pointer still. The disposable pad opens several times. Escape stops the batch."
         export FIELD_BUILD_DIR="$PWD/.build/field"
         Scripts/Field/build.sh
         Scripts/Field/run.sh

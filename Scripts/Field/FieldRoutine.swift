@@ -313,6 +313,9 @@ enum Field {
             }
             try await withTaskCancellationHandler {
                 try await run.value
+                // The watchdog may have cancelled a callback just as it returned.
+                guard !run.isCancelled else { throw CancellationError() }
+                try validate()
             } onCancel: {
                 run.cancel()
             }
