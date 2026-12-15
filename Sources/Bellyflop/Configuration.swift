@@ -208,3 +208,16 @@ struct Preferences: Codable, Equatable {
         return Reply(result.text, tokens: result.inputTokens + result.outputTokens)
     }
 }
+
+@MainActor extension AppModel {
+    /// A new key can select another account without changing the provider URL.
+    func changeModelKey(_ write: () throws -> Void) rethrows {
+        try write()
+        modelsRoute = nil
+        modelList.removeAll()
+        let pending = draft
+        reset()
+        draft = pending
+        preview = .read(pending, mode: preferences.mode, suggest: false)
+    }
+}

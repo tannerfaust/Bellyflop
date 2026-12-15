@@ -7,7 +7,8 @@ struct ModelsView: View {
     @Binding var classifier: Bool
 
     var body: some View {
-        Heading("Models", "Run a model here or connect a server. Changing providers clears the session.")
+        Heading(
+            "Models", "Run a model here or connect a server. Changing providers or keys clears the session.")
         Picker("", selection: $classifier) {
             Text("Planner").tag(false)
             Text("Classifier").tag(true)
@@ -226,14 +227,18 @@ private struct RouteForm: View {
 
     private func saveKey() {
         do {
-            try ModelKeychain.save(secret, kind: route.connection.kind, baseURL: route.url)
+            try app.changeModelKey {
+                try ModelKeychain.save(secret, kind: route.connection.kind, baseURL: route.url)
+            }
             secret = ""
             message = "Key saved for \(route.host)."
         } catch { message = error.localizedDescription }
     }
     private func removeKey() {
         do {
-            try ModelKeychain.delete(kind: route.connection.kind, baseURL: route.url)
+            try app.changeModelKey {
+                try ModelKeychain.delete(kind: route.connection.kind, baseURL: route.url)
+            }
             secret = ""
             message = "Key removed."
         } catch { message = error.localizedDescription }
