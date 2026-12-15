@@ -46,6 +46,50 @@ import Testing
         return try #require(bmp.representation(using: .jpeg, properties: [.compressionFactor: 0.92]))
     }
 
+    /// An answer listing every candidate or a typed action is not evidence.
+    private func answered(_ action: Action?, _ expected: String) -> Bool {
+        guard case .answer(let text) = action else { return false }
+        let padding = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        return text.trimmingCharacters(in: padding).lowercased() == expected.lowercased()
+    }
+
+    @Test func scoringRequiresOneAnswer() {
+        #expect(answered(.answer("  BLUE.  "), "blue"))
+        #expect(!answered(.answer("61 83 blue red"), "83"))
+        #expect(!answered(.answer("183"), "83"))
+        #expect(!answered(.type("83"), "83"))
+        #expect(!answered(.ask("83"), "83"))
+    }
+
+    @Test(.enabled(if: enabled)) func pairedChangesDependOnTheQuestionAndLatestImage() async throws {
+        let model = LocalLive()
+        defer { model.stop() }
+        try await model.start()
+        // Reuse the same PCM within each pair. Reuse the exact same JPEG for
+        // two different questions. No labels, answers or prior turns in the prompt.
+        let earlier = try card("52", .darkGray)
+        let a = try card("27", .systemBlue)
+        let b = try card("64", .systemBlue)
+        let c = try card("27", .systemRed)
+        let d = try card("OX", .systemBlue)
+        let e = try card("UP", .systemBlue)
+        let number = try audio("What number is on the button now? Answer with the number only.")
+        let color = try audio("What color is the button now? Answer with the color only.")
+        let word = try audio("What word is on the button now? Answer with that word only.")
+        let trials = [
+            (number, b, "64"), (word, d, "OX"), (color, a, "blue"),
+            (word, e, "UP"), (color, c, "red"), (number, a, "27"),
+        ]
+        for (id, trial) in trials.enumerated() {
+            let (pcm, jpeg, expected) = trial
+            let window = LiveWindow(turn: id + 1, stage: .final, pcm: pcm, jpeg: jpeg, earlier: earlier)
+            let result = try await model.infer(window, guide: true, instructions: "", history: [])
+            print("Live test pair \(id + 1) · expected \(expected) · got \(result.action?.summary ?? "nil")")
+            #expect(!result.heard.isEmpty)
+            #expect(answered(result.action, expected), "Pair trial \(id + 1) expected \(expected)")
+        }
+    }
+
     @Test(.enabled(if: enabled)) func updatesDuringOngoingSpeech() async throws {
         let model = LocalLive()
         defer { model.stop() }
@@ -108,7 +152,7 @@ import Testing
         #expect(previews > 0)
         #expect(updatesWhileTalking > 0)
         let answer = try #require(commit)
-        #expect(answer.action?.summary.contains("83") == true)
+        #expect(answered(answer.action, "83"))
     }
 
     @Test(.enabled(if: enabled)) func hearsAndSeesTogether() async throws {
@@ -128,11 +172,7 @@ import Testing
                 "Live test \(expected) · \(result.heard) · \(result.action?.summary ?? "nil") · \(before.duration(to:.now))"
             )
             #expect(!result.heard.isEmpty)
-            guard case .answer(let text) = result.action else {
-                Issue.record("Expected an answer")
-                continue
-            }
-            #expect(text.lowercased().contains(expected))
+            #expect(answered(result.action, expected))
         }
         let notice = LiveWindow(
             turn: 3, stage: .change, pcm: Data(), jpeg: red, earlier: blue,
