@@ -39,13 +39,15 @@ The 15 December 2026 run used an M2 Pro Mac with 16 GB, macOS 27.0.1, Xcode 27.2
 
 | Path | Observation |
 | --- | --- |
-| Swift Testing | 214 checks across separate runs including opt-ins. Flight 69, Desktop 40, Voice 40, Providers 27 and app 38. The first 208 ran together. Two model checks, one acoustic test and three Live field tests ran separately. |
+| Swift Testing | 220 checks across separate runs including opt-ins. Flight 69, Desktop 45, Voice 40, Providers 27 and app 39. The first 214 ran together in debug and optimized builds. Two model checks, one acoustic test and three Live field tests ran separately. |
 | Local model | Four combinations of two audio questions and two images returned the matching color or number. A 7.92 s replay produced four early updates. The final answer used the changed number, 83. |
 | Physical microphone | A speaker played a question about a blue button. The mic supplied 53 full 60 ms packets. The local model recognized the question and answered blue. |
-| Desktop control | The separate pad received the exact Unicode string, a left keypress, a scroll, a drag and a click. A stale red frame failed validation after the marker turned green. Idle frames and capture shutdown were checked. |
+| Desktop control | The separate pad received the exact Unicode string, a left keypress, a scroll, a drag and a click. A stale red frame failed validation after the marker turned green. Idle frames and capture shutdown were checked. A repeat missed a change to the colored card. Independent image and video reads sometimes showed different colors under identical settings. The stream now signals changes and the image API supplies the pixels. A separate exercise checks 18 alternating cards. With the stream deliberately frozen after the first JPEG, the new path recovered the green marker and rejected the prior red target. |
 | Spoken edit | A live spoken instruction produced one typing proposal. The test approved only a matching request for the literal word `hello` in the pinned pad. The pad confirmed receipt. |
 | Silent observation | Guide started muted. It identified the change to 83 on the real display without a typed or spoken question. |
 | Live voice and display | The pad changed from 61 to 83 during speech. The app returned an update before the voice stopped, then answered 83. A typed question while muted, microphone resume and double Escape were checked. |
+| Installed app | Separately verified a locally development-signed installation with all three grants active. The bar displayed 83 during the spoken question and after it finished. For the spoken edit, the field was empty before **Allow once** and contained `hello` afterward. Muting and double Escape worked. |
+| Repeatability | On a separate acoustic run the answer was blue but one expected transcript match failed. A spoken edit also failed to produce its exact proposal in one run. The checks refused unexpected input and stopped on focus changes. Keep the room quiet and inspect every review. |
 | Hosted transport | A local WebSocket fixture exercised the Gemini Live protocol, including interleaved microphone packets and JPEGs, transcripts, audio, tool results, cancellation and failure. No billable Google session was used. |
 
 The hardware runner uses production capture, inference, review and input code with temporary preferences. The runner and the installed app have independent macOS permission identities. A pass in one does not establish grants in the other. Check **Access** in the installed copy.

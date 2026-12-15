@@ -81,6 +81,34 @@ final class Deck: NSPanel {
     }
 }
 
+/// Use the layout's letter on Latin keyboards. When the input source
+/// supplies a non-Latin character, preserve the familiar physical shortcut.
+enum BarShortcut: Equatable {
+    case escape, live, voice, settings, close
+
+    static func resolve(_ code: UInt16, _ characters: String?, _ flags: NSEvent.ModifierFlags) -> Self? {
+        if code == kVK_Escape { return .escape }
+        let modifiers = flags.intersection([.command, .control, .option, .shift, .function])
+        guard modifiers == .command || modifiers == [.command, .shift] else { return nil }
+        var key = characters?.lowercased() ?? ""
+        if key.isEmpty || !key.utf8.allSatisfy({ $0 < 128 }) {
+            switch Int(code) {
+            case kVK_ANSI_D: key = "d"
+            case kVK_ANSI_Comma: key = ","
+            case kVK_ANSI_W: key = "w"
+            default: return nil
+            }
+        }
+        if modifiers.contains(.shift) { return key == "d" ? .live : nil }
+        switch key {
+        case "d": return .voice
+        case ",": return .settings
+        case "w": return .close
+        default: return nil
+        }
+    }
+}
+
 @MainActor final class Host: NSObject, NSApplicationDelegate {
     let state = AppModel(preview: CommandLine.arguments.contains("--smoke-test"))
     let panel = Deck()
@@ -109,31 +137,19 @@ final class Deck: NSPanel {
         register()
         localEvents = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isVisible else { return event }
-            if event.keyCode == 53 && !event.isARepeat {
-                self.state.escape()
-                return nil
+            guard
+                let action = BarShortcut.resolve(
+                    event.keyCode, event.charactersIgnoringModifiers, event.modifierFlags)
+            else { return event }
+            guard !event.isARepeat else { return nil }
+            switch action {
+            case .escape: self.state.escape()
+            case .live: self.state.toggleLive()
+            case .voice: self.state.toggleVoice()
+            case .settings: self.showSettings(.control)
+            case .close: self.dismiss()
             }
-            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
-                event.charactersIgnoringModifiers?.lowercased() == "d"
-            {
-                if !event.isARepeat { self.state.toggleLive() }
-                return nil
-            }
-            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
-                switch event.charactersIgnoringModifiers {
-                case "d":
-                    self.state.toggleVoice()
-                    return nil
-                case ",":
-                    self.showSettings(.control)
-                    return nil
-                case "w":
-                    self.dismiss()
-                    return nil
-                default: break
-                }
-            }
-            return event
+            return nil
         }
         NotificationCenter.default.addObserver(
             self, selector: #selector(screenChange),

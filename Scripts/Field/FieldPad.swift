@@ -30,6 +30,7 @@ private enum FieldPad {
         window.isMovable = false
         window.setFrame(screen.frame, display: false)
         let pad = Pad(frame: CGRect(origin: .zero, size: screen.frame.size))
+        pad.wantsLayer = true
         pad.addInput()
         window.contentView = pad
         window.initialFirstResponder = pad
@@ -71,6 +72,8 @@ private final class PadWindow: NSWindow {
 private final class Pad: NSView {
     private let input = NSTextField()
     private var card = "pad"
+    private var drawState: (card: String, stage: Int)?
+    private var cardIndex = 0
     private var stage = 0
     private var reported = 0
     private var grabbed = false
@@ -93,13 +96,20 @@ private final class Pad: NSView {
     func tick(_ directory: URL) {
         if stage == 0 { stage = 1 }
         if stage == 1 {
-            let requested = ["pad", "83", "61"].first { Field.exists("show-\($0)", directory) } ?? "pad"
-            if requested != card {
-                card = requested
-                input.isHidden = card != "pad"
-                needsDisplay = true
-                displayIfNeeded()
-                do { try Field.signal("visible-\(card)", directory) } catch { NSApp.terminate(nil) }
+            if let requested = ["pad", "83", "61"].first(where: {
+                Field.exists("show-\(cardIndex)-\($0)", directory)
+            }) {
+                if requested != card {
+                    card = requested
+                    input.isHidden = card != "pad"
+                    needsDisplay = true
+                    return
+                }
+                guard drawState?.card == card else { return }
+                do {
+                    try Field.signal("drawn-\(cardIndex)-\(card)", directory)
+                    cardIndex += 1
+                } catch { NSApp.terminate(nil) }
             }
             guard card == "pad" else { return }
         }
@@ -128,8 +138,12 @@ private final class Pad: NSView {
             }
         }
         guard stage > reported else { return }
-        needsDisplay = true
-        displayIfNeeded()
+        // Let AppKit present through a normal display pass. Drawing synchronously
+        // from this timer can leave the previous surface in the compositor.
+        guard drawState?.stage == stage && drawState?.card == card else {
+            needsDisplay = true
+            return
+        }
         let receipts = ["ready", "changed", "focused", "unicode", "key", "scroll", "drag", "click"]
         do {
             try Field.signal(receipts[stage - 1], directory)
@@ -145,6 +159,7 @@ private final class Pad: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        defer { drawState = (card, stage) }
         if card != "pad" {
             NSColor.white.setFill()
             bounds.fill()

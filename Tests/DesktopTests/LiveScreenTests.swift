@@ -3,8 +3,18 @@ import Flight
 import ImageIO
 import ScreenCaptureKit
 import Testing
+import os
 
 @testable import Desktop
+
+extension FrameCache {
+    /// Complete a real pending request with a locally generated picture.
+    func supply(_ image: CVPixelBuffer) throws {
+        signal(.complete)
+        let request = try #require(beginRefresh(force: true))
+        finishRefresh(request, picture: CIImage(cvPixelBuffer: image))
+    }
+}
 
 /// Only in-memory frames and fake scope state. Never invokes TCC, ScreenCaptureKit
 /// capture, Accessibility, the window server or input delivery.
@@ -42,17 +52,21 @@ struct LiveScreenTests {
         let tall = try pixels(1000, 1600)
         let wide = try pixels(1600, 1000)
         let now = FrameCache.now
-        cache.accept(.complete, image: tall, at: now - 1)
-        cache.accept(.complete, image: wide, at: now)
-        cache.accept(.complete, image: tall, at: now - 0.2)
-        cache.accept(.idle, image: tall)
-        cache.accept(.started, image: nil)
+        cache.signal(.complete, at: now - 1)
+        cache.signal(.complete, at: now)
+        cache.signal(.idle)
+        cache.signal(.started)
+        let refresh = try #require(cache.beginRefresh())
+        #expect(!refresh.idle)
+        cache.signal(.complete, at: now - 0.2)
+        cache.finishRefresh(refresh, picture: CIImage(cvPixelBuffer: wide))
         let first = try decode(await cache.liveJPEG())
         #expect(first.width == 896 && first.height == 560)
+        #expect(cache.beginRefresh() == nil)
         #expect(try await cache.liveJPEG() == nil)
-        cache.accept(.complete, image: wide)
+        try cache.supply(wide)
         #expect(try await cache.liveJPEG() == nil)
-        cache.accept(.complete, image: tall)
+        try cache.supply(tall)
         let second = try decode(await cache.liveJPEG())
         #expect(second.width == 560 && second.height == 896)
         #expect(!cache.available)
@@ -61,26 +75,136 @@ struct LiveScreenTests {
     @Test func staleMissingAndFutureFramesCannotEscapeOrBlockNewFrames() async throws {
         let cache = FrameCache()
         let frame = try pixels(240, 120)
-        cache.accept(.complete, image: frame, at: FrameCache.now - 3)
-        #expect(try await cache.liveJPEG() == nil)
-        for invalid in [Double.nan, .infinity, FrameCache.now + 10] {
-            cache.accept(.complete, image: frame, at: invalid)
+        for invalid in [Double.nan, .infinity, FrameCache.now + 10, FrameCache.now - 3] {
+            cache.signal(.complete, at: invalid)
+            #expect(cache.beginRefresh() == nil)
             #expect(try await cache.liveJPEG() == nil)
         }
-        cache.accept(.complete, image: nil)
-        #expect(try await cache.liveJPEG() == nil)
-        cache.accept(.complete, image: frame)
+        cache.signal(.idle)
+        #expect(cache.beginRefresh() == nil)
+        try cache.supply(frame)
         let recovered = try decode(await cache.liveJPEG())
         #expect(recovered.width == 240 && recovered.height == 120)
+    }
+
+    private struct TestClock: Sendable {
+        private let value = OSAllocatedUnfairLock(initialState: 0.0)
+        func now() -> TimeInterval { value.withLock { $0 } }
+        func advance(_ seconds: TimeInterval) { value.withLock { $0 += seconds } }
+    }
+
+    @Test func idleRefreshRecoversAMissedChangeWithoutResendingIdenticalPixels() async throws {
+        let clock = TestClock()
+        let cache = FrameCache(clock: clock.now)
+        let white = try pixels(896, 504)
+        let blue = try pixels(896, 504, color: 0)
+        try cache.supply(white)
+        clock.advance(2.1)
+        #expect(cache.beginRefresh() == nil)
+        let before = try #require(await cache.liveJPEG())
+        cache.signal(.idle)
+        let request = try #require(cache.beginRefresh())
+        #expect(cache.beginRefresh() == nil)
+        cache.finishRefresh(request, picture: CIImage(cvPixelBuffer: blue))
+        let after = try #require(await cache.liveJPEG())
+        #expect(before != after)
+        #expect(cache.beginRefresh() == nil)
+        clock.advance(2)
+        cache.finishRefresh(try #require(cache.beginRefresh()), picture: CIImage(cvPixelBuffer: blue))
+        #expect(try await cache.liveJPEG() == nil)
+        clock.advance(0.2)
+        try cache.supply(blue)
+        #expect(try await cache.liveJPEG() == nil)
+    }
+
+    @Test func idleRefreshCannotReplaceANewerFrameOrReviveStoppedCapture() async throws {
+        let clock = TestClock()
+        let white = try pixels(240, 180)
+        let blue = try pixels(256, 144, color: 0)
+        let cache = FrameCache(clock: clock.now)
+        clock.advance(2)
+        let request = try #require(cache.beginRefresh())
+        #expect(request.idle)
+        clock.advance(0.1)
+        cache.signal(.complete)
+        #expect(cache.beginRefresh() == nil)
+        cache.finishRefresh(request, picture: CIImage(cvPixelBuffer: white))
+        #expect(try decode(await cache.liveJPEG()).width == 240)
+        let next = try #require(cache.beginRefresh())
+        #expect(!next.idle)
+        cache.finishRefresh(next, picture: CIImage(cvPixelBuffer: blue))
+        cache.finishRefresh(request, picture: CIImage(cvPixelBuffer: white))
+        #expect(try decode(await cache.liveJPEG()).width == 256)
+        clock.advance(2.1)
+        let pending = try #require(cache.beginRefresh())
+        cache.invalidate()
+        cache.finishRefresh(pending, picture: CIImage(cvPixelBuffer: blue))
+        #expect(!cache.available && cache.beginRefresh() == nil)
+        await #expect(throws: DesktopError.noFrame) { try await cache.liveJPEG() }
+    }
+
+    @Test func continuousActivityCoalescesWhileOnePictureIsPending() async throws {
+        let clock = TestClock()
+        let cache = FrameCache(clock: clock.now)
+        let sample = CIImage(cvPixelBuffer: try pixels(180, 120))
+        cache.signal(.complete)
+        let one = try #require(cache.beginRefresh())
+        for _ in 0..<12 {
+            clock.advance(0.1)
+            cache.signal(.complete)
+            #expect(cache.beginRefresh() == nil)
+        }
+        cache.finishRefresh(one, picture: sample)
+        #expect(try await cache.liveJPEG() != nil)
+        let two = try #require(cache.beginRefresh())
+        #expect(!two.idle)
+        cache.finishRefresh(two, picture: sample)
+        #expect(try await cache.liveJPEG() == nil)
+        #expect(cache.beginRefresh() == nil)
+        clock.advance(2)
+        let quiet = try #require(cache.beginRefresh())
+        #expect(quiet.idle)
+        cache.finishRefresh(quiet, picture: sample)
+        #expect(try await cache.liveJPEG() == nil)
+    }
+
+    @Test func cancelledSnapshotCannotReturnPixelsOrBlockShutdown() async throws {
+        let cache = FrameCache()
+        let outstanding = try #require(cache.beginRefresh(force: true))
+        let read = Task { try await cache.liveJPEG() }
+        try await Task.sleep(for: .milliseconds(35))
+        read.cancel()
+        await #expect(throws: CancellationError.self) { try await read.value }
+        cache.invalidate()
+        cache.finishRefresh(outstanding, picture: CIImage(cvPixelBuffer: try pixels(128, 180)))
+        #expect(!cache.available)
+        #expect(cache.beginRefresh(force: true) == nil)
+        await #expect(throws: DesktopError.noFrame) { try await cache.read(jpeg: true, ocr: false) }
+    }
+
+    @Test func failedOrStalledRefreshEndsCapture() async throws {
+        let clock = TestClock()
+        let cache = FrameCache(clock: clock.now)
+        let overdue = FrameCache(clock: clock.now)
+        clock.advance(2)
+        let request = try #require(cache.beginRefresh())
+        cache.finishRefresh(request, picture: nil)
+        #expect(cache.invalidated)
+        await #expect(throws: DesktopError.noFrame) { try await cache.liveJPEG() }
+        _ = try #require(overdue.beginRefresh())
+        clock.advance(3)
+        #expect(overdue.invalidated)
+        await #expect(throws: DesktopError.noFrame) { try await overdue.liveJPEG() }
     }
 
     @Test func terminalFrameStatusesClearCurrentAndQueuedContent() async throws {
         for status: SCFrameStatus in [.blank, .stopped, .suspended] {
             let cache = FrameCache()
             let sample = try pixels(128, 180)
-            cache.accept(.complete, image: sample)
-            cache.accept(status, image: nil)
-            cache.accept(.complete, image: sample)
+            try cache.supply(sample)
+            cache.signal(status)
+            cache.signal(.complete)
+            #expect(cache.beginRefresh(force: true) == nil)
             #expect(cache.invalidated && !cache.available)
             await #expect(throws: DesktopError.noFrame) { try await cache.liveJPEG() }
         }
@@ -90,11 +214,11 @@ struct LiveScreenTests {
         let cache = FrameCache()
         let white = try pixels(896, 504)
         let blue = try pixels(896, 504, color: 0)
-        cache.accept(.complete, image: white)
+        try cache.supply(white)
         let initial = try #require(await cache.liveJPEG())
         var previous = initial
         for i in 0..<16 {
-            cache.accept(.complete, image: i.isMultiple(of: 2) ? blue : white)
+            try cache.supply(i.isMultiple(of: 2) ? blue : white)
             let current = try #require(await cache.liveJPEG())
             #expect(current != previous)
             #expect(current.count <= 1_000_000)
@@ -339,10 +463,14 @@ extension LiveScreenTests {
 }
 
 extension LiveScreenTests {
-    @Test func comparesBothProductionEncodersOnANonIntegerDisplayScale() async throws {
-        let task = FrameCache()
-        let live = FrameCache()
-        let display = DisplaySpace(id: 4, quartz: CGRect(x: 0, y: 0, width: 1512, height: 982), appKit: .zero)
+    // Limit the simultaneous footprint of software and hardware renderers on hosted Macs.
+    @Test(.serialized, arguments: [true, false], [982, 945, 1010, 850])
+    func comparesBothProductionEncodersOnANonIntegerDisplayScale(software: Bool, screenHeight: Int) async throws
+    {
+        let task = FrameCache(softwareRenderer: software)
+        let live = FrameCache(softwareRenderer: software)
+        let display = DisplaySpace(
+            id: 4, quartz: CGRect(x: 0, y: 0, width: 1512, height: screenHeight), appKit: .zero)
         let width = Int(display.captureSize.width)
         let height = Int(display.captureSize.height)
         func render(_ text: String) throws -> CVPixelBuffer {
@@ -361,14 +489,14 @@ extension LiveScreenTests {
             return buffer
         }
         let same = try render("Drop")
-        live.accept(.complete, image: same)
-        task.accept(.complete, image: same)
+        try live.supply(same)
+        try task.supply(same)
         let small = try #require(await live.liveJPEG())
         let initial = try #require(await task.read(jpeg: true, ocr: false).jpeg)
         let first = Point(250, 200)
         let last = Point(750, 800)
         try TargetCheck.verifyLive([first, last], live: small, current: initial)
-        task.accept(.complete, image: try render("Remove"))
+        try task.supply(render("Remove"))
         let changed = try #require(await task.read(jpeg: true, ocr: false).jpeg)
         try TargetCheck.verifyLive([first], live: small, current: changed)
         #expect(throws: DesktopError.changed) {

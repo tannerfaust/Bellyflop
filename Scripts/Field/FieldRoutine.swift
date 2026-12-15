@@ -155,11 +155,14 @@ enum Field {
                 try validate()
             }
 
+            var cardIndex = 0
             func showCard(_ name: String) async throws {
                 let center = CGPoint(x: 500, y: 500)
                 try requirePad([center], stage: "before card \(name)")
-                try Field.signal("show-\(name)", directory)
-                try await wait("visible-\(name)")
+                let request = "\(cardIndex)-\(name)"
+                try Field.signal("show-\(request)", directory)
+                try await wait("drawn-\(request)")
+                cardIndex += 1
                 // Allow two 6 fps stream intervals for the compositor to present it.
                 try await Task.sleep(for: .milliseconds(350))
                 try requirePad([center], stage: "after card \(name)")
@@ -179,21 +182,20 @@ enum Field {
                 print("PASS  \(receipt)")
             }
 
-            func nextFrame(green: Bool) async throws -> Data {
+            func nextFrame(_ expected: String, card: Bool = false) async throws -> Data {
                 let until = ContinuousClock.now + .seconds(5)
-                let expected = green ? "green" : "red"
                 var idle = 0
                 var colors = [String: Int]()
                 var resolution = "none"
                 defer {
                     print(
-                        "Field expected \(expected), JPEG \(resolution), red \(colors["red", default: 0]), green \(colors["green", default: 0]), other \(colors["other", default: 0]), no image \(idle)."
+                        "Field expected \(expected), JPEG \(resolution), red \(colors["red", default: 0]), blue \(colors["blue", default: 0]), green \(colors["green", default: 0]), other \(colors["other", default: 0]), no image \(idle)."
                     )
                 }
                 while ContinuousClock.now < until {
                     try validate()
                     if let data = try await live.latest() {
-                        let marker = try marker(in: data)
+                        let marker = try marker(in: data, card: card)
                         resolution = marker.resolution
                         colors[marker.color, default: 0] += 1
                         if marker.color == expected { return data }
@@ -212,7 +214,7 @@ enum Field {
                     [Field.patch, Field.entry, Field.wheel, Field.source, Field.destination, Field.button],
                     stage: "live start")
                 try await live.start(on: target)
-                let red = try await nextFrame(green: false)
+                let red = try await nextFrame("red")
                 var idle = false
                 for _ in 0..<5 {
                     try await Task.sleep(for: .milliseconds(190))
@@ -226,7 +228,7 @@ enum Field {
                 guard idle else { throw FieldError("Live feed never went idle.") }
                 try Field.signal("change", directory)
                 try await wait("changed")
-                let green = try await nextFrame(green: true)
+                let green = try await nextFrame("green")
                 live.stop()
                 guard try await live.latest() == nil else { throw FieldError("Frame after stop.") }
                 try requirePad([Field.patch], stage: "live validation")
@@ -245,6 +247,19 @@ enum Field {
             try await wait("ready", starting: true)
             let run = Task {
                 try await Task.sleep(for: .milliseconds(800))
+                if liveCheck == nil, voiceCheck == nil,
+                    ProcessInfo.processInfo.environment["BELLYFLOP_FIELD_CYCLES"] == "1"
+                {
+                    try await live.start(on: target)
+                    defer { live.stop() }
+                    for index in 0..<18 {
+                        let blue = index.isMultiple(of: 2)
+                        try await showCard(blue ? "61" : "83")
+                        _ = try await nextFrame(blue ? "blue" : "red", card: true)
+                    }
+                    print("PASS  18 alternating cards in a continuous screen stream")
+                    return
+                }
                 if let liveCheck {
                     try await showCard("61")
                     try await liveCheck(target) { try await showCard("83") }
@@ -319,14 +334,21 @@ enum Field {
             Point(Int(point.x), Int(point.y))
         }
 
-        private static func marker(in data: Data) throws -> (color: String, resolution: String) {
+        // Between the left edge of the card and the first digit.
+        private static func cardSampleX(_ image: CGImage) -> Int {
+            let height = min(Double(image.height) * 0.52, Double(image.width) * 0.44)
+            return image.width / 2 - Int(height * 0.68)
+        }
+
+        private static func marker(in data: Data, card: Bool) throws -> (color: String, resolution: String) {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil),
                 let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
                 max(image.width, image.height) <= 900,
                 let pixel = image.cropping(
                     to: CGRect(
-                        x: image.width * Int(Field.patch.x) / 1000,
-                        y: image.height * Int(Field.patch.y) / 1000, width: 1, height: 1)),
+                        x: card ? cardSampleX(image) : image.width * Int(Field.patch.x) / 1000,
+                        y: card ? image.height / 2 : image.height * Int(Field.patch.y) / 1000, width: 1,
+                        height: 1)),
                 let space = CGColorSpace(name: CGColorSpace.sRGB),
                 let canvas = CGContext(
                     data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
@@ -335,7 +357,8 @@ enum Field {
             else { throw FieldError("Invalid live JPEG.") }
             canvas.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             let difference = Int(rgb[0]) - Int(rgb[1])
-            let color = difference > 60 ? "red" : difference < -60 ? "green" : "other"
+            let blue = Int(rgb[2]) - max(Int(rgb[0]), Int(rgb[1])) > 60
+            let color = blue ? "blue" : difference > 60 ? "red" : difference < -60 ? "green" : "other"
             return (color, "\(image.width)x\(image.height)")
         }
     }

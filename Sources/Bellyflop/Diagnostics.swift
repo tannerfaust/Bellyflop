@@ -164,7 +164,15 @@ extension Host {
             focus()
             state.liveInstalled = true
             state.preferences.liveEngine = .local
-            state.toggleLive()
+            // Simulate the physical D key on a Cyrillic layout inside this app only.
+            guard
+                let liveKey = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                    context: nil, characters: "В", charactersIgnoringModifiers: "В", isARepeat: false,
+                    keyCode: 2)
+            else { exit(1) }
+            NSApp.sendEvent(liveKey)
             try? await Task.sleep(for: .milliseconds(140))
             check(
                 state.confirmingLive && state.live == nil && panel.frame.height > 150,
