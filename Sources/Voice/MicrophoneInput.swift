@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 
 /// Session control and sample delivery share a serial queue. Each listener owns
 /// its own input. The microphone is opened only after the listener authorizes it.
@@ -116,16 +117,17 @@ struct MicrophonePCM {
             let output = AVAudioPCMBuffer(
                 pcmFormat: converter.outputFormat, frameCapacity: capacity)
         else { throw unsupported }
-        var provided = false
+        // The input is private to this conversion and fully initialized. Hand
+        // it off once, even on SDKs with a concurrent input block signature.
+        let pending = OSAllocatedUnfairLock<AVAudioPCMBuffer?>(uncheckedState: input)
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { _, state in
-            guard !provided else {
-                state.pointee = .noDataNow
-                return nil
+            let next = pending.withLockUnchecked { buffer in
+                defer { buffer = nil }
+                return buffer
             }
-            provided = true
-            state.pointee = .haveData
-            return input
+            state.pointee = next == nil ? .noDataNow : .haveData
+            return next
         }
         guard status == .haveData || status == .inputRanDry,
             let data = output.int16ChannelData

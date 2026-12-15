@@ -114,7 +114,10 @@ extension TargetCheck {
                 let y = max(0, min(height - 1, row + dy))
                 for dx in -1...1 {
                     let x = max(0, min(width - 1, column + dx))
-                    difference += deltas[y * width + x] * Float((2 - abs(dx)) * (2 - abs(dy)))
+                    let weightX: Float = dx == 0 ? 2 : 1
+                    let weightY: Float = dy == 0 ? 2 : 1
+                    let neighbor: SIMD3<Float> = deltas[y * width + x]
+                    difference += neighbor * (weightX * weightY)
                 }
             }
             difference /= 16
