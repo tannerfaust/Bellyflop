@@ -203,9 +203,10 @@ public enum Command: Equatable, Sendable {
             break
         }
         // A single quoted title bypasses aliases and grammar, never the
-        // exact installed-app lookup. Reject nested or unmatched quotes.
+        // exact installed-app lookup. A period may be part of a bundle
+        // name like draw.io, but ".app" would be stripped by the resolver.
         if let title = quotedTitle(name) {
-            guard !title.contains("."),
+            guard !title.hasPrefix("."), !title.hasSuffix("."), !title.lowercased().hasSuffix(".app"),
                 (try? Action.open(title).validate()) != nil
             else { return nil }
             return title
@@ -214,12 +215,14 @@ public enum Command: Equatable, Sendable {
         if name.hasPrefix("up ") { name = String(name.dropFirst(3)).trimmed }
         let words = name.lowercased().split(whereSeparator: { $0.isWhitespace })
         guard let first = words.first, let last = words.last,
+            !first.allSatisfy(\.isNumber),
             !name.contains(where: { ".,:/\\;?!".contains($0) || titleQuotes[$0] != nil || "”»」』".contains($0) }
             ),
             ![
                 "a", "an", "that", "this", "these", "those", "it", "them", "another",
                 "no", "none", "nothing", "neither", "all", "both", "every", "any", "everything",
                 "zero", "anything", "selected", "marked", "highlighted", "remaining",
+                "recent", "latest", "newest", "last", "previous", "current", "next",
             ].contains(first),
             !["again", "tomorrow", "later", "tonight", "instead", "nothing", "everything"].contains(last),
             !words.contains(where: {
@@ -234,8 +237,7 @@ public enum Command: Equatable, Sendable {
         // A selection, a set of files or a relative reference is not an app title.
         let object = last.hasSuffix("s") ? last.dropLast() : last
         if [
-            "my", "the", "your", "new", "last", "previous", "current", "selected", "recent",
-            "highlighted", "remaining", "other", "next",
+            "my", "the", "your", "new", "other",
         ].contains(first),
             [
                 "one", "app", "application", "link", "file", "folder", "document", "tab", "window",
@@ -255,9 +257,6 @@ public enum Command: Equatable, Sendable {
         // One capital or digit in a description like “my last 2 receipts”
         // isn't enough. Require a whole title or an explicitly quoted name.
         if words.count > 1, !knownAppNames.contains(phrase) {
-            guard !["recent", "latest", "newest", "last", "previous", "current", "next"].contains(first),
-                !first.allSatisfy(\.isNumber)
-            else { return nil }
             for (index, part) in name.split(whereSeparator: { $0.isWhitespace }).enumerated() {
                 if index == 0 && part == "the" { continue }
                 if index > 0 && index < words.count - 1 && ["of", "the", "for"].contains(part) { continue }
