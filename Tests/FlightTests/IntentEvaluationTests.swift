@@ -120,6 +120,27 @@ struct IntentEvaluationTests {
         }
     }
 
+    @MainActor @Test func pointerDraftAndDirectQuestionBothPreferSaveOverStatusText() async throws {
+        let f = FlightFixture()
+        defer { f.runner.stop() }
+        f.settings.mode = .guide
+        f.settings.sight = .text
+        f.settings.destination = "planner.example.invalid"
+        f.mac.labels = "[60,80] Save is disabled\n[370,255] Save"
+        let draft = try #require(Command.suggestion(for: "Where is Save?"))
+        try #require(Command.parse(draft) == .locate("Save", .pointer))
+        #expect(Command.suggestion(for: draft) == nil)
+        for input in ["Show me where Save is", draft] {
+            guard case .done = try await f.next(input) else {
+                Issue.record("Expected a local pointer for \(input)")
+                return
+            }
+        }
+        let pointer = Action.mark(Mark(.pointer, at: Point(370, 255), text: "Save"))
+        #expect(f.mac.actions == [pointer, pointer])
+        #expect(f.mac.captures.count == 2 && f.model.requests.isEmpty && f.yielded == 0)
+    }
+
     @MainActor @Test func submittedSuggestionStillHonorsGuideSharingAndRevisedApproval() async throws {
         let review = #"{"verdict":"review"}"#
         let f = FlightFixture([review, review])
@@ -151,5 +172,14 @@ struct IntentEvaluationTests {
         }
         #expect(f.mac.actions == [.scroll(-540, at: nil)])
         #expect(f.model.requests.map(\.review) == [true, true])
+
+        // A later planner request should see the correction, never the withdrawn draft.
+        f.settings.classifier = false
+        f.settings.destination = nil
+        f.model.replies.append(Reply(#"{"action":"answer","text":"Use the chart tool."}"#))
+        _ = try await f.next("How do I make a chart?")
+        let followUp = try #require(f.model.requests.last)
+        #expect(!followUp.review && followUp.prompt.contains("Scroll up"))
+        #expect(!followUp.prompt.contains(draft))
     }
 }
