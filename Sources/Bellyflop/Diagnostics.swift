@@ -57,6 +57,9 @@ import SwiftUI
             for (name, phase) in [
                 ("Bar", Phase.idle), ("BarLight", Phase.idle), ("Draft", Phase.idle),
                 ("LiveConsent", Phase.idle), ("LiveBar", Phase.idle),
+                ("LivePlayback", Phase.idle), ("LivePlaybackLight", Phase.idle),
+                ("LivePaused", Phase.paused), ("LivePausedLight", Phase.paused),
+                ("LiveMuted", Phase.idle), ("LiveMutedWorking", Phase.idle),
                 ("Review", .approval(Approval("Review · Notes", "Type “Lunch with Ada at noon”"))),
                 ("Answer", .done("Choose Format, then select Bold. You can also press ⌘B.")),
                 ("Long", .done(String(repeating: "Go to the next page. ", count: 70))),
@@ -71,6 +74,11 @@ import SwiftUI
                     app.confirmingLive = true
                 }
                 if name == "LiveBar" { app.live = LiveSession.sample() }
+                if name.hasPrefix("LivePlayback") { app.live = LiveSession.sample(playback: true) }
+                if name.hasPrefix("LiveMuted") {
+                    app.live = LiveSession.sample(muted: true, working: name == "LiveMutedWorking")
+                }
+                if name.hasPrefix("LivePaused") { app.live = LiveSession.sample(muted: true) }
                 if name == "Listening" {
                     app.volume = 0.72
                     app.listening = true
@@ -80,7 +88,7 @@ import SwiftUI
                 let height = NSHostingView(rootView: view).fittingSize.height.rounded(.up)
                 try await write(
                     view, width: 508, height: height, url: directory.appending(path: name + ".png"),
-                    dark: name != "BarLight" && name != "Draft")
+                    dark: !name.hasSuffix("Light") && name != "Draft")
             }
             exit(0)
         } catch {

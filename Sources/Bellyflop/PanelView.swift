@@ -1,3 +1,4 @@
+import Accessibility
 import Flight
 import SwiftUI
 
@@ -21,8 +22,8 @@ struct PanelView: View {
                     .background(alignment: .leading) {
                         if app.draft.isEmpty {
                             Text(
-                                app.live != nil
-                                    ? "Speak or type…" : busy ? "Change direction…" : "Ask Bellyflop…"
+                                app.live.map { $0.acceptsVoice ? "Speak or type…" : "Type a request…" }
+                                    ?? (busy ? "Change direction…" : "Ask Bellyflop…")
                             )
                             .font(.system(size: 16)).foregroundStyle(scheme.detail)
                             .allowsHitTesting(false).accessibilityHidden(true)
@@ -158,6 +159,12 @@ struct PanelView: View {
             app.resize(height)
         }
         .onChange(of: app.focusID, initial: true) { _, _ in editing = true }
+        .onChange(of: app.live != nil && app.phase == .paused) { _, interrupted in
+            if interrupted {
+                AccessibilityNotification.Announcement("Step interrupted. Screen still on. Stop ends Live.")
+                    .post()
+            }
+        }
     }
 
     private func panelMenu<Content: View>(_ name: String, symbol: String, @ViewBuilder content: () -> Content)
@@ -188,7 +195,7 @@ struct PanelView: View {
                     ).font(.callout).foregroundStyle(scheme.detail)
                 }
                 HStack {
-                    Button("Cancel") { app.stop() }.buttonStyle(.plain)
+                    Button(app.live == nil ? "Cancel" : "Stop Live") { app.stop() }.buttonStyle(.plain)
                     Spacer()
                     Button(request.button) { app.runner.approve(request) }.id(request.id).buttonStyle(
                         Primary(compact: true))
@@ -202,10 +209,12 @@ struct PanelView: View {
             }.padding(.horizontal, 19).padding(.bottom, 11)
         case .paused:
             HStack {
-                Text("Paused for you").foregroundStyle(.secondary)
+                Text(app.live == nil ? "Paused for you" : "Step interrupted · Screen still on").foregroundStyle(
+                    scheme.detail)
                 Spacer()
                 if app.live != nil {
                     Button("Dismiss") { app.runner.stop() }.buttonStyle(.plain)
+                        .accessibilityHint("Keeps Live running")
                 } else {
                     Button("Edit request") { app.restoreDraft() }.buttonStyle(.plain)
                     if app.canResume { Button("Resume") { app.resume() }.buttonStyle(Primary(compact: true)) }

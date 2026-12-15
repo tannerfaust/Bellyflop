@@ -1,3 +1,4 @@
+import Accessibility
 import Providers
 import SwiftUI
 
@@ -203,7 +204,10 @@ struct LiveStrip: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 9) {
-                if session.listening {
+                if session.listening && session.working && !session.acceptsVoice {
+                    ProgressView().controlSize(.small).frame(width: 42, height: 20)
+                        .accessibilityLabel("Thinking")
+                } else if session.listening {
                     HStack(spacing: 2) {
                         ForEach(0..<11, id: \.self) { i in
                             Capsule().fill(Color.vermilion).frame(
@@ -219,7 +223,16 @@ struct LiveStrip: View {
                 }
                 Text(session.engine == .local ? "On Mac" : "Google").fontWeight(.semibold).foregroundStyle(
                     scheme.notice)
-                Text(session.working ? "Thinking…" : session.status)
+                Text(session.displayStatus)
+                    .accessibilityLabel("Live status")
+                    .accessibilityValue(session.displayStatus)
+                    .onChange(of: session.speechSuppressed) { _, paused in
+                        if paused {
+                            AccessibilityNotification.Announcement(
+                                "Microphone open. Speech ignored during reply. Type or press Stop."
+                            ).post()
+                        }
+                    }
                 Spacer()
                 Text(String(format: "%02d:%02d", session.elapsed / 60, session.elapsed % 60)).monospacedDigit()
                 if session.listening {

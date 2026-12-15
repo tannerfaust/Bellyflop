@@ -24,6 +24,14 @@ import struct Flight.VoiceTarget
     private(set) var level = 0.0
     private(set) var listening = false
     private(set) var muted = false
+    private(set) var speechSuppressed = false
+    var acceptsVoice: Bool { listening && !muted && !speechSuppressed }
+    var displayStatus: String {
+        guard listening else { return status }
+        if muted { return "Mic off · Screen on" }
+        if speechSuppressed { return "Voice paused · Screen on" }
+        return working ? "Thinking…" : status
+    }
     private(set) var working = false
     private(set) var frames = 0
     private(set) var previewCount = 0
@@ -67,7 +75,7 @@ import struct Flight.VoiceTarget
     }
 
     /// Used only for deterministic UI previews. Never starts a device or server.
-    static func sample() -> LiveSession {
+    static func sample(muted: Bool = false, working: Bool = false, playback: Bool = false) -> LiveSession {
         var prefs = Preferences()
         prefs.liveEngine = .local
         let session = LiveSession(target: VoiceTarget(pid: 0, displayID: 0), prefs: prefs)
@@ -75,7 +83,11 @@ import struct Flight.VoiceTarget
         session.listening = true
         session.elapsed = 26
         session.frames = 5
-        session.level = 0.61
+        session.muted = muted
+        session.working = working
+        session.playReplies = playback
+        if playback { session.updatePlaybackGate(playing: true, at: .now) }
+        session.level = session.acceptsVoice ? 0.61 : 0
         session.heard = "What changed on the button?"
         session.reply = "It turned red. The number changed from 61 to 83."
         return session
@@ -218,6 +230,7 @@ import struct Flight.VoiceTarget
             mic.start()
         } else {
             muted = true
+            speechSuppressed = false
             mic.stop()
             level = 0
             local?.discardSpeech()
@@ -229,6 +242,14 @@ import struct Flight.VoiceTarget
     func togglePlayback() {
         playReplies.toggle()
         if !playReplies { speaker.stop() }
+    }
+
+    /// Update from the same packets we actually silence. A pause in recognition
+    /// leaves display sharing, typing and the Stop button active.
+    func updatePlaybackGate(playing: Bool, at now: ContinuousClock.Instant) {
+        if playing { voiceCooldown = now + .milliseconds(260) }
+        let paused = voiceCooldown.map { $0 > now } ?? false
+        if paused != speechSuppressed { speechSuppressed = paused }
     }
 
     private func handle(_ event: LiveMicrophoneEvent) {
@@ -249,10 +270,9 @@ import struct Flight.VoiceTarget
             guard listening, !muted else { return }
             // Prevent the assistant from speaking commands to itself. Keep the
             // remote clock moving with silence even during speaker playback.
-            if speaker.isPlaying { voiceCooldown = .now + .milliseconds(260) }
-            let muted = voiceCooldown.map { $0 > .now } ?? false
-            level = muted ? 0 : value
-            let bytes = muted ? Data(count: pcm.count) : pcm
+            updatePlaybackGate(playing: speaker.isPlaying, at: .now)
+            level = speechSuppressed ? 0 : value
+            let bytes = speechSuppressed ? Data(count: pcm.count) : pcm
             if let local { local.append(bytes, level: level) } else { send(.audio(bytes)) }
         }
     }
@@ -487,6 +507,8 @@ import struct Flight.VoiceTarget
         pending = nil
         request = LiveRequest()
         listening = false
+        speechSuppressed = false
+        voiceCooldown = nil
         onEnd(reason)
     }
 }
