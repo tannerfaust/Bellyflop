@@ -203,6 +203,77 @@ struct GeminiLiveTests {
         await live.stop()
         #expect(fixture.requests.count == 2)
     }
+
+    @Test func delayedResultsCannotDisplaceAFreshCall() async throws {
+        let fixture = try await WebSocketFixture { index in
+            switch index {
+            case 0: [WebSocketFixture.ready]
+            case 1:
+                [
+                    #"{"toolCall":{"functionCalls":[{"id":"one","name":"propose_step","args":{"actionJSON":"{\"action\":\"scroll\",\"amount\":540}"}}]}}"#,
+                    #"{"serverContent":{"inputTranscription":{"text":"Scroll down"}}}"#,
+                    #"{"toolCallCancellation":{"ids":["one"]}}"#,
+                ]
+            case 2:
+                [
+                    #"{"toolCall":{"functionCalls":[{"id":"two","name":"propose_step","args":{"actionJSON":"{\"action\":\"scroll\",\"amount\":-540}"}}]}}"#,
+                    #"{"serverContent":{"inputTranscription":{"text":"Wait"},"interrupted":true,"turnComplete":true}}"#,
+                ]
+            case 3:
+                [
+                    #"{"toolCall":{"functionCalls":[{"id":"fresh","name":"propose_step","args":{"actionJSON":"{\"action\":\"clear\"}"}}]}}"#,
+                    #"{"toolCallCancellation":{"ids":["one"]}}"#,
+                ]
+            case 4: [#"{"serverContent":{"outputTranscription":{"text":"Received"},"turnComplete":true}}"#]
+            case 5: [#"{"serverContent":{"outputTranscription":{"text":"Still here"},"turnComplete":true}}"#]
+            default: []
+            }
+        }
+        let live = fixture.client()
+        var events = try await live.start(system: "Wait for review.").makeAsyncIterator()
+        try await live.sendPCM16(Data([1, 2]))
+        #expect(
+            try await events.next() == .proposal(id: "one", actionJSON: #"{"action":"scroll","amount":540}"#))
+        #expect(try await events.next() == .inputTranscript("Scroll down"))
+        #expect(try await events.next() == .cancelled(ids: ["one"]))
+        try await live.sendPCM16(Data([3, 4]))
+        #expect(
+            try await events.next() == .proposal(id: "two", actionJSON: #"{"action":"scroll","amount":-540}"#))
+        #expect(try await events.next() == .closingTranscript("Wait"))
+        #expect(try await events.next() == .interrupted)
+        #expect(try await events.next() == .turnComplete)
+
+        try await live.sendText("Clear instead")
+        #expect(try await events.next() == .proposal(id: "fresh", actionJSON: #"{"action":"clear"}"#))
+        #expect(try await events.next() == .cancelled(ids: ["one"]))
+        // Both reviews finish late, while a different blocking call owns the response slot.
+        try await live.respond(id: "one", result: "Cancelled review")
+        try await live.respond(id: "two", result: "Interrupted review")
+        try await live.respond(id: "fresh", result: "Cleared")
+        await #expect(throws: LiveError.stale) { try await live.respond(id: "fresh", result: "Duplicate") }
+        #expect(try await events.next() == .outputTranscript("Received"))
+        #expect(try await events.next() == .turnComplete)
+
+        // Wait for the peer to read past every result before inspecting its history.
+        try await live.sendText("Continue")
+        #expect(try await events.next() == .outputTranscript("Still here"))
+        #expect(try await events.next() == .turnComplete)
+        await live.stop()
+        #expect(try await events.next() == nil)
+
+        let messages = try fixture.requests.map(object)
+        try #require(messages.count == 6)
+        #expect(messages.compactMap { $0["setup"] }.count == 1)
+        #expect(messages[3]["realtimeInput"] as? [String: String] == ["text": "Clear instead"])
+        #expect(messages.compactMap { $0["toolResponse"] }.count == 1)
+        let tool = try #require(messages[4]["toolResponse"] as? [String: [[String: Any]]])
+        let responses = try #require(tool["functionResponses"])
+        try #require(responses.count == 1)
+        #expect(responses[0]["id"] as? String == "fresh")
+        #expect(responses[0]["name"] as? String == "propose_step")
+        #expect(responses[0]["response"] as? [String: String] == ["result": "Cleared"])
+        #expect(messages[5]["realtimeInput"] as? [String: String] == ["text": "Continue"])
+    }
 }
 
 extension GeminiLiveTests {
