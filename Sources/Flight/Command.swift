@@ -179,8 +179,15 @@ public enum Command: Equatable, Sendable {
         return (try? Action.key(key).validate()) == nil ? nil : key
     }
 
-    /// Direct launches allow exact names, not references to another task,
-    /// an unknown object, or a requested time. Keep title words intact.
+    // Common spoken names also work without capitalization. A partial
+    // app name must never turn into a different launch while typing.
+    static let knownAppNames: Set<String> = [
+        "safari", "calculator", "notes", "textedit", "finder", "calendar", "preview", "maps", "mail",
+        "reminders", "messages", "music", "photos", "pages", "numbers", "keynote", "xcode", "slack",
+        "firefox", "google chrome", "visual studio code", "system settings", "quicktime player",
+    ]
+
+    /// Separate a named application from an object, condition or time.
     private static func launchName(_ input: String) -> String? {
         guard input.count <= 75, !input.contains(where: { $0.isNewline }) else { return nil }
         var name = input
@@ -195,6 +202,16 @@ public enum Command: Equatable, Sendable {
             onMac = true
             break
         }
+        // A single quoted title bypasses aliases and grammar, never the
+        // exact installed-app lookup. Reject nested or unmatched quotes.
+        if let start = name.first, start == "\"" || start == "“" {
+            guard name.count > 2, name.last == (start == "\"" ? "\"" : "”") else { return nil }
+            let title = String(name.dropFirst().dropLast())
+            guard title == title.trimmed, !title.contains(where: { ".\"“”".contains($0) }),
+                (try? Action.open(title).validate()) != nil
+            else { return nil }
+            return title
+        }
         // Preserve titles like “Up Next” and “The Ledger”.
         if name.hasPrefix("up ") { name = String(name.dropFirst(3)).trimmed }
         let words = name.lowercased().split(whereSeparator: { $0.isWhitespace })
@@ -202,9 +219,10 @@ public enum Command: Equatable, Sendable {
             !name.contains(where: { ".,:/\\;?!\"“”".contains($0) }),
             ![
                 "a", "an", "that", "this", "these", "those", "it", "them", "another",
-                "no", "none", "nothing", "neither", "all", "both", "every", "any",
+                "no", "none", "nothing", "neither", "all", "both", "every", "any", "everything",
+                "zero", "anything", "selected", "marked", "highlighted", "remaining",
             ].contains(first),
-            !["again", "tomorrow", "later", "tonight", "instead"].contains(last),
+            !["again", "tomorrow", "later", "tonight", "instead", "nothing", "everything"].contains(last),
             !words.contains(where: {
                 [
                     "and", "or", "if", "then", "when", "unless", "after", "before", "until", "once",
@@ -228,12 +246,21 @@ public enum Command: Equatable, Sendable {
         {
             return nil
         }
-        switch name.lowercased() {
+        switch phrase {
         case "safari browser", "safari app", "apple safari", "the safari browser", "the safari app":
             return "Safari"
         case "the calculator", "the notes":
             if onMac && name.hasPrefix("the ") { return String(name.dropFirst(4)) }
         default: break
+        }
+        // A description like “my saved recordings” need not name an app.
+        // For unfamiliar multiword titles look for a name past the initial
+        // word. Quoting also works for entirely lowercase titles.
+        if words.count > 1, !knownAppNames.contains(phrase) {
+            let rest = name.drop(while: { !$0.isWhitespace })
+            guard !first.allSatisfy(\.isNumber),
+                rest.contains(where: { $0.isUppercase || $0.isNumber || ($0.isLetter && !$0.isLowercase) })
+            else { return nil }
         }
         return name
     }

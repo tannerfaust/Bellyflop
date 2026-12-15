@@ -43,7 +43,7 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 | Type or say | Expected behavior |
 | --- | --- |
 | `Help` | List built-in examples. |
-| `Open Calculator` | Launch the app by its exact name. |
+| `Open Calculator` | Launch an app by name. Quote the exact title for unusual names, such as `Open “No Agenda”` or `Open “paper studio”`. |
 | `12.5% of 84` | Calculate a simple two-number expression locally. |
 | `Note Review before lunch` | Put a note on the current display. Hover for its close button. |
 | `Make the text larger` | Enlarge the most recent note. Use “Make it smaller” to reduce it. |

@@ -141,13 +141,6 @@ private enum Intent: Sendable {
         patterns[words.joined(separator: " ")]
     }
 
-    // A partial app name must not turn into a different launch while typing.
-    // Other installed apps remain accessible via the explicit Open command.
-    private static let apps: Set<String> = [
-        "safari", "calculator", "notes", "textedit", "finder", "calendar", "preview", "maps", "mail",
-        "reminders", "messages", "music", "photos", "pages", "numbers", "keynote", "xcode", "slack",
-        "firefox", "google chrome", "visual studio code", "system settings", "quicktime player",
-    ]
     private static let exclusions: Set<String> = [
         "and", "or", "then", "never", "no", "not", "dont", "except", "without", "stop", "instead",
         "if", "but", "before", "after", "unless", "also", "actually", "rather", "while", "until",
@@ -324,7 +317,7 @@ private enum Intent: Sendable {
         let nameEnd = ["app", "application"].contains(words[stop - 1]) ? stop - 1 : stop
         for length in [3, 2, 1] where nameEnd > length {
             let span = (nameEnd - length)..<nameEnd
-            guard apps.contains(words[span].joined(separator: " ")) else { continue }
+            guard Command.knownAppNames.contains(words[span].joined(separator: " ")) else { continue }
             let stem = words.prefix(span.lowerBound)
             let prefix = stem.last == "the" ? stem.dropLast() : stem
             guard classify(Array(prefix) + ["@app"] + words.suffix(ending)) == .launch else { return nil }
