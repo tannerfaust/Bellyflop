@@ -14,7 +14,7 @@ public struct Settings: Sendable {
     public var maxCalls = 40
     // Practice has one synthetic task and grants both roles together.
     // Ordinary requests grant each role separately, even on the same host.
-    public enum ClassifierSharing: Sendable {
+    public enum ClassifierSharing: Equatable, Sendable {
         case withPlanner, local
         case remote(String)
     }

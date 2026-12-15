@@ -31,15 +31,19 @@ import Testing
         prefs.classifier.url = "http://127.0.0.1:1123/v1"
         #expect(prefs.persistable.classifier == prefs.classifier)
     }
-    @Test func reviewerIncludedInRemoteConsent() {
+    @Test func reviewerAndPlannerHaveSeparateConsent() {
         var prefs = Preferences()
         #expect(prefs.settings.destination == nil)
         prefs.classifier = Route(.anthropic)
         #expect(prefs.settings.destination == nil)
+        #expect(prefs.settings.classifierSharing == .local)
         prefs.useClassifier = true
-        #expect(prefs.settings.destination == "api.anthropic.com")
+        #expect(prefs.settings.destination == nil)
+        #expect(prefs.settings.classifierSharing == .remote("api.anthropic.com"))
         prefs.planner = Route(.openAI)
-        #expect(prefs.settings.destination == "api.anthropic.com + api.openai.com")
+        #expect(prefs.settings.destination == "api.openai.com")
+        #expect(prefs.settings.classifierSharing == .remote("api.anthropic.com"))
+        #expect(Set(prefs.destinations) == ["api.openai.com", "api.anthropic.com"])
     }
     @Test func partialSpeechNeverEdits() {
         for sample in [
