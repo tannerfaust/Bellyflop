@@ -703,6 +703,10 @@ public enum Policy {
             }
             if let match = matches.first {
                 let p = match.center
+                // OCR lines with the same normalized center cannot be targeted separately.
+                if !watch, labels.entries.contains(where: { $0.center == p && $0.text != match.text }) {
+                    throw FlightError.message("Labels overlap at “\(title)”. Separate them and try again.")
+                }
                 let a: Action
                 if let kind {
                     let delta = min(165, max(34, match.text.count * 5))
@@ -717,7 +721,8 @@ public enum Policy {
                 } else {
                     a = .click(p, count: 1, right: false)
                 }
-                try await perform(a, goal, frame, settings, direct: true)
+                try await perform(
+                    a, goal, frame, settings, direct: true, clickLabel: kind == nil ? match.text : nil)
                 return kind == nil ? "Clicked “\(match.text)”." : "Found “\(match.text)”."
             }
             if !watch {
@@ -731,7 +736,7 @@ public enum Policy {
     }
     private func perform(
         _ action: Action, _ goal: String, _ frame: Observation, _ settings: Settings, direct: Bool,
-        live: Bool = false
+        live: Bool = false, clickLabel: String? = nil
     ) async throws {
         try Task.checkCancellation()
         try action.validate()
@@ -749,8 +754,9 @@ public enum Policy {
         }
         if decision == .review {
             if settings.classifier, case .type = action { try computer.checkTypingTarget(on: frame) }
-            let label = action.target.map { computer.label(at: $0, in: frame) } ?? ""
-            let target = label.isEmpty ? "" : " near “\(label.prefix(80))”"
+            let label =
+                clickLabel ?? action.target.map { String(computer.label(at: $0, in: frame).prefix(80)) } ?? ""
+            let target = label.isEmpty ? "" : " near “\(label)”"
             try await requestApproval(
                 Approval(
                     "Review · \(frame.app)", action.summary + target,
