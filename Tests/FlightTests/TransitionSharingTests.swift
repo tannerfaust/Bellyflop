@@ -57,6 +57,9 @@ import Testing
             if mac?.captures.count == 2 { mac?.displayID = 8 }
         }
         try await begin(f)
+        let launch = try await f.approval()
+        try #require(launch.kind == .action && f.mac.actions.isEmpty)
+        f.runner.approve(launch)
         let share = try await f.approval()
         try #require(share.kind == .sharing)
         if stop {

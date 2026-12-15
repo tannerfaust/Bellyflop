@@ -591,7 +591,9 @@ public enum Policy {
                 phase = .running("Waiting for \(frame.app)…")
                 try await Task.sleep(for: .milliseconds(ms))
             default:
-                try await perform(action, goal, frame, settings, direct: false)
+                var step = settings
+                if step.mode == .assist && plan.needsLaunchReview(action) { step.mode = .review }
+                try await perform(action, goal, frame, step, direct: false)
                 if !action.controlsMac { return action.summary }
                 // A completed navigation step can intentionally switch apps.
                 switch action {

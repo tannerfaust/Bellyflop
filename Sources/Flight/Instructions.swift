@@ -11,9 +11,8 @@ struct Instructions {
     init(_ text: String) {
         original = text
         remaining = [text]
-        // Keep quoted text, conditionals and dictation intact.
-        guard !text.contains("\""), !text.contains("“"),
-            !["if ", "unless ", "until ", "type ", "note "].contains(where: { text.folded.hasPrefix($0) })
+        // Keep conditionals and dictation intact.
+        guard !["if ", "unless ", "until ", "type ", "note "].contains(where: { text.folded.hasPrefix($0) })
         else { return }
         let verbs = ["select", "click", "choose", "open", "launch", "press"]
         let steps = Command.instruction(text).replacingOccurrences(
@@ -29,6 +28,15 @@ struct Instructions {
                 verbs.contains(where: { clause.folded.hasPrefix($0 + " ") })
             })
         else { return }
+        // A split inside a quoted title cannot yield complete launch commands.
+        if text.contains(where: { Command.titleQuotes[$0] != nil }) {
+            guard
+                clauses.allSatisfy({ clause in
+                    if case .act(.open) = Command.parse(clause) { return true }
+                    return false
+                })
+            else { return }
+        }
         ordered = true
         remaining = clauses
     }
@@ -44,6 +52,14 @@ struct Instructions {
         return next + ". This is one step in a sequence. Perform only this step."
     }
 
+    /// Assist can skip review only for a named step that matches the
+    /// requested app. An incidental model suggestion isn't permission.
+    func needsLaunchReview(_ action: Action) -> Bool {
+        guard case .open = action else { return false }
+        guard ordered, let next = remaining.first else { return true }
+        return !targets(next, action, "")
+    }
+
     /// A clarification is valid at any stage. An annotation would end the
     /// turn without completing the requested inputs.
     func checkNext(_ action: Action, near label: String = "") throws {
@@ -57,6 +73,11 @@ struct Instructions {
             }
             guard action.controlsMac else {
                 throw FlightError.message("The model stopped before completing the requested sequence.")
+            }
+            if case .open = action, case .act(.open) = Command.parse(next),
+                !targets(next, action, label)
+            {
+                throw FlightError.message("The model proposed a different app. Check the requested order.")
             }
             // Allow navigation to reveal a control, but reject an identified
             // later step before it can reach the classifier or a review card.
@@ -93,7 +114,7 @@ struct Instructions {
                 && [value, "the " + value, value + " button", "the " + value + " button"].contains(subject)
         case .open(let name):
             guard case .act(.open(let requested)) = Command.parse(step) else { return false }
-            return name.folded == requested.folded
+            return name.caseInsensitiveCompare(requested) == .orderedSame
         case .key(let chord):
             guard case .act(.key(let requested)) = Command.parse(step),
                 let expected = KeyChord(requested)

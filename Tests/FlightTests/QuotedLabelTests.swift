@@ -7,6 +7,7 @@ import Testing
         "Where is the “Reading List” button?", "Show me where the “Reading List” tab is.",
         "Point to the \"Reading List\" menu item", "Point at the button labeled “Reading List”",
         "Could you point to “Reading List”?", "Please show me the “Reading List” control.",
+        "Where is the ‘Reading List’ button?", "Point to 「Reading List」",
     ])
     func requestsForAnExactLabelStayOnDevice(_ request: String) async throws {
         let f = FlightFixture()

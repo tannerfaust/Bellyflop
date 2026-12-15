@@ -214,7 +214,8 @@ public enum Command: Equatable, Sendable {
         if name.hasPrefix("up ") { name = String(name.dropFirst(3)).trimmed }
         let words = name.lowercased().split(whereSeparator: { $0.isWhitespace })
         guard let first = words.first, let last = words.last,
-            !name.contains(where: { ".,:/\\;?!\"“”".contains($0) }),
+            !name.contains(where: { ".,:/\\;?!".contains($0) || titleQuotes[$0] != nil || "”»」』".contains($0) }
+            ),
             ![
                 "a", "an", "that", "this", "these", "those", "it", "them", "another",
                 "no", "none", "nothing", "neither", "all", "both", "every", "any", "everything",
@@ -273,7 +274,7 @@ public enum Command: Equatable, Sendable {
         var value = instruction(input)
         if let last = value.last, ".!?".contains(last) { value.removeLast() }
         guard value.count >= 2, let first = value.first, let last = value.last else { return false }
-        return ["\"\"", "“”", "‘’", "''", "«»"].contains(String([first, last]))
+        return titleQuotes[first] == last || (first == "'" && last == "'")
     }
 
     public static func parse(_ input: String) -> Command {

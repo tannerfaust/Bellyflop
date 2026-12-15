@@ -60,7 +60,7 @@ For an Apple Speech build without the C++ helper or network dependencies, run `W
 | Guide | Explain a screen, point at a control, draw several shapes, leave a note, change its colors or size. No app control. |
 | Watch | Watch for a text label locally or check a visible condition with a model. The watcher can only report what it sees. |
 | Review | Check each model action before it runs. Direct launch and scrolling commands can run immediately. |
-| Assist | Allow common navigation while retaining review for clicks, drags, typing and other consequential inputs. |
+| Assist | Allow common navigation. Review model-proposed app launches unless a supported app matches the next named step. Clicks, drags and typing still need approval. |
 | Voice | Live text with on-device Apple Speech or local whisper.cpp. Download multilingual Base or use your own GGML weights. |
 | Screen changes | With built-in Ollama in Guide, opt in to compare labels across a spoken phrase. Ask “What just disappeared?” |
 | Models | Managed Ollama, existing Ollama, LM Studio, llama.cpp, OpenAI, Anthropic and compatible Chat Completions servers. |

@@ -67,7 +67,10 @@ import Testing
             if mac.captures.count == 2 { mac.labels = "[50,90] Export done" }
             if mac.captures.count == 3 { mac.pid += 1 }
         }
-        #expect(try await f.next("When the export finishes, start Notes") == .done("Finished"))
+        let launch = try await f.approval("When the export finishes, start Notes")
+        try #require(launch.kind == .action && f.mac.actions.isEmpty)
+        f.runner.approve(launch)
+        #expect(try await f.next() == .done("Finished"))
         #expect(f.mac.actions == [.open("Notes")])
         try #require(f.model.requests.count == 3)
         #expect(f.model.requests[1].prompt.contains("Export done"))

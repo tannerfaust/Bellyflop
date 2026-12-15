@@ -260,7 +260,7 @@ struct PreferencesView: View {
         case .guide: "Only explain and annotate. All app control is blocked."
         case .review: "Review model actions before they run. Direct launch and scroll commands run immediately."
         case .assist:
-            "Allow navigation, scrolling and common app launches. Clicks, drags, typing and other shortcuts wait for your review."
+            "Allow navigation, scrolling and named launches. Review other app launches, clicks, drags, typing and other shortcuts."
         }
     }
 

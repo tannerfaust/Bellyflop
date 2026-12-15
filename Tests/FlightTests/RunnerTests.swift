@@ -135,7 +135,10 @@ struct RunnerTests {
     @Test func repeatedAndExcessStepsStop() async throws {
         let f = FlightFixture(Array(repeating: #"{"action":"open","text":"Notes"}"#, count: 2))
         f.settings.mode = .assist
-        #expect(try await f.failure("Find my note").contains("repeat"))
+        let launch = try await f.approval("Find my note")
+        try #require(launch.kind == .action && f.mac.actions.isEmpty)
+        f.runner.approve(launch)
+        #expect(try await f.failure().contains("repeat"))
         #expect(f.mac.actions == [.open("Notes")])
         f.model.replies = [Reply(#"{"action":"wait","amount":100}"#)]
         f.settings.maxSteps = 1

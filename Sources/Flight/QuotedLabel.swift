@@ -1,13 +1,18 @@
 import Foundation
 
 extension Command {
+    static let titleQuotes: [Character: Character] = [
+        "\"": "\"", "“": "”", "‘": "’", "«": "»", "「": "」", "『": "』", "„": "“",
+    ]
+
     /// Keep the original caption, including interior spacing and punctuation.
     static func quotedTitle(_ source: String) -> String? {
-        guard let first = source.first, first == "\"" || first == "“",
-            source.last == (first == "\"" ? "\"" : "”"), source.count > 2
+        guard let first = source.first, let closing = titleQuotes[first],
+            source.last == closing, source.count > 2
         else { return nil }
         let title = String(source.dropFirst().dropLast())
-        guard title == title.trimmed, !title.contains(where: { "\"“”".contains($0) || $0.isNewline })
+        guard title == title.trimmed,
+            !title.contains(where: { $0 == first || $0 == closing || $0.isNewline })
         else { return nil }
         return title
     }
@@ -15,8 +20,8 @@ extension Command {
     /// Match both sides of one explicitly delimited label. Nothing inside
     /// the quotes is an instruction. Keep the delimiters for exact lookup.
     static func quotedLocation(_ raw: String) -> Command? {
-        guard let start = raw.firstIndex(where: { $0 == "\"" || $0 == "“" }),
-            let end = raw.lastIndex(where: { $0 == "\"" || $0 == "”" }), start < end
+        guard let start = raw.firstIndex(where: { titleQuotes[$0] != nil }),
+            let closing = titleQuotes[raw[start]], let end = raw.lastIndex(of: closing), start < end
         else { return nil }
         let quoted = String(raw[start...end])
         guard quotedTitle(quoted) != nil else { return nil }
