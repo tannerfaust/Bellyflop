@@ -89,10 +89,32 @@ struct Instructions {
             let value = label.folded
             return !value.isEmpty
                 && [value, "the " + value, value + " button", "the " + value + " button"].contains(subject)
-        case .open(let name) where verb == "open" || verb == "launch":
-            return [name.folded, "the " + name.folded].contains(subject)
-        case .key where verb == "press": return Command.parse(step) == .act(action)
+        case .open(let name):
+            guard case .act(.open(let requested)) = Command.parse(step) else { return false }
+            return name.folded == requested.folded
+        case .key(let chord):
+            guard case .act(.key(let requested)) = Command.parse(step),
+                let expected = KeyChord(requested)
+            else { return false }
+            return KeyChord(chord) == expected
         default: return false
+        }
+    }
+
+    // Match Desktop.KeyPress aliases and modifier flags without changing the reviewed action.
+    private struct KeyChord: Equatable {
+        private static let aliases = [
+            "enter": "return", "backspace": "delete", "control": "ctrl", "alt": "option",
+        ]
+        let key: String
+        let modifiers: Set<String>
+
+        init?(_ chord: String) {
+            guard (try? Action.key(chord).validate()) != nil else { return nil }
+            var parts = chord.lowercased().components(separatedBy: "+").map { Self.aliases[$0] ?? $0 }
+            key = parts.removeLast()
+            modifiers = Set(parts)
+            guard modifiers.count == parts.count else { return nil }
         }
     }
 }

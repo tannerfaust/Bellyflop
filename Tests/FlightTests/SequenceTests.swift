@@ -76,6 +76,36 @@ struct SequenceTests {
         #expect(plan.remaining == ["click Notes"])
     }
 
+    @Test(arguments: [
+        ("Press Return", Action.key("enter")),
+        ("Press Enter", .key("return")),
+        ("Press Delete", .key("backspace")),
+        ("Press Backspace", .key("delete")),
+        ("Press Command Shift F", .key("shift+cmd+f")),
+        ("Press Control Option Return", .key("alt+ctrl+enter")),
+        ("Open Calculator on my computer", .open("Calculator")),
+        ("Please launch the Notes on my computer.", .open("notes")),
+    ])
+    func equivalentInputsRespectOrder(_ step: String, _ equivalent: Action) throws {
+        var plan = Instructions("Press Tab, then \(step)")
+        #expect(throws: FlightError.self) { try plan.checkNext(equivalent) }
+        plan.didPerform(.key("tab"), near: "")
+        try plan.checkNext(equivalent)
+        plan.didPerform(equivalent, near: "")
+        #expect(plan.remaining.isEmpty)
+    }
+
+    @Test func differentAppsAndShortcutsDoNotAdvance() {
+        var plan = Instructions("Open the Calculator on my computer, then press Control Option Return")
+        plan.didPerform(.open("Calendar"), near: "")
+        #expect(plan.remaining.count == 2)
+        plan.didPerform(.open("Calculator"), near: "")
+        for chord in ["alt+enter", "cmd+alt+enter", "ctrl+alt+tab", "ctrl+control+option+enter"] {
+            plan.didPerform(.key(chord), near: "")
+            #expect(plan.remaining == ["press Control Option Return"], "\(chord)")
+        }
+    }
+
     @Test func aFinishedSequenceCanOnlyVerifyOrClarify() throws {
         var plan = Instructions("Launch Notes, then press command f")
         plan.didPerform(.open("Notes"), near: "")
