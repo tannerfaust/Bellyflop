@@ -365,36 +365,42 @@ public struct LabelMap: Sendable {
         }
 
         let q = guideText(folded)
+        let knownControl = Self.controlTitles.contains(q)
         var titles: [Entry] = []
-        var hasFull = false
+        var full: [Entry] = []
         var partial: [Entry] = []
         for entry in entries {
             let raw = entry.text.folded
             let label = guideText(raw)
             if label == q {
-                hasFull = true
+                full.append(entry)
                 titles.append(entry)
                 continue
             }
-            // A menu item like Save ⌘S competes with a plain Save heading.
-            // A shortcut can block a match, never promote a partial result.
-            if label.hasPrefix(q), label.contains("⌘"), Self.controlTitles.contains(q),
-                label.dropFirst(q.count).wholeMatch(of: /(?:…|\.{3})?\h+[⌃⌥⇧]{0,3}⌘\h?[\p{L}\p{N},]/) != nil
-            {
-                titles.append(entry)
+            // Menu typography can conflict with a plain heading. Keep these
+            // rows only as reasons to refuse an otherwise unique full match.
+            if knownControl, label.hasPrefix(q), label.hasSuffix("…") || label.contains("⌘") {
+                var suffix = label.dropFirst(q.count)
+                // Folding strips punctuation even when it names a key, as in “Help ⌘?”.
+                if suffix.last == "⌘", let key = entry.text.last, ".?!".contains(key) { suffix.append(key) }
+                if suffix.wholeMatch(of: /\h*…/) != nil
+                    || suffix.wholeMatch(of: /\h*(?:(?:…|\.{3})\h*)?(?:[⌃⌥⇧]\h*){0,3}⌘\h*\S/) != nil
+                {
+                    titles.append(entry)
+                }
             }
-            if !hasFull,
+            if full.isEmpty,
                 contains(raw, folded, ending: .prefix)
                     || ((raw != label || folded != q) && contains(label, q, ending: .phrase))
             {
                 partial.append(entry)
             }
         }
-        if hasFull { return titles }
+        if !full.isEmpty { return full.count == 1 ? titles : full }
         // Refuse a lone misleading completion like Tab → Table. Removing
         // candidates from an ambiguous list could select the wrong row.
         if partial.count == 1, let only = partial.first,
-            Self.controlTitles.contains(q) || q.hasSuffix(" tab") || q.hasSuffix(" menu"),
+            knownControl || q.hasSuffix(" tab") || q.hasSuffix(" menu"),
             !contains(guideText(only.text.folded), q, ending: .word)
         {
             return []
