@@ -253,25 +253,65 @@ public struct LabelMap: Sendable {
         }
     }
     public func matches(_ query: String, exact: Bool) -> [Entry] {
-        let q = query.folded
-        guard let first = q.unicodeScalars.first else { return [] }
-        let found = entries.filter { $0.text.folded == q }
-        if exact || !found.isEmpty { return found }
-        // Allow prefixes for guidance without matching File inside Profile.
-        // Symbols such as + are searchable even when Foundation skips them as words.
+        let folded = query.folded
+        guard let first = folded.unicodeScalars.first else { return [] }
+        // Click and Watch require the original full-line comparison.
+        if exact { return entries.filter { $0.text.folded == folded } }
+
+        // Compare layout within a row. Treat hyphens and apostrophes as
+        // typography only between letters, keeping standalone symbols literal.
+        let hasSpaces = folded.contains(where: \.isWhitespace)
+        let wordPunctuation = folded.contains(#/\p{L}[-'’‐‑]\p{L}/#)
+        func guideText(_ text: String) -> String {
+            let spaced =
+                hasSpaces
+                ? text.split(whereSeparator: { $0.isWhitespace && !$0.isNewline }).joined(separator: " ")
+                : text
+            guard wordPunctuation, spaced.contains(where: { $0 == "’" || $0 == "‐" || $0 == "‑" }) else {
+                return spaced
+            }
+            return spaced.replacing(#/(\p{L})([’‐‑])(?=\p{L})/#) { "\($0.1)" + ($0.2 == "’" ? "'" : "-") }
+        }
+
+        // Keep literal prefixes and symbol searches. A typography-only match
+        // must end cleanly to avoid New Tab in New Table or Version 2 in Version 2.1.
         let startsWord = CharacterSet.letters.contains(first) || CharacterSet.decimalDigits.contains(first)
-        return entries.filter {
-            let label = $0.text.folded
+        func contains(_ label: String, _ q: String, allowPrefix: Bool) -> Bool {
             guard label.contains(q) else { return false }
-            if !startsWord || label.hasPrefix(q) { return true }
+            guard startsWord else { return allowPrefix }
+            func matches(at start: String.Index) -> Bool {
+                let suffix = label[start...]
+                guard suffix.hasPrefix(q) else { return false }
+                if allowPrefix { return true }
+                let rest = suffix.dropFirst(q.count)
+                return rest.isEmpty || rest == "…" || rest.first?.isWhitespace == true
+            }
+            if matches(at: label.startIndex) { return true }
             var matched = false
             label.enumerateSubstrings(in: label.startIndex..., options: [.byWords, .substringNotRequired]) {
                 _, word, _, stop in
-                matched = label[word.lowerBound...].hasPrefix(q)
+                matched = matches(at: word.lowerBound)
                 stop = matched
             }
             return matched
         }
+
+        let q = guideText(folded)
+        var full: [Entry] = []
+        var partial: [Entry] = []
+        for entry in entries {
+            let raw = entry.text.folded
+            let label = guideText(raw)
+            if label == q {
+                full.append(entry)
+            } else if full.isEmpty,
+                contains(raw, folded, allowPrefix: true)
+                    || ((raw != label || folded != q) && contains(label, q, allowPrefix: false))
+            {
+                partial.append(entry)
+            }
+        }
+        return full.isEmpty ? partial : full
     }
     func nearest(_ p: Point) -> String {
         func distance(_ entry: Entry) -> Int {
