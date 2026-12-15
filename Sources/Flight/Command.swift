@@ -179,6 +179,62 @@ public enum Command: Equatable, Sendable {
         return (try? Action.key(key).validate()) == nil ? nil : key
     }
 
+    /// Direct launches allow exact names, not references to another task,
+    /// an unknown object, or a requested time. Keep title words intact.
+    private static func launchName(_ input: String) -> String? {
+        guard input.count <= 75, !input.contains(where: { $0.isNewline }) else { return nil }
+        var name = input
+        if let last = name.last, ".?!".contains(last) { name.removeLast() }
+        for suffix in [", please", " please"] where name.lowercased().hasSuffix(suffix) {
+            name = String(name.dropLast(suffix.count)).trimmed
+            break
+        }
+        var onMac = false
+        for suffix in [" on my computer", " on my mac"] where name.lowercased().hasSuffix(suffix) {
+            name = String(name.dropLast(suffix.count)).trimmed
+            onMac = true
+            break
+        }
+        // Preserve titles like “Up Next” and “The Ledger”.
+        if name.hasPrefix("up ") { name = String(name.dropFirst(3)).trimmed }
+        let words = name.lowercased().split(whereSeparator: { $0.isWhitespace })
+        guard let first = words.first, let last = words.last,
+            !name.contains(where: { ".,:/\\;?!\"“”".contains($0) }),
+            !["a", "an", "that", "this", "these", "those", "it", "them", "another"].contains(first),
+            !["again", "tomorrow", "later", "tonight", "instead"].contains(last),
+            !words.contains(where: {
+                ["and", "or", "if", "then", "when", "unless", "after", "before", "until", "once"].contains($0)
+            })
+        else { return nil }
+        let phrase = words.joined(separator: " ")
+        if phrase.hasPrefix("one of ") || phrase.contains(" in ") || phrase.contains(" at ") { return nil }
+        if ["my", "the", "your", "new", "last", "previous", "current", "selected"].contains(first),
+            [
+                "one", "app", "application", "link", "file", "folder", "document", "tab", "window",
+                "page", "browser", "website", "item",
+            ].contains(last),
+            phrase != "the safari browser", phrase != "the safari app"
+        {
+            return nil
+        }
+        switch name.lowercased() {
+        case "safari browser", "safari app", "apple safari", "the safari browser", "the safari app":
+            return "Safari"
+        case "the calculator", "the notes":
+            if onMac && name.hasPrefix("the ") { return String(name.dropFirst(4)) }
+        default: break
+        }
+        return name
+    }
+
+    /// A standalone quoted example is data even when a planner is available.
+    public static func isQuotedExample(_ input: String) -> Bool {
+        var value = instruction(input)
+        if let last = value.last, ".!?".contains(last) { value.removeLast() }
+        guard value.count >= 2, let first = value.first, let last = value.last else { return false }
+        return ["\"\"", "“”", "‘’", "''", "«»"].contains(String([first, last]))
+    }
+
     public static func parse(_ input: String) -> Command {
         var raw = instruction(input)
         // A question mark belongs to the request only for a polite wrapper.
@@ -197,6 +253,13 @@ public enum Command: Equatable, Sendable {
         }
         let s = raw.folded
         if stops.contains(s) { return .stop }
+        // Folding removes quotes around labels. It must not turn a quoted
+        // example into an instruction to scroll, read or clear the screen.
+        if let first = raw.first, "\"“”".contains(first) { return .model }
+        if raw.lowercased().hasPrefix("find:") {
+            let literal = String(raw.dropFirst(5)).trimmed
+            return literal.isEmpty ? .model : .find(literal)
+        }
         if ["clear", "clear marks", "clear drawings", "clear annotations", "clear the screen", "clear notes"]
             .contains(s)
         {
@@ -245,36 +308,8 @@ public enum Command: Equatable, Sendable {
         if let t = tail("press ") ?? tail("hit "), let key = shortcut(t) {
             return .act(.key(key))
         }
-        if let t = tail("open ") ?? tail("launch "), t.count <= 75 {
-            let phrase = t.folded.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-            guard
-                ![
-                    " and ", " or ", " if ", " when ", " unless ", " after i ", " after you ", " once i ",
-                    " until ",
-                ].contains(where: phrase.contains)
-            else { return .model }
-            var name = t
-            if let last = name.last, ".?!".contains(last) { name.removeLast() }
-            for suffix in [", please", " please", " on my computer", " on my mac"] {
-                if name.lowercased().hasSuffix(suffix) { name = String(name.dropLast(suffix.count)).trimmed }
-            }
-            // A direct launch can proceed without a review. "The" can be part
-            // of an exact title, so only expand established system aliases.
-            switch name.lowercased() {
-            case "safari browser", "safari app", "apple safari", "the safari browser", "the safari app":
-                name = "Safari"
-            case "the calculator", "the notes":
-                if name.hasPrefix("the "),
-                    phrase.hasSuffix(" on my computer") || phrase.hasSuffix(" on my mac")
-                {
-                    name = String(name.dropFirst(4))
-                }
-            default: break
-            }
-            if !name.isEmpty, !name.contains("."), !name.contains("/"), !name.contains(","), !name.contains(":")
-            {
-                return .act(.open(name))
-            }
+        if let t = tail("open ") ?? tail("launch "), let name = launchName(t) {
+            return .act(.open(name))
         }
         if let t = tail("note ") { return .act(.mark(Mark(.note, at: Point(500, 300), text: t))) }
         if ["point here", "show pointer"].contains(s) {

@@ -235,6 +235,10 @@ public enum Policy {
         // can run after the user has already moved to a different app.
         let target: VoiceTarget?
         do {
+            if command == .model, Command.isQuotedExample(goal) {
+                throw FlightError.message(
+                    "Add what you want to do with the text, or remove the quotation marks to run it.")
+            }
             try preflight(command, settings: settings)
             let pinned =
                 command.needsKeyboardTarget && settings.mode != .guide
