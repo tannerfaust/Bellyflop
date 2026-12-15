@@ -312,6 +312,7 @@ enum BarShortcut: Equatable {
     }
 
     func showSettings(_ page: Page) {
+        state.keepDraftForSettings()
         dismiss()
         state.page = page
         if settings == nil {

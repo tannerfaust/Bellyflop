@@ -69,6 +69,7 @@ struct BarHint: Equatable {
     enum Recovery: String {
         case review = "Switch to Review"
         case access = "Screen settings"
+        case permissions = "Open Access"
         case models = "Models"
         case classifier = "Set up classifier"
     }
@@ -401,33 +402,65 @@ extension AppModel {
         }
     }
 
-    var failureRecovery: BarHint.Recovery? {
-        guard case .failed = phase, ordinaryBar, draft.isEmpty, !lastRequest.isEmpty,
+    private var canRestoreFailure: Bool {
+        guard case .failed = phase else { return false }
+        return ordinaryBar && draft.isEmpty && !lastRequest.isEmpty && !hasMarkedText()
+    }
+
+    var failureRecovery: BarHint.Recovery? { failureHint?.recovery }
+
+    var failureHint: BarHint? {
+        guard case .failed(let issue) = phase, canRestoreFailure,
             let command = DraftPreview.read(lastRequest, mode: preferences.mode, suggest: false)?.command
         else { return nil }
-        if let hint = requirement(for: command) { return hint.recovery }
+        if let hint = requirement(for: command) { return BarHint(text: issue, recovery: hint.recovery) }
+        // Phase exposes only the description. Match the exact DesktopError and
+        // an operation that needs this permission. Opening Access grants nothing.
+        if command.controlsApp, issue == "Allow Accessibility for Bellyflop to control other apps." {
+            if case .act(.open) = command { return nil }
+            return BarHint(
+                text: "To control apps, click Request next to \(AccessView.accessName).",
+                recovery: .permissions)
+        }
+        if command.needsScreen,
+            issue == "Allow Screen Recording for Bellyflop, then quit and reopen it."
+        {
+            return BarHint(
+                text: "Request Screen Recording, then reopen Bellyflop. Quitting clears this draft.",
+                recovery: .permissions)
+        }
         // An unsuccessful edit may have stopped at the field check, before a
         // classifier call. Do not send someone into setup to fix editor focus.
         switch command {
-        case .model, .watchUntil: return .models
+        case .model, .watchUntil: return BarHint(text: issue, recovery: .models)
         default: return nil
         }
     }
 
+    func keepDraftForSettings() {
+        // A settings change alone should never transcribe speech into the bar.
+        if canRestoreFailure && !lastRequestWasSpoken { draft = lastRequest }
+    }
+
     func showModels(classifier: Bool = false) {
-        if case .failed = phase, draft.isEmpty, ordinaryBar { restoreDraft() }
+        keepDraftForSettings()
         showActionChecks = classifier
         openSettings(.models)
     }
 
     func recover(_ recovery: BarHint.Recovery) {
-        guard ordinaryBar, recovery == draftHint?.recovery || recovery == failureRecovery else { return }
-        if case .failed = phase { restoreDraft() }
+        guard ordinaryBar, !hasMarkedText(),
+            recovery == draftHint?.recovery || recovery == failureRecovery
+        else { return }
+        if case .failed = phase {
+            keepDraftForSettings()
+            stop()
+        }
         switch recovery {
         case .review:
             preferences.mode = .review
             focus()
-        case .access: openSettings(.access)
+        case .access, .permissions: openSettings(.access)
         case .models: showModels()
         case .classifier: showModels(classifier: true)
         }

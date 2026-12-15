@@ -48,6 +48,7 @@ enum Page: String, CaseIterable, Identifiable {
             if oldValue.planner != preferences.planner || oldValue.classifier != preferences.classifier
                 || oldValue.useClassifier != preferences.useClassifier || oldValue.sight != preferences.sight
             {
+                keepDraftForSettings()
                 let pending = draft
                 reset()
                 draft = pending
@@ -113,6 +114,7 @@ enum Page: String, CaseIterable, Identifiable {
     static let missingTarget = "Select the destination field, then resend the request."
     var voiceIssue = ""
     var lastRequest = ""
+    @ObservationIgnored private(set) var lastRequestWasSpoken = false
     var canResume = false
     var budgetNotice = ""
     @ObservationIgnored private var budgetTimer: Task<Void, Never>?
@@ -284,7 +286,8 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     func submit(_ input: String? = nil, earlier: EarlierLabels? = nil) {
-        let goal = (input ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = input ?? draft
+        let goal = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty else { return }
         // Stop must also cancel a pending grant or a model that is still loading.
         if isStop(goal) {
@@ -317,14 +320,16 @@ enum Page: String, CaseIterable, Identifiable {
                 pendingSpeechReset = voice.resetTurn()
             }
         }
-        lastRequest = goal
+        // The runner gets the normalized command. Editing restores what was typed.
+        lastRequestWasSpoken = input != nil
+        lastRequest = lastRequestWasSpoken ? goal : original
         inference.config = preferences
         var target: VoiceTarget?
         if command.needsKeyboardTarget && preferences.mode != .guide {
             target = currentTarget()
             guard target != nil else {
                 runner.stop()
-                if draft.isEmpty { draft = goal }
+                if draft.isEmpty { draft = lastRequest }
                 voiceIssue = Self.missingTarget
                 return
             }
@@ -358,6 +363,7 @@ enum Page: String, CaseIterable, Identifiable {
         stop()
         runner.reset()
         lastRequest = ""
+        lastRequestWasSpoken = false
         draft = ""
         changed(.idle)
     }

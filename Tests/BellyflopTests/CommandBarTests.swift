@@ -14,17 +14,23 @@ import Testing
         var observations = 0
         var screenReads = 0
         var rejectPlanner = false
+        var denial: String?
         func clear() {}
         func observe(image: Bool, ocr: Bool) async throws -> Observation {
             observations += 1
             if image || ocr { screenReads += 1 }
+            if image || ocr, let denial { throw FlightError.message(denial) }
             return Observation(app: "Pad", pid: 43, displayID: 1)
         }
         func observeFindField(after scene: Observation) async throws -> Observation {
             try #require(steps.last == .key("cmd+f"))
             return scene
         }
+        func checkTypingTarget(on scene: Observation) throws {
+            if let denial { throw FlightError.message(denial) }
+        }
         func perform(_ action: Action, on scene: Observation, pace: Pace) async throws {
+            if let denial { throw FlightError.message(denial) }
             steps.append(action)
         }
         func predict(_ request: Request) async throws -> Reply {
@@ -576,6 +582,120 @@ import Testing
         app.applyEdit(current)
         #expect(app.draft.utf8.elementsEqual(original.utf8))
         #expect(pad.observations == 0 && pad.requests.isEmpty && pad.steps.isEmpty)
+    }
+
+    @Test(arguments: [
+        "  Type Café 42  ", "  Search for Cedar  ", "  Scroll down  ", "  Read screen  ",
+    ])
+    func deniedAccessOffersOnlyTheRelevantSettingsAndKeepsTheDraft(_ text: String) async throws {
+        let reading = Command.parse(text) == .read
+        app.preferences.mode = reading ? .guide : .review
+        app.preferences.sight = .vision
+        app.installed = false
+        app.hotkeyIssue = "Shortcut unavailable"
+        let denial =
+            reading
+            ? "Allow Screen Recording for Bellyflop, then quit and reopen it."
+            : "Allow Accessibility for Bellyflop to control other apps."
+        pad.denial = denial
+        var visited: [Page] = []
+        app.openSettings = { visited.append($0) }
+        app.editDraft(text)
+        app.submitDraft()
+        var result = try await next()
+        if case .approval(let key) = result {
+            try #require(key.kind == .action && key.detail == Action.key("cmd+f").summary)
+            app.runner.approve(key)
+            result = try await next()
+        }
+        try #require(result == .failed(denial))
+        #expect(visited.isEmpty && pad.steps.isEmpty && pad.requests.isEmpty)
+        let remedy = try #require(app.failureRecovery)
+        #expect(remedy == .permissions)
+        #expect(app.failureHint?.text.contains(reading ? "Screen Recording" : AccessView.accessName) == true)
+        let count = pad.observations
+        app.recover(remedy)
+        app.recover(remedy)
+        #expect(visited == [.access] && app.draft.utf8.elementsEqual(text.utf8))
+        #expect(pad.observations == count && pad.steps.isEmpty && pad.requests.isEmpty)
+        #expect(app.registeredShortcut == nil && app.phase == .idle)
+    }
+
+    @Test func settingsRetainTheFailedRequestWithoutReplacingACorrectionOrRevivingStoppedWork() {
+        let original = "  Read screen  "
+        app.lastRequest = original
+        app.phase = .failed("Choose Text or Vision to read the screen.")
+        app.hasMarkedText = { true }
+        app.keepDraftForSettings()
+        #expect(app.draft.isEmpty)
+        app.hasMarkedText = { false }
+        app.keepDraftForSettings()
+        #expect(app.draft == original)
+        app.editDraft("New words")
+        app.keepDraftForSettings()
+        #expect(app.draft == "New words")
+        app.draft = ""
+        app.stop()
+        app.keepDraftForSettings()
+        #expect(app.draft.isEmpty && pad.observations == 0 && pad.steps.isEmpty && pad.requests.isEmpty)
+    }
+
+    @Test(arguments: ["gear", "models", "access", "edit"])
+    func onlyExplicitEditingPutsTheFailedSpokenRequestInTheBar(_ path: String) async throws {
+        let denial = "Allow Accessibility for Bellyflop to control other apps."
+        let text = "Type Café 42"
+        pad.denial = denial
+        app.onVoice(.final(text))
+        try #require(try await next() == .failed(denial))
+        try #require(app.failureRecovery == .permissions)
+        var visited: [Page] = []
+        app.openSettings = { [weak app] page in
+            app?.keepDraftForSettings()
+            visited.append(page)
+        }
+        switch path {
+        case "gear":
+            app.openSettings(.start)
+            #expect(visited == [.start])
+        case "models":
+            app.showModels()
+            #expect(visited == [.models])
+        case "access":
+            app.recover(.permissions)
+            #expect(visited == [.access])
+        default:
+            app.restoreDraft()
+            #expect(visited.isEmpty)
+        }
+        #expect(app.draft == (path == "edit" ? text : ""))
+        #expect(pad.requests.isEmpty && pad.screenReads == 0 && pad.steps.isEmpty)
+    }
+
+    @Test func missingTargetPreservesTheExactTypedRequest() {
+        let original = "  Type Café 42  "
+        app.currentTarget = { nil }
+        app.editDraft(original)
+        app.submitDraft()
+        #expect(app.voiceIssue == AppModel.missingTarget && app.draft.utf8.elementsEqual(original.utf8))
+        #expect(app.failureRecovery == nil && pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test func accessRecoveryRequiresTheMatchingCommandAndDenial() {
+        let control = "Allow Accessibility for Bellyflop to control other apps."
+        let screen = "Allow Screen Recording for Bellyflop, then quit and reopen it."
+        app.preferences.sight = .vision
+        var pages: [Page] = []
+        app.openSettings = { pages.append($0) }
+        for (request, message) in [
+            ("Type hi", "The target changed."), ("Type hi", control + " Unrelated message."),
+            ("Type hi", screen), ("Read screen", control), ("Open Safari", control),
+            ("Tell me a joke", control),
+        ] {
+            app.lastRequest = request
+            app.phase = .failed(message)
+            app.recover(.permissions)
+            #expect(pages.isEmpty && app.draft.isEmpty && app.phase == .failed(message))
+        }
     }
 
     @Test func setupAndFailureRecoveryKeepTheDraftAndNeverResend() async throws {

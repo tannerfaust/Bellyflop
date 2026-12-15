@@ -389,13 +389,14 @@ struct PanelView: View {
                 }
             }.padding(.leading, 19).padding(.trailing, 11).padding(.bottom, 10)
         case .failed(let issue):
+            let hint = app.failureHint
             HStack {
-                result(issue).foregroundStyle(scheme.notice)
+                result(hint?.text ?? issue).foregroundStyle(scheme.notice)
                 if app.live != nil {
                     PanelButton(icon: "xmark", hint: "Dismiss") { app.runner.stop() }
                 } else {
                     VStack(alignment: .trailing, spacing: 8) {
-                        if let recovery = app.failureRecovery,
+                        if let recovery = hint?.recovery,
                             recovery != .models || !app.needsSetup(app.preferences.planner)
                         {
                             recoveryButton(recovery)
