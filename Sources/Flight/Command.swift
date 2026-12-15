@@ -206,7 +206,14 @@ public enum Command: Equatable, Sendable {
                 .replacingOccurrences(of: " ", with: "+")
             if (try? Action.key(key).validate()) != nil { return .act(.key(key)) }
         }
-        if let t = tail("open ") ?? tail("launch "), t.count <= 75, !t.folded.contains(" and ") {
+        if let t = tail("open ") ?? tail("launch "), t.count <= 75 {
+            let phrase = t.folded.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            guard
+                ![
+                    " and ", " or ", " if ", " when ", " unless ", " after i ", " after you ", " once i ",
+                    " until ",
+                ].contains(where: phrase.contains)
+            else { return .model }
             var name = t.trimmingCharacters(in: CharacterSet(charactersIn: ".?!"))
             for suffix in [", please", " please", " on my computer", " on my mac"] {
                 if name.lowercased().hasSuffix(suffix) { name = String(name.dropLast(suffix.count)).trimmed }

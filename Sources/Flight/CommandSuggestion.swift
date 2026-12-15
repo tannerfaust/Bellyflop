@@ -164,7 +164,12 @@ private enum Intent: Sendable {
                 ending == ["on", "this", "page"] || ending == ["in", "this", "app"],
                 classify(words.prefix(start) + ["@query"] + ending) == .find
             else { return nil }
-            let value = text(original.dropFirst(start).dropLast(3))
+            var query = original.dropFirst(start).dropLast(3)
+            if words.dropFirst(start).starts(with: ["the", "word"]) {
+                guard query.count == 3 else { return nil }
+                query = query.dropFirst(2)
+            }
+            let value = text(query)
             return ("Search for " + value, .find(value))
         }
         if let launch = launchDraft(words, original) { return launch }

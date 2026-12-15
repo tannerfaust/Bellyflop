@@ -95,3 +95,22 @@ extension CommandSuggestionTests {
         }
     }
 }
+
+extension CommandSuggestionTests {
+    @Test func searchSeparatesSpokenWrappersFromLiteralRequests() {
+        #expect(Command.suggestion(for: "Find the word Cedar on this page") == "Search for Cedar")
+        #expect(Command.suggestion(for: "Find the word Cedar Hill on this page") == nil)
+        #expect(Command.parse("Search for the word Cedar") == .find("the word Cedar"))
+        #expect(
+            Command.parse("Type:Find the word Cedar on this page")
+                == .act(.type("Find the word Cedar on this page")))
+    }
+
+    @Test func conditionalLaunchIsNeverTreatedAsAnAppName() {
+        for request in ["Open Firefox after I confirm", "Launch Maps if I say yes", "Open Notes or Pages"] {
+            #expect(Command.parse(request) == .model)
+            #expect(Command.suggestion(for: request) == nil)
+        }
+        #expect(Command.parse("Open QuickTime Player") == .act(.open("QuickTime Player")))
+    }
+}
