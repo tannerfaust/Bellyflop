@@ -297,6 +297,7 @@ public enum Policy {
         var plan = Instructions(goal)
         var steps: [String] = []
         var previous: Action?
+        var lastInput: Action?
         var repeats = 0
         for _ in 0..<max(1, min(settings.maxSteps, 40)) {
             // No remote frame may predate the user's permission to share it.
@@ -324,15 +325,14 @@ public enum Policy {
             if settings.sight == .off && action.target != nil {
                 throw FlightError.message("Turn on Text or Vision before the model targets a screen position.")
             }
+            if settings.mode != .guide { try plan.checkNext(action) }
             repeats = action == previous ? repeats + 1 : 0
-            guard repeats < 2, !(repeats > 0 && needsSingleUse(action)) else {
+            guard repeats < 2, !(action == lastInput && needsSingleUse(action)) else {
                 throw FlightError.message(
                     "Stopped before repeating the same step. Check the result and give a new instruction.")
             }
             previous = action
             switch action {
-            case .answer where plan.remaining.count > 1 && settings.mode != .guide:
-                throw FlightError.message("The model stopped before completing the requested sequence.")
             case .answer(let s), .ask(let s): return s
             case .wait(let ms):
                 phase = .running("Waiting for \(frame.app)…")
@@ -340,6 +340,7 @@ public enum Policy {
             default:
                 try await perform(action, goal, frame, settings, direct: false)
                 if !action.controlsMac { return action.summary }
+                lastInput = action
                 try await Task.sleep(
                     for: .milliseconds(settings.pace == .fast ? 160 : settings.pace == .balanced ? 360 : 760))
             }

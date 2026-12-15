@@ -61,7 +61,7 @@ struct WatchTests {
         #expect(f.mac.actions.isEmpty)
     }
 
-    @Test func watchConsentAndEvidenceAreScopedToOneRun() async throws {
+    @Test func newWatchReusesSessionConsentButChecksEvidenceAgain() async throws {
         let f = FlightFixture([waiting, finished])
         f.settings.sight = .vision
         f.settings.destination = "example.invalid"
