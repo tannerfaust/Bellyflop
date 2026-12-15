@@ -13,8 +13,9 @@ struct DraftEdit: Identifiable, Equatable, Sendable {
     /// Only filling a field continues a starter. Never revive an old button
     /// after text changes or an input method commits marked text.
     func continuingUndo(for draft: String) -> DraftEdit? {
-        guard undo, let starter, starter == .type || starter == .find, draft.hasPrefix(starter.draft)
-        else { return nil }
+        guard undo, let starter, starter == .type || starter == .find else { return nil }
+        let legacyFind = starter == .find && draft.hasPrefix("Search for ")
+        guard draft.hasPrefix(starter.draft) || legacyFind else { return nil }
         return DraftEdit(text: text, undo: true, starter: starter)
     }
 }
@@ -221,8 +222,18 @@ extension AppModel {
         let starters: [Starter] =
             preferences.mode == .guide
             ? [.read, .calculate, .help] : Starter.initial + [.scroll, .read]
-        preview = DraftPreview(
-            command: command, edit: prior, choices: starters.map { DraftEdit(text: $0.draft, starter: $0) })
+        var choices = starters.map { DraftEdit(text: $0.draft, starter: $0) }
+        // Keep a compound search editable. This button only fills the bar.
+        let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let index = choices.firstIndex(where: { $0.starter == .find }),
+            input.lowercased().hasPrefix("search for ")
+        {
+            let query = String(input.dropFirst("search for ".count)).trimmingCharacters(in: .whitespaces)
+            if (try? Action.type(query).validate()) != nil {
+                choices[index] = DraftEdit(text: Starter.find.draft + query, starter: .find)
+            }
+        }
+        preview = DraftPreview(command: command, edit: prior, choices: choices)
         return true
     }
 
@@ -304,7 +315,7 @@ extension AppModel {
         return nil
     }
 
-    private static let literalFind = "For this phrase, press ⌘F in the app and enter the words."
+    private static let literalFind = "Use “Find:” before the exact words to search this app."
 
     var draftHint: BarHint? {
         guard ordinaryBar, !draft.isEmpty else { return nil }
@@ -313,8 +324,14 @@ extension AppModel {
         }
         guard let command = preview?.command else { return nil }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if command == .model, Command.isQuotedExample(draft) {
+            return BarHint(text: "Add an instruction, or remove the quotation marks to run the command.")
+        }
         if !builtIns.isEmpty {
-            let next = text.hasPrefix("search for ") ? Self.literalFind : "Choose a built-in command to edit."
+            let hasSearch = builtIns.contains { $0.starter == .find && $0.text != Starter.find.draft }
+            let next =
+                hasSearch
+                ? "Choose Find in app to use the whole phrase." : "Choose a built-in command to edit."
             return BarHint(text: "Nothing sent. " + next, recovery: .models)
         }
         if text == "type" || text == "type:" {
@@ -323,7 +340,9 @@ extension AppModel {
             }
             return BarHint(text: "Select the field, then return with " + shortcut + " to add text.")
         }
-        if text == "search for" { return BarHint(text: "Add the words to find in the current app.") }
+        if text == "search for" || text == "find:" {
+            return BarHint(text: "Add the words to find in the current app.")
+        }
         if let action = localAlternative {
             let hint = commandHint(action)
             return BarHint(text: "⌘Return fills the bar first. " + hint.text, recovery: hint.recovery)
@@ -350,8 +369,7 @@ extension AppModel {
                         text: Self.literalFind + " Return shows built-in commands.", recovery: .models)
                 }
                 return BarHint(
-                    text: hint.text
-                        + " · For a literal search, press ⌘F in the app, then use Type with your text.",
+                    text: hint.text + " · " + Self.literalFind,
                     recovery: hint.recovery)
             }
             return hint

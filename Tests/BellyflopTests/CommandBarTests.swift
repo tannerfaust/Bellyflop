@@ -318,7 +318,7 @@ import Testing
         #expect(pad.observations == 0 && pad.requests.isEmpty && app.runner.calls == 0)
         #expect(app.offeredEdit == nil && pad.steps.isEmpty)
         let choices = app.builtIns
-        #expect(choices.map(\.text) == ["Open Safari", "Type ", "Search for ", "Scroll down", "Read screen"])
+        #expect(choices.map(\.text) == ["Open Safari", "Type ", "Find: ", "Scroll down", "Read screen"])
         app.submitDraft()
         #expect(app.builtIns == choices && app.draft == original)
         #expect(app.editAnnouncement == app.draftHint?.text && app.editAnnouncement != nil)
@@ -431,11 +431,53 @@ import Testing
         await pending?.value
         app.submitDraft()
         #expect(app.draft == query && pad.requests.isEmpty && pad.observations == 0)
-        #expect(app.draftHint?.text.contains("⌘F") == true)
+        #expect(app.draftHint?.text.contains("Find in app") == true)
         let undo = try #require(app.offeredEdit)
         #expect(undo.undo)
         app.applyEdit(undo)
         #expect(app.draft == original && !app.builtIns.isEmpty)
+    }
+
+    @Test func findStarterPreservesTheWholePhraseWithoutAPlanner() async throws {
+        app.installed = false
+        app.prepare(.find)
+        try #require(try await next() == .idle)
+        try #require(app.draft == "Find: " && !app.canSubmitDraft)
+        #expect(app.draftHint?.text.contains("current app") == true)
+        app.editDraft(app.draft + "Research and Development")
+        app.submitDraft()
+        guard case .approval(let shortcut) = try await next() else {
+            Issue.record("Find did not reach the first review")
+            return
+        }
+        #expect(shortcut.detail == "Press cmd+f")
+        #expect(app.findReview?.step == .shortcut)
+        #expect(app.lastRequest == "Find: Research and Development")
+        #expect(pad.requests.isEmpty && pad.steps.isEmpty)
+        app.stop()
+    }
+
+    @Test func convertACompoundSearchWithoutRetypingOrSendingIt() throws {
+        let original = "Search for Terms  and Conditions"
+        app.installed = false
+        app.editDraft(original)
+        app.submitDraft()
+        let find = try #require(app.builtIns.first { $0.starter == .find })
+        app.applyEdit(find)
+        #expect(app.draft == "Find: Terms  and Conditions")
+        #expect(app.preview?.command == .find("Terms  and Conditions"))
+        app.applyEdit(try #require(app.offeredEdit))
+        #expect(app.draft == original && pad.steps.isEmpty && pad.observations == 0)
+        #expect(pad.requests.isEmpty)
+    }
+
+    @Test func standaloneQuoteDoesNotAdvertiseAProvider() async {
+        app.preferences.planner = Route(.openAI)
+        app.editDraft("“Open Notes”")
+        await app.previewTask?.value
+        #expect(app.draftHint?.text.contains("quotation marks") == true)
+        #expect(app.draftHint?.text.contains("api.openai.com") == false)
+        #expect(pad.steps.isEmpty && pad.observations == 0 && pad.requests.isEmpty)
     }
 
     @Test func choicesExpireOnStopModeChangeCompositionAndPlannerSetup() async throws {
@@ -921,10 +963,10 @@ import Testing
                 charactersIgnoringModifiers: "3", isARepeat: false, keyCode: UInt16(kVK_ANSI_3)))
         try #require(view.performKeyEquivalent(with: find))
         try await settle()
-        #expect(editor.string == "Search for " && editor.selectedRange() == NSRange(location: 11, length: 0))
+        #expect(editor.string == "Find: " && editor.selectedRange() == NSRange(location: 6, length: 0))
         editor.insertText("Café", replacementRange: editor.selectedRange())
         try await settle()
-        #expect(editor.string == "Search for Café")
+        #expect(editor.string == "Find: Café")
         app.applyEdit(try #require(app.offeredEdit))
         try await settle()
         #expect(editor.string == original && app.draft == original)

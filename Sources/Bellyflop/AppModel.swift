@@ -232,7 +232,7 @@ enum Page: String, CaseIterable, Identifiable {
         var draft: String {
             switch self {
             case .type: "Type "
-            case .find: "Search for "
+            case .find: "Find: "
             default: rawValue
             }
         }
@@ -260,7 +260,7 @@ enum Page: String, CaseIterable, Identifiable {
     var canSubmitDraft: Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
-        if live == nil && ["type", "type:", "search for"].contains(text.lowercased()) { return false }
+        if live == nil && ["type", "type:", "search for", "find:"].contains(text.lowercased()) { return false }
         return (!confirmingLive && live?.listening != false) || isStop(draft)
     }
 
