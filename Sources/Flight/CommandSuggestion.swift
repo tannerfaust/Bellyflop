@@ -29,7 +29,7 @@ extension Command {
         let lower = request.lowercased()
         let terminalSlot =
             lower.hasPrefix("search ")
-            || lower.split(separator: " ").dropLast().contains { Intent.captionWords.contains(String($0)) }
+            || Intent.captionCue(lower.split(separator: " ").map(String.init)) != nil
         if let last = request.last, ".!?".contains(last) {
             guard !terminalSlot || last == "?" else { return nil }
             request.removeLast()
@@ -327,22 +327,27 @@ private enum Intent: Sendable {
         return nil
     }
 
-    static let captionWords: Set<String> = ["says", "labeled", "labelled", "named", "called", "reading"]
+    private static let captionWords: Set<String> = ["says", "labeled", "labelled", "named", "called", "reading"]
     private static let descriptors: Set<String> = [
         "button", "menu", "tab", "field", "link", "control", "arrow",
     ]
 
+    // A word such as “reading” can be part of “Reading mode”. Treat it as
+    // a cue only after a question or a control that introduces a caption.
+    static func captionCue(_ words: [String]) -> Int? {
+        guard let cue = words.firstIndex(where: captionWords.contains) else { return nil }
+        if classify(Array(words[...cue]) + ["@label"]) == .point { return cue }
+        var head = words[..<cue]
+        if words[cue] == "says", head.last == "that" { head = head.dropLast() }
+        guard let kind = head.last, descriptors.contains(kind) else { return nil }
+        head = head.dropLast()
+        if head.last == "the" { head = head.dropLast() }
+        return classify(Array(head) + ["@label"]) == .point ? cue : nil
+    }
+
     private static func pointerDraft(_ words: [String], _ original: [Substring]) -> Candidate? {
         // "The Plan" and "Side Menu" must survive intact after an explicit label cue.
-        if let cue = words.firstIndex(where: captionWords.contains) {
-            if classify(Array(words[...cue]) + ["@label"]) != .point {
-                var head = words[..<cue]
-                if words[cue] == "says", head.last == "that" { head = head.dropLast() }
-                guard let kind = head.last, descriptors.contains(kind) else { return nil }
-                head = head.dropLast()
-                if head.last == "the" { head = head.dropLast() }
-                guard classify(Array(head) + ["@label"]) == .point else { return nil }
-            }
+        if let cue = captionCue(words) {
             let title = words.index(after: cue)..<words.endIndex
             guard (1...4).contains(title.count), !words[title].contains("like"),
                 words[title].allSatisfy({ $0.contains(where: { $0.isLetter || $0.isNumber }) })
