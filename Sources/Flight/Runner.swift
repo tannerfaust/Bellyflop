@@ -124,16 +124,21 @@ public enum Policy {
     private var task: Task<Void, Never>?
     private var consent: CheckedContinuation<Bool, Never>?
     private var generation: UInt64 = 0
+    // A verified direct Find field is valid only through review and its revisions.
+    private var pendingFindField: Observation?
 
     public init(computer: any Computer, model: any Reasoner) {
         self.computer = computer
         self.model = model
     }
-    private func cancel() {
+    private func cancel(keepingFindField: Bool = false) {
         generation &+= 1
         pendingHistoryGoal = nil
         resultKind = .reply
-        computer.endObservation()
+        if !keepingFindField {
+            pendingFindField = nil
+            computer.endObservation()
+        }
         task?.cancel()
         task = nil
         let waiting = consent
@@ -167,6 +172,7 @@ public enum Policy {
             let waiting = consent
         else { return }
         consent = nil
+        if proposal.kind == .action { pendingFindField = nil }
         phase = .running("Continuing…")
         waiting.resume(returning: true)
     }
@@ -202,7 +208,9 @@ public enum Policy {
                 throw FlightError.message("Find needs two steps. Increase the step limit in Controls.")
             }
             try Action.type(query).validate()
-            if settings.mode != .guide, settings.classifier, settings.maxCalls < calls + 2 {
+            if pendingFindField == nil, settings.mode != .guide, settings.classifier,
+                settings.maxCalls < calls + 2
+            {
                 throw FlightError.message(
                     "Find needs two classifier requests. Start a new session to continue.")
             }
@@ -223,13 +231,21 @@ public enum Policy {
             stop()
             return
         }
-        cancel()
+        // Resubmitting a Find during its text review replaces only that pending text.
+        // A second Command-F may refocus the same element and lose the verified field.
+        let revisingFind: Bool
+        if case .find = command {
+            revisingFind = pendingFindField != nil && goal.utf8.count <= 8000
+        } else {
+            revisingFind = false
+        }
+        cancel(keepingFindField: revisingFind)
         guard goal.utf8.count <= 8000 else {
             phase = .failed("Shorten your request to 8,000 bytes.")
             return
         }
         let current = generation
-        inputStarted = false
+        inputStarted = revisingFind
         lastGoal = goal
         // Capture the destination in this actor turn. The first observation
         // can run after the user has already moved to a different app.
@@ -247,7 +263,11 @@ public enum Policy {
                 throw FlightError.message("The destination changed. Select the field and try again.")
             }
             target = expectedTarget ?? pinned
+            if let pendingFindField, target?.matches(pendingFindField) != true {
+                throw FlightError.message("The search target changed. No search text was entered.")
+            }
         } catch {
+            pendingFindField = nil
             computer.endObservation()
             phase = .failed(error.localizedDescription)
             return
@@ -267,6 +287,7 @@ public enum Policy {
                 phase = .done(result)
             } catch {
                 guard current == generation else { return }
+                pendingFindField = nil
                 pendingHistoryGoal = nil
                 phase = .failed(error.localizedDescription)
             }
@@ -488,9 +509,15 @@ public enum Policy {
             if case .type = a { return "Typed the requested text." }
             return a.summary
         case .find(let query):
-            let origin = try await directScene()
-            try await perform(.key("cmd+f"), goal, origin, settings, direct: true)
-            let field = try await findField(after: origin)
+            let field: Observation
+            if let pendingFindField {
+                field = pendingFindField
+            } else {
+                let origin = try await directScene()
+                try await perform(.key("cmd+f"), goal, origin, settings, direct: true)
+                field = try await findField(after: origin)
+            }
+            pendingFindField = field
             try await perform(.type(query), goal, field, settings, direct: true)
             return "Entered the search text."
         case .watchUntil(let condition):

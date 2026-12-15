@@ -4,7 +4,9 @@
 
 From a blank document, click where you want text to go. Press **⌃⌥Space**. In **Review**, choose **Type text**, add `hello` after `Type ` and press Return. Check the app and text, then click **Allow once**. Continue typing directly in the document. If you change fields during review, select the right field and use **Edit request** for a fresh review.
 
-**Open Safari** and **Find in app** also prepare editable drafts. For example, select **Find in app** and enter `Terms and conditions` after `Find: `. Press Return to run the draft. Find opens the active app’s Find bar with **⌘F**. In Review, check the shortcut first, then the search text. Bellyflop only offers the text when a new Find field appears in the same window. It never presses Return to submit a search. If Find is already open, click its field and use `Type` instead.
+**Open Safari** and **Find in app** also prepare editable drafts. For example, select **Find in app** and enter `Terms and conditions` after `Find: `. Press Return to run the draft. Find opens the active app’s Find bar with **⌘F**. In Review, check the shortcut first, then the search text. Bellyflop only offers the text when a new Find field appears in the same window. It never presses Return to submit a search. If Find was already open before the request, click its field and use `Type` instead.
+
+**Correct a pending search.** While reviewing the search text, type a replacement such as `Find: velvet.` in the bar and press Return. Check the new text before allowing it. This keeps the verified Find field and avoids a second ⌘F. A new spoken request, a field change or Stop ends this correction.
 
 These built-ins work with **Screen off**. App input requires Accessibility. **Guide** only explains and annotates. Pick **Review** to control apps. **Settings → Start** shows the selected planner, speech engine, Live engine and any action reviewer. The microphone button listens for ordinary commands. **Live** asks separately to share the entire display and processes voice and screen together.
 
@@ -66,6 +68,8 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 | `Clear drawings` | Dismiss all current annotations. |
 
 Both watches stop if a new observation comes from another app or display. Choose `Watch for` when you know the full label. Use `Watch until` for a condition that needs interpretation. Its limit counts observations. Skipping duplicate requests can reach the limit sooner.
+
+Clicks must land in the reviewed app. A background window or a control owned by a separate helper may be refused. Bring the intended app to the front and check the label before trying again.
 
 For screen commands, grant Screen Recording and separately choose **Text** or **Vision**. Text uses Apple Vision OCR locally. Vision sends the selected model a JPEG as well. **Off** still includes the active app name in model prompts. App input needs **Accessibility**. You can open the app’s location in Finder from Access if the system asks you to add it. Relaunch after granting access if macOS requests it.
 
