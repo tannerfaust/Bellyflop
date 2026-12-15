@@ -410,6 +410,23 @@ public enum Policy {
         }
     }
 
+    private func confirmSharing(
+        _ frame: Observation, sight: Sight, with host: String
+    ) async throws {
+        let data =
+            switch sight {
+            case .off: "the app name"
+            case .text: "the app name and text from this display"
+            case .vision: "the app name, screen text and an image of this entire display"
+            }
+        let app = frame.app.prefix(60).components(separatedBy: .controlCharacters).joined(separator: " ")
+        try await requestApproval(
+            Approval(
+                "Continue sharing with \(host)?",
+                "The app or display changed. Share \(data) while “\(app)” is active here?",
+                displayID: frame.displayID, button: "Share here", kind: .sharing))
+    }
+
     private func predict(_ request: Request, settings: Settings, liveReview: Bool = false) async throws
         -> String
     {
@@ -504,11 +521,22 @@ public enum Policy {
         if case .locate = command { settings.mode = .guide }
         // Waiting or correcting a reply must not take a request to another app or display.
         var planningTarget: VoiceTarget?
+        var mayNavigate = false
         func planningScene() async throws -> Observation {
-            let frame = try await scene(settings.sight)
-            if let planningTarget, !planningTarget.matches(frame) {
-                throw FlightError.message("The app or display changed. Check the result before continuing.")
+            let changed = FlightError.message("The app or display changed. Check the result before continuing.")
+            var frame = try await scene(settings.sight)
+            if let previous = planningTarget, !previous.matches(frame) {
+                guard mayNavigate else { throw changed }
+                if let host = settings.destination, settings.sight != .off || previous.pid != frame.pid {
+                    // Never send pixels or text captured before the new grant.
+                    let next = VoiceTarget(pid: frame.pid, displayID: frame.displayID)
+                    computer.endObservation()
+                    try await confirmSharing(frame, sight: settings.sight, with: host)
+                    frame = try await scene(settings.sight)
+                    guard next.matches(frame) else { throw changed }
+                }
             }
+            mayNavigate = false
             planningTarget = VoiceTarget(pid: frame.pid, displayID: frame.displayID)
             return frame
         }
@@ -567,7 +595,7 @@ public enum Policy {
                 // A completed navigation step can intentionally switch apps.
                 switch action {
                 case .key(let chord) where Policy.inAppKeys.contains(chord.lowercased()): break
-                case .open, .click, .key, .drag: planningTarget = nil
+                case .open, .click, .key, .drag: mayNavigate = true
                 default: break
                 }
                 lastInput = action
