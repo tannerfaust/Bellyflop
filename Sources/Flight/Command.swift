@@ -132,6 +132,7 @@ public enum Command: Equatable, Sendable {
         }) {
             var request = instruction(String(raw.dropFirst(prefix.count)))
             if request.last == "?" { request.removeLast() }
+            if ["stop", "stop now", "stop please", "stop listening"].contains(request.folded) { return .stop }
             if ["open ", "launch ", "type ", "type: ", "search ", "scroll "].contains(where: {
                 request.lowercased().hasPrefix($0)
             }) {
@@ -139,7 +140,10 @@ public enum Command: Equatable, Sendable {
             }
         }
         let s = raw.folded
-        if ["stop", "stop now", "cancel", "bellyflop stop", "стоп"].contains(s) { return .stop }
+        if ["stop", "stop now", "stop please", "stop listening", "cancel", "bellyflop stop", "стоп"].contains(s)
+        {
+            return .stop
+        }
         if ["clear", "clear marks", "clear drawings", "clear annotations", "clear the screen", "clear notes"]
             .contains(s)
         {
@@ -160,7 +164,14 @@ public enum Command: Equatable, Sendable {
             ("box ", .box),
         ] {
             if raw.lowercased().hasPrefix(prefix) {
-                return .locate(String(raw.dropFirst(prefix.count)).trimmed, kind)
+                let label = String(raw.dropFirst(prefix.count)).trimmed
+                if prefix == "show me where " {
+                    let question = label.trimmingCharacters(in: CharacterSet(charactersIn: ".?!"))
+                    if question.lowercased().hasSuffix(" is") {
+                        return .locate(String(question.dropLast(3)).trimmed, .pointer)
+                    }
+                }
+                return .locate(label, kind)
             }
         }
         func tail(_ prefix: String) -> String? {
