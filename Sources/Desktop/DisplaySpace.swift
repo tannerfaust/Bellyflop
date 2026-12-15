@@ -62,7 +62,14 @@ struct DisplaySpace: Equatable, Sendable {
             !$0.isEmpty && !$0.isInfinite && $0.minX.isFinite && $0.minY.isFinite && $0.width.isFinite
                 && $0.height.isFinite
         }
-        guard !targets.isEmpty, targets.allSatisfy({ !quartz.intersection($0).isEmpty }) else {
+        // A single pixel on the old display is not enough to identify an editor.
+        // When the window spans monitors, let the visible part of the field decide.
+        guard let first = targets.first else { throw DesktopError.keyboardDisplay }
+        let visible = targets.dropFirst().reduce(first) { $0.intersection($1) }
+        let overlap = visible.intersection(quartz)
+        guard !overlap.isEmpty, overlap.width >= min(quartz.width, visible.width) / 2,
+            overlap.height >= min(quartz.height, visible.height) / 2
+        else {
             throw DesktopError.keyboardDisplay
         }
     }

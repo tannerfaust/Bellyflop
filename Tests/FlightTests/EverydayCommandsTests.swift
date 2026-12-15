@@ -63,6 +63,16 @@ import Testing
         }
     }
 
+    @Test func anIgnoredFindShortcutCannotAuthorizeTyping() async throws {
+        let f = FlightFixture()
+        f.mac.findUnchanged = true
+        let find = try await f.approval("Search for Coral")
+        f.runner.approve(find)
+        #expect(try await f.failure().contains("No new Find field"))
+        #expect(f.mac.actions == [.key("cmd+f")])
+        #expect(f.model.requests.isEmpty)
+    }
+
     @Test func missingFieldPrecedesReviewAndExternalClassifier() async throws {
         let f = FlightFixture()
         f.settings.classifier = true

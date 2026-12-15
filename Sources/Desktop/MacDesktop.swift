@@ -205,7 +205,13 @@ public final class MacDesktop: Computer {
         else { throw DesktopError.protectedApp }
         guard AXIsProcessTrusted() else { throw DesktopError.inaccessible }
         guard !scene.secure, !target.secure else { throw DesktopError.secure }
-        guard target.acceptsText else { throw DesktopError.noEditor }
+        let current = try Focus()
+        guard !current.secure else { throw DesktopError.secure }
+        guard current.app.processIdentifier == scene.pid, current.window == target.window,
+            current.element == target.element
+        else { throw DesktopError.stale }
+        guard current.acceptsText else { throw DesktopError.noEditor }
+        if NSScreen.screens.count > 1 { try current.verifyKeyboardDisplay(observed.screen) }
     }
 
     public func observeFindField(after scene: Observation) async throws -> Observation {
@@ -222,7 +228,8 @@ public final class MacDesktop: Computer {
                 current.focus.window == original.focus.window
             else { throw DesktopError.stale }
             guard !next.secure else { throw DesktopError.secure }
-            if current.focus.isFindField { return next }
+            // A pre-existing search box is not evidence that Command-F worked.
+            if current.focus.element != original.focus.element && current.focus.isFindField { return next }
         } while .now < deadline
         throw DesktopError.noFindField
     }
@@ -259,7 +266,7 @@ public final class MacDesktop: Computer {
         let keyboardDisplay: DisplaySpace?
         switch action {
         case .type, .key:
-            keyboardDisplay = observed.screenBacked && NSScreen.screens.count > 1 ? display : nil
+            keyboardDisplay = NSScreen.screens.count > 1 ? display : nil
         default: keyboardDisplay = nil
         }
 

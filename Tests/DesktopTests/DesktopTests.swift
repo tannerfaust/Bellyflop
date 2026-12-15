@@ -36,6 +36,14 @@ struct DesktopTests {
         let other = CGRect(x: 220, y: 300, width: 120, height: 26)
         let spanning = CGRect(x: -900, y: 10, width: 1800, height: 730)
         try left.verifyKeyboardFocus(element: local, window: spanning)
+        #expect(throws: DesktopError.keyboardDisplay) {
+            try left.verifyKeyboardFocus(
+                element: CGRect(x: -1, y: 160, width: 260, height: 28), window: spanning)
+        }
+        #expect(throws: DesktopError.keyboardDisplay) {
+            try left.verifyKeyboardFocus(
+                element: local, window: CGRect(x: -200, y: 100, width: 140, height: 520))
+        }
         try left.verifyKeyboardFocus(element: nil, window: spanning)
         try left.verifyKeyboardFocus(element: local, window: nil)
         try left.verifyKeyboardFocus(element: .zero, window: spanning)

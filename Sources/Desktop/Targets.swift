@@ -162,6 +162,10 @@ struct Focus {
         return CGRect(origin: origin, size: size)
     }
 
+    func verifyKeyboardDisplay(_ display: DisplaySpace) throws {
+        try display.verifyKeyboardFocus(element: Self.frame(of: element), window: Self.frame(of: window))
+    }
+
     func validate(_ scene: Observation, typing: Bool, selectionMayChange: Bool, keyboardDisplay: DisplaySpace?)
         throws
     {
@@ -180,8 +184,7 @@ struct Focus {
             throw DesktopError.stale
         }
         if typing && !now.acceptsText { throw DesktopError.noEditor }
-        try keyboardDisplay?.verifyKeyboardFocus(
-            element: Self.frame(of: now.element), window: Self.frame(of: now.window))
+        if let keyboardDisplay { try now.verifyKeyboardDisplay(keyboardDisplay) }
     }
 
     /// Recheck a click or drop at its actual destination. Own windows are

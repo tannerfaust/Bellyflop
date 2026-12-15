@@ -229,6 +229,21 @@ public enum Policy {
         let current = generation
         inputStarted = false
         lastGoal = ""
+        if settings.mode != .guide {
+            do {
+                switch action {
+                case .type, .key:
+                    if let pinned = try computer.pinKeyboardTarget(), pinned != target {
+                        throw FlightError.message("The active app or display changed. Start Live again.")
+                    }
+                default: break
+                }
+            } catch {
+                computer.endObservation()
+                phase = .failed(error.localizedDescription)
+                return
+            }
+        }
         task = Task {
             guard current == generation else { return }
             do {
@@ -594,6 +609,7 @@ public enum Policy {
             if result == .review { decision = .review }
         }
         if decision == .review {
+            if settings.classifier, case .type = action { try computer.checkTypingTarget(on: frame) }
             let label = action.target.map { computer.label(at: $0, in: frame) } ?? ""
             let target = label.isEmpty ? "" : " near “\(label.prefix(80))”"
             try await requestApproval(

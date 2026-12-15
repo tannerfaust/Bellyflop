@@ -38,11 +38,13 @@ final class TestComputer: Computer {
     func pinKeyboardTarget() throws -> VoiceTarget? { VoiceTarget(pid: pid, displayID: displayID) }
     var noField = false
     var findField: Observation?
+    var findUnchanged = false
     func checkTypingTarget(on scene: Observation) throws {
         if noField { throw FlightError.message("Click a text field first.") }
     }
     func observeFindField(after scene: Observation) async throws -> Observation {
-        findField ?? scene
+        if findUnchanged { throw FlightError.message("No new Find field.") }
+        return findField ?? scene
     }
     func perform(_ action: Action, on scene: Observation, pace: Pace) async throws {
         if let failure { throw failure }
