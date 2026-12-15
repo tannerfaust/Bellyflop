@@ -7,7 +7,7 @@ Choose **Models** for the regular command bar and **Live** for direct audio and 
 | | On this Mac | Gemini Live |
 | --- | --- | --- |
 | Setup | Apple silicon, about 3.4 GB to download, at least 3.6 GB free | Internet access and a Gemini API key with access to `gemini-4-live` |
-| Model input | Gemma 4 E2B receives short audio windows and up to two screen images per request. | Google receives continuous microphone audio and up to one changed screen image per second. |
+| Model input | Gemma 4 E2B receives short audio windows and up to two images. Spoken Guide questions can include a third image and one extra local read of a detail. | Google receives continuous microphone audio and up to one changed screen image per second. |
 | Replies | Text, optional macOS speech and proposed steps | Streaming audio, transcripts and proposed steps |
 | Bellyflop time limit | 30 minutes per session | 9 minutes per session |
 

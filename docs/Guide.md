@@ -55,6 +55,8 @@ For screen commands, grant Screen Recording and separately choose **Text** or **
 
 Live shares the whole display under your pointer, even with regular screen context Off. It lasts up to 30 minutes locally or 9 minutes on Google. **Review** and **Assist** both ask for approval before each control step. A remote classifier can receive text with separate consent. Check the target and action carefully. Say or type a new instruction to redirect the session.
 
+In local **Guide**, try asking “What message just disappeared?” while a notification comes and goes. Wait for the final answer. Guide can use one intermediate image from the same spoken question, even if the screen returns to its starting state. Reading a detail can take a few extra seconds. It can miss events between captures or confuse several changes.
+
 For commentary during silence, choose **Guide** and turn on **Live → Notice changes**. This option uses additional inference and may use paid tokens on Google. The local model compares two images at most once every four seconds. Brief changes can be missed.
 
 <picture>

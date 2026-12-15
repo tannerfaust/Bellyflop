@@ -4,21 +4,39 @@ import Foundation
 /// Each snapshot carries the original PCM, not a speech recognizer's guess.
 /// A newer utterance invalidates stale work, even if the older inference finishes.
 struct LiveWindow: Sendable {
-    enum Stage: Sendable { case preview, final, typed, change }
+    enum Stage: Sendable { case preview, final, typed, change, detail }
     let turn: Int
     let stage: Stage
     let pcm: Data
     let jpeg: Data
     var earlier: Data?
+    var intermediate: Data?
     var text = ""
+    var spoken: Bool { stage == .preview || stage == .final }
 }
 
 struct LiveResult: Sendable {
+    enum Moment: String, Sendable, CaseIterable { case start, middle, now, sequence }
     let heard: String
     let action: Action?
+    var moment: Moment?
     var isAnswer: Bool {
         if case .answer = action { return true }
         return false
+    }
+
+    /// Re-read just the selected image. Nothing from this query can drive the Mac.
+    func detail(in window: LiveWindow) -> LiveWindow? {
+        guard window.stage == .final, isAnswer, let moment else { return nil }
+        let selected: Data?
+        switch moment {
+        case .start: selected = window.earlier
+        case .middle: selected = window.intermediate
+        case .now: selected = window.jpeg
+        case .sequence: return nil
+        }
+        guard let selected else { return nil }
+        return LiveWindow(turn: window.turn, stage: .detail, pcm: Data(), jpeg: selected, text: heard)
     }
 }
 
@@ -32,6 +50,7 @@ struct LiveWindows {
     var canPreview: Bool { speaking && quiet == 0 }
     private var lastPreview = 0
     private var first: Data?
+    private var intermediate: Data?
     private var latest: Data?
     private var onset = 0
     private var packet = 0
@@ -39,7 +58,14 @@ struct LiveWindows {
     static let packetSize = 1920
     static let limit = 400  // 24 seconds, below Gemma's audio context
 
-    mutating func frame(_ jpeg: Data) { latest = jpeg }
+    mutating func frame(_ jpeg: Data) {
+        // A short-lived screen can disappear before the next voiced packet.
+        // Keep one distinct intervening view, only during this utterance.
+        if speaking, let latest, latest != first, latest != jpeg {
+            intermediate = latest
+        }
+        latest = jpeg
+    }
 
     mutating func type(_ text: String) -> LiveWindow? {
         guard let latest else { return nil }
@@ -58,6 +84,7 @@ struct LiveWindows {
         lead.removeAll(keepingCapacity: false)
         packet = 0
         first = nil
+        intermediate = nil
         quiet = 0
         voiced = 0
         lastPreview = 0
@@ -98,8 +125,9 @@ struct LiveWindows {
         guard final || preview else { return nil }
         defer { if final { reset() } else { lastPreview = packet } }
         guard voiced >= 3 else { return nil }
+        let middle = final && intermediate != latest ? intermediate : nil
         return LiveWindow(
             turn: turn, stage: final ? .final : .preview, pcm: audio, jpeg: latest,
-            earlier: first == latest ? nil : first)
+            earlier: first == latest && middle == nil ? nil : first, intermediate: middle)
     }
 }

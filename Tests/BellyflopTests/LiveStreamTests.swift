@@ -33,6 +33,118 @@ import Testing
         #expect(!windows.speaking)
     }
 
+    private func images(in window: LiveWindow, guide: Bool = true) throws -> [Data] {
+        let body = try LivePrompt.request(window, guide: guide, instructions: "", history: [])
+        let object = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let messages = try #require(object["messages"] as? [[String: Any]])
+        let content = try #require(messages.last?["content"] as? [[String: Any]])
+        return try content.filter { $0["type"] as? String == "image_url" }.map { item in
+            let image = try #require(item["image_url"] as? [String: String])
+            let url = try #require(image["url"])
+            return try #require(Data(base64Encoded: String(url.dropFirst("data:image/jpeg;base64,".count))))
+        }
+    }
+
+    @Test func speechCanReferToAChangeThatDisappearedBeforeTheQuestionEnded() throws {
+        var windows = LiveWindows()
+        windows.frame(blue)
+        for _ in 0..<8 { _ = windows.append(packet, level: 1) }
+        windows.frame(red)
+        for _ in 0..<8 { _ = windows.append(packet, level: 1) }
+        windows.frame(blue)
+        for _ in 0..<3 { _ = windows.append(packet, level: 1) }
+        for _ in 0..<9 { _ = windows.append(quiet, level: 0) }
+        let result = windows.append(quiet, level: 0)
+        let final = try #require(result)
+        #expect(final.stage == .final && final.jpeg == blue)
+        let guideImages = try images(in: final)
+        #expect(guideImages == [blue, red, blue])
+        #expect(try images(in: final, guide: false) == [blue])
+    }
+
+    @Test func briefChangesStayOutOfPreviewsControlAndLaterTurns() throws {
+        var windows = LiveWindows()
+        windows.frame(blue)
+        for _ in 0..<4 { _ = windows.append(packet, level: 1) }
+        let last = Data([14])
+        let current = Data([15])
+        for i in 1...15 {
+            windows.frame(Data([UInt8(i)]))
+        }
+        windows.frame(current)
+        for _ in 0..<13 { _ = windows.append(packet, level: 1) }
+        let preview = windows.append(packet, level: 1)
+        #expect(try images(in: #require(preview)) == [blue, current])
+        for _ in 0..<9 { _ = windows.append(quiet, level: 0) }
+        let result = windows.append(quiet, level: 0)
+        let final = try #require(result)
+        #expect(try images(in: final) == [blue, last, current])
+        #expect(try images(in: final, guide: false) == [blue, current])
+        for _ in 0..<4 { _ = windows.append(packet, level: 1) }
+        for _ in 0..<9 { _ = windows.append(quiet, level: 0) }
+        let next = windows.append(quiet, level: 0)
+        #expect(try images(in: #require(next)) == [current])
+    }
+
+    @Test func guideCannotDrawAtAPastLocation() throws {
+        let window = LiveWindow(
+            turn: 1, stage: .final, pcm: packet, jpeg: red, earlier: blue, intermediate: Data([8]))
+        func decoded(_ moment: String) throws -> Action? {
+            let raw = """
+                {"heard":"Point at it","moment":"\(moment)","step":{"action":"pointer","x":5,"y":6,"text":"There"}}
+                """
+            let bytes = try JSONSerialization.data(withJSONObject: [
+                "choices": [["finish_reason": "stop", "message": ["content": raw]] as [String: Any]]
+            ])
+            return try LivePrompt.decode(bytes, window: window, guide: true).action
+        }
+        guard case .mark = try decoded("now") else {
+            Issue.record("Expected a pointer on the current frame")
+            return
+        }
+        for moment in ["start", "middle", "sequence", "unknown"] {
+            #expect(throws: (any Error).self) { try decoded(moment) }
+        }
+    }
+
+    @Test func spokenStopTakesPrecedenceOverAnIncorrectScreenChoice() throws {
+        let window = LiveWindow(
+            turn: 2, stage: .final, pcm: packet, jpeg: red, earlier: blue, intermediate: Data([8]))
+        let raw = #"{"heard":"Stop!","moment":"unknown","step":{"action":"open","text":"Notes"}}"#
+        let bytes = try JSONSerialization.data(withJSONObject: [
+            "choices": [["finish_reason": "stop", "message": ["content": raw]] as [String: Any]]
+        ])
+        let reply = try LivePrompt.decode(bytes, window: window, guide: true)
+        #expect(LiveSession.stopPhrase(reply.heard))
+        #expect(reply.action == nil && reply.detail(in: window) == nil)
+    }
+
+    @Test func detailUsesOnlyTheSelectedImageAndCannotProposeInputOrDraw() throws {
+        let middle = Data([8])
+        let window = LiveWindow(
+            turn: 2, stage: .final, pcm: packet, jpeg: red, earlier: blue, intermediate: middle)
+        let question = "What was there?"
+        var reply = LiveResult(heard: question, action: .answer("Draft"))
+        let samples: [(LiveResult.Moment, Data)] = [(.start, blue), (.middle, middle), (.now, red)]
+        for (moment, selected) in samples {
+            reply.moment = moment
+            let detail = try #require(reply.detail(in: window))
+            #expect(detail.pcm.isEmpty && detail.text == question && detail.turn == window.turn)
+            #expect(try images(in: detail) == [selected])
+            for action in ["pointer", "click", "type", "open", "clear"] {
+                let raw = #"{"step":{"action":"\#(action)","x":4,"y":5,"text":"Notes"}}"#
+                let bytes = try JSONSerialization.data(withJSONObject: [
+                    "choices": [["finish_reason": "stop", "message": ["content": raw]] as [String: Any]]
+                ])
+                #expect(throws: (any Error).self) {
+                    try LivePrompt.decode(bytes, window: detail, guide: true)
+                }
+            }
+        }
+        reply.moment = .sequence
+        #expect(reply.detail(in: window) == nil)
+    }
+
     @Test func maxAudioWindowRollsOver() {
         var windows = LiveWindows()
         windows.frame(blue)
@@ -89,14 +201,16 @@ import Testing
             #"{"heard":"test","step":{"action":"shell","text":"ls"}}"#,
             #"{"heard":"test","step":{"action":"type","text":"A\nB"}}"#,
         ] {
-            #expect(throws: (any Error).self) { try LivePrompt.decode(bytes(raw), window: window) }
+            #expect(throws: (any Error).self) {
+                try LivePrompt.decode(bytes(raw), window: window, guide: false)
+            }
         }
         let valid = #"{"heard":"open","step":{"action":"open","text":"Notes"}}"#
         #expect(throws: (any Error).self) {
-            try LivePrompt.decode(bytes(valid, reason: "length"), window: window)
+            try LivePrompt.decode(bytes(valid, reason: "length"), window: window, guide: false)
         }
         let silent = try LivePrompt.decode(
-            bytes(#"{"heard":"","step":{"action":"open","text":"Notes"}}"#), window: window)
+            bytes(#"{"heard":"","step":{"action":"open","text":"Notes"}}"#), window: window, guide: false)
         #expect(silent.action == nil)
     }
 

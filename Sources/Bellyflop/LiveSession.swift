@@ -471,7 +471,7 @@ import struct Flight.VoiceTarget
         }
     }
 
-    static func stopPhrase(_ text: String) -> Bool {
+    nonisolated static func stopPhrase(_ text: String) -> Bool {
         ["stop", "stop listening", "stop live", "стоп", "остановись"].contains(
             text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)))
     }

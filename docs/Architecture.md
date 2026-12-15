@@ -30,12 +30,14 @@ Each confirmation creates a new [`LiveSession`](../Sources/Bellyflop/LiveSession
 | | On this Mac | Gemini Live |
 | --- | --- | --- |
 | Model | Gemma 4 E2B in a private llama.cpp process | Gemini 4 Live over one [Google Live WebSocket](https://aistudio.google.com/api-reference/live/bidi-generate-content) |
-| Frames | Poll at intervals of at least 400 ms. Submit the latest image and, if different, the image at speech onset. | Send at most one changed frame per second. |
+| Frames | Poll at intervals of at least 400 ms. Submit the latest image and, if different, the image at speech onset. A final Guide request can also use one intervening image. | Send at most one changed frame per second. |
 | Audio | Keep up to 360 ms of lead-in. Request previews during speech. Complete a window after 600 ms of quiet or 24 seconds of audio. | Send audio continuously, including silence. Read input and output transcript fragments, interruptions and tool calls. |
 | Backlog | One active request and one replaceable window. A final cancels the preceding preview. A new turn invalidates stale results. | Bound the send queue to 14 packets and the receive queue to 128 events. Overflow ends the session. |
 | Duration | Up to 30 minutes | Up to 9 minutes |
 
 The [local runtime](../Sources/Bellyflop/LocalLive.swift) starts offline with one inference slot. Its HTTP endpoint is a Unix socket inside a private temporary directory. The system curl client reads requests from a pipe. [`LivePrompt`](../Sources/Bellyflop/LivePrompt.swift) combines the images with WAV audio or typed text. Previews start only on voiced input. If the image changes during inference, the bar drops the preview but still honors a recognized Stop from the same utterance. Only completed or typed turns can propose desktop steps. Guide can compare changed frames during silence at most once per four seconds. If a newer image arrives, Guide drops the outdated comparison and retains the earlier reference for the next one.
+
+In local Guide, [LiveWindows](../Sources/Bellyflop/LiveWindow.swift) keeps one intermediate image during a spoken question. With three samples, Gemma selects the start, middle, latest image or whole sequence. For a single-image answer [LocalLive](../Sources/Bellyflop/LocalLive.swift) rereads that image with the transcript. Only a reply or clarification can come back from that read. The draft answer stays out of history. Previews, typed requests, Review and Assist never submit the intermediate image. A new request or Stop cancels both passes.
 
 The [Google adapter](../Sources/Providers/GeminiLive.swift) waits for a setup acknowledgement and accepts one outstanding `propose_step` call. It rejects duplicate call IDs and discards replies to cancelled calls. When the transcript arrives late, the app waits up to 1.5 seconds within the turn before declining the proposal. An interruption stops playback and withdraws a pending proposal. A disconnect ends sharing. There is no automatic reconnect or history replay.
 
@@ -50,6 +52,8 @@ Spoken replies are optional. Local answers use macOS speech synthesis. Google re
 Both routes pass validated action objects to [`Runner.proposeLive`](../Sources/Flight/Runner.swift). A recognized phrase never enters the direct-command parser. Guide blocks control. Review and Assist require approval for every Live control step. The optional classifier can veto a step. It receives text only. Sharing with a remote classifier requires a separate confirmation for each proposal.
 
 The runner verifies the target process and display. For positional input it compares the local request image or the last JPEG successfully sent to Google with a fresh observation. The desktop adapter checks focus and applicable targets again before input. These checks cannot establish which pixels a remote model relied on. The user must still inspect each proposal. Live input and results stay out of regular planner history.
+
+For Live drawings, Bellyflop compares each mark with fresh pixels before showing it. A pointer has one reference point. Shapes with two endpoints also check the midpoint. A mismatch rejects the whole drawing. These samples can miss changes elsewhere in a large shape.
 
 ## Extending the app
 

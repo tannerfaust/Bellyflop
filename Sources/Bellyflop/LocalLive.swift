@@ -78,6 +78,16 @@ import Flight
     func infer(_ window: LiveWindow, guide: Bool, instructions: String, history: [String]) async throws
         -> LiveResult
     {
+        let result = try await predict(window, guide: guide, instructions: instructions, history: history)
+        guard guide, let detail = result.detail(in: window) else { return result }
+        let focused = try await predict(detail, guide: true, instructions: instructions, history: [])
+        return LiveResult(heard: result.heard, action: focused.action, moment: result.moment)
+    }
+
+    private func predict(_ window: LiveWindow, guide: Bool, instructions: String, history: [String])
+        async throws
+        -> LiveResult
+    {
         try Task.checkCancellation()
         guard let directory, let server, server.isRunning else {
             throw FlightError.message("Gemma isn’t running. Start Live again.")
@@ -86,7 +96,7 @@ import Flight
         let bytes = try await LiveSocket.request(at: directory, body: body)
         try Task.checkCancellation()
         guard self.server === server, server.isRunning else { throw CancellationError() }
-        return try LivePrompt.decode(bytes, window: window)
+        return try LivePrompt.decode(bytes, window: window, guide: guide)
     }
 
     @objc private func quitting(_ notification: Notification) {

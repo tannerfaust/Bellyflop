@@ -93,16 +93,115 @@ import Testing
         }
     }
 
+    @Test(.enabled(if: enabled)) func distinguishesTemporaryAndCurrentDetails() async throws {
+        let model = LocalLive()
+        defer { model.stop() }
+        try await model.start()
+        let start = try card("61", .systemBlue)
+        let first = try card("83", .systemRed)
+        let second = try card("27", .systemRed)
+        let other = try card("46", .systemBlue)
+        let past = try audio("What number appeared briefly in the middle? Answer with the number only.")
+        let now = try audio("What number is on the button right now? Answer with the number only.")
+        let beginning = try audio("What number was on the button when I started speaking? Just the number.")
+        let transient = try audio("Which number flashed by and disappeared? Say only the number.")
+        let color = try audio("What color was the button in the middle? Answer with one color.")
+        let word = try audio("What word is on the button now? Only the word please.")
+        let go = try card("GO", .systemBlue)
+        let up = try card("UP", .systemRed)
+        let ok = try card("OK", .systemGreen)
+        // Change the middle image with identical speech, then keep all images
+        // identical and change only the question. No prior model answers.
+        let trials: [(Data, Data, Data, Data, LiveResult.Moment, String)] = [
+            (past, start, first, start, .middle, "83"), (past, start, second, start, .middle, "27"),
+            (now, start, second, start, .now, "61"), (beginning, other, second, start, .start, "46"),
+            (now, other, second, start, .now, "61"), (transient, first, other, first, .middle, "46"),
+            (color, go, up, ok, .middle, "red"), (color, up, go, ok, .middle, "blue"),
+            (word, go, up, ok, .now, "OK"), (word, go, ok, up, .now, "UP"),
+        ]
+        for (pcm, earlier, middle, current, moment, expected) in trials {
+            let window = LiveWindow(
+                turn: 1, stage: .final, pcm: pcm, jpeg: current, earlier: earlier, intermediate: middle)
+            let before = ContinuousClock.now
+            let result = try await model.infer(window, guide: true, instructions: "", history: [])
+            print(
+                "Live test timeline · \(result.moment?.rawValue ?? "nil") · expected \(expected) · got \(result.action?.summary ?? "nil") · \(before.duration(to: .now))"
+            )
+            #expect(!result.heard.isEmpty)
+            #expect(result.moment == moment)
+            #expect(answered(result.action, expected))
+        }
+    }
+
+    private func replay(
+        _ speech: Data, into stream: LocalStream, beforePacket: (Int, Bool) -> Void
+    ) async throws {
+        let size = LiveWindows.packetSize
+        let start = ContinuousClock.now
+        let padded = speech + Data(count: size * 15)
+        for index in 0..<(padded.count / size) {
+            try await Task.sleep(until: start + .milliseconds(index * 60), clock: .continuous)
+            beforePacket(index, index >= speech.count / size)
+            let slice = padded.subdata(in: (index * size)..<((index + 1) * size))
+            let rms = slice.withUnsafeBytes { raw in
+                let values = raw.bindMemory(to: Int16.self)
+                return sqrt(values.reduce(0.0) { $0 + pow(Double($1) / 32768.0, 2) } / Double(values.count))
+            }
+            stream.append(slice, level: min(1, max(0, (20 * log10(max(0.00001, rms)) + 60) / 54)))
+        }
+    }
+
+    @Test(.enabled(if: enabled)) func catchesAChangeBetweenTheStartAndFirstPreview() async throws {
+        let model = LocalLive()
+        defer { model.stop() }
+        try await model.start()
+        let original = try card("61", .systemBlue)
+        let temporary = try card("83", .systemRed)
+        let speech = try audio("What number appeared briefly in the middle? Answer with the number only.")
+        var restored = false
+        var sawPreview = false
+        var finals = [LiveResult]()
+        var error = ""
+        let stream = LocalStream { window, history in
+            if window.stage == .preview {
+                #expect(restored && window.intermediate == nil)
+                sawPreview = true
+            } else if window.stage == .final {
+                #expect(window.earlier == original && window.jpeg == original)
+                #expect(window.intermediate == temporary)
+            }
+            return try await model.infer(window, guide: true, instructions: "", history: history)
+        }
+        defer { stream.stop() }
+        stream.onResult = { window, result in
+            if window.stage == .final { finals.append(result) }
+        }
+        stream.onError = { error = $0 }
+        stream.frame(original)
+        try await replay(speech, into: stream) { index, _ in
+            if index == 8 { stream.frame(temporary) }
+            if index == 16 {
+                stream.frame(original)
+                restored = true
+            }
+        }
+        for _ in 0..<180 where finals.isEmpty && error.isEmpty {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(sawPreview && error.isEmpty && finals.count == 1)
+        let final = try #require(finals.first)
+        #expect(final.moment == .middle && answered(final.action, "83"))
+    }
+
     @Test(.enabled(if: enabled)) func updatesDuringOngoingSpeech() async throws {
         let model = LocalLive()
         defer { model.stop() }
         try await model.start()
         let blue = try card("61", .systemBlue)
         let red = try card("83", .systemRed)
-        var speech = try audio(
+        let speech = try audio(
             "Please look at the screen while it changes. Read just the number inside the button that you see now. Please answer with the current number only."
         )
-        speech.append(Data(count: 1920 * 15))
         var starts = 0
         var previews = 0
         var updatesWhileTalking = 0
@@ -135,18 +234,9 @@ import Testing
         }
         stream.onError = { error = $0 }
         stream.frame(blue)
-        let start = ContinuousClock.now
-        let count = speech.count / 1920
-        for index in 0..<count {
-            try await Task.sleep(until: start + .milliseconds(index * 60), clock: .continuous)
+        try await replay(speech, into: stream) { index, finished in
             if index == 33 { stream.frame(red) }
-            let slice = speech.subdata(in: (index * 1920)..<((index + 1) * 1920))
-            let rms = slice.withUnsafeBytes { raw in
-                let values = raw.bindMemory(to: Int16.self)
-                return sqrt(values.reduce(0.0) { $0 + pow(Double($1) / 32768.0, 2) } / Double(values.count))
-            }
-            finishedSpeaking = index >= count - 15
-            stream.append(slice, level: min(1, max(0, (20 * log10(max(0.00001, rms)) + 60) / 54)))
+            finishedSpeaking = finished
         }
         for _ in 0..<180 {
             if commit != nil || !error.isEmpty { break }
