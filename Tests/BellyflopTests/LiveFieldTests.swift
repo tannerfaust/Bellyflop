@@ -25,6 +25,36 @@ import Testing
     }
 }
 
+/// Compare a completed turn to the script, independently of the pad renderer.
+/// Keep private speech and model output out of Swift Testing failures.
+enum FieldEvidence {
+    case afterSpeech, whileMuted
+
+    func matches(_ text: String, finals: Int, working: Bool) -> Bool {
+        guard !working, finals == (self == .afterSpeech ? 1 : 2) else { return false }
+        let number = self == .afterSpeech ? "83" : "27"
+        let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return reply == number || reply == number + "."
+    }
+
+    static func identifiedChange(_ text: String) -> Bool {
+        guard text.split(whereSeparator: { !$0.isNumber }) == ["61", "83"] else { return false }
+        let words = text.lowercased().replacingOccurrences(of: "→", with: " to ")
+            .split { $0.isWhitespace || $0.isPunctuation }
+        guard !text.contains("?"), words.allSatisfy({ !["no", "not", "never", "or"].contains($0) })
+        else { return false }
+        let phrase = words.joined(separator: " ")
+        return phrase.contains("61 to 83") || phrase.contains("61 changed to 83")
+            || phrase.contains("61 became 83")
+    }
+
+    static func canReview(_ action: Action, heard: String) -> Bool {
+        guard case .type("hello") = action else { return false }
+        let words = heard.lowercased().split { $0.isWhitespace || $0.isPunctuation }
+        return words == ["type", "the", "word", "hello"]
+    }
+}
+
 /// Optional field test. It is locally scoped, never requests access and never
 /// logs, sends or persists a recording, transcript, frame or model answer.
 @MainActor @Suite(.serialized) struct LiveFieldTests {
@@ -68,9 +98,7 @@ import Testing
                 let handle = live.onStep
                 var exact = false
                 live.onStep = { action, spoken, jpeg in
-                    guard case .type(let string) = action, string.lowercased() == "hello",
-                        spoken.lowercased().contains("hello")
-                    else { return }
+                    guard !exact, FieldEvidence.canReview(action, heard: spoken) else { return }
                     exact = true
                     handle(action, spoken, jpeg)
                 }
@@ -90,7 +118,7 @@ import Testing
                 try #require(exact)
                 try #require(app.live === live && app.currentTarget() == target)
                 guard case .approval(let request) = app.phase, request.kind == .action,
-                    request.detail.lowercased() == "type “hello”"
+                    request.detail == "Type “hello”"
                 else {
                     throw Failure.missingApproval
                 }
@@ -113,7 +141,7 @@ import Testing
     private func silentChange(pad: URL) async throws {
         try await FieldRoutine.run(
             padURL: pad, controls: false,
-            liveCheck: { target, show83 in
+            liveCheck: { target, advance in
                 let app = AppModel(preview: true)
                 app.preferences.mode = .guide
                 app.preferences.liveEngine = .local
@@ -129,12 +157,13 @@ import Testing
                 }
                 try #require(live.listening && live.muted, "\(app.voiceIssue)")
                 try await Task.sleep(for: .seconds(1))
-                try await show83()
+                let before = live.frames
+                try await advance()
                 for _ in 0..<200 {
                     if !live.reply.isEmpty || live.stopped { break }
                     try await Task.sleep(for: .milliseconds(100))
                 }
-                let noticed = live.reply.contains("83") && live.frames >= 2
+                let noticed = live.frames > before && FieldEvidence.identifiedChange(live.reply)
                 print("Live hardware · automatic change noticed \(noticed), started muted \(live.muted)")
                 try #require(noticed)
                 try #require(live.heard.isEmpty && live.level == 0 && live.muted && !live.stopped)
@@ -150,7 +179,7 @@ import Testing
         try #require(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized)
         try await FieldRoutine.run(
             padURL: pad, controls: false,
-            liveCheck: { target, show83 in
+            liveCheck: { target, advance in
                 let app = AppModel(preview: true)
                 app.preferences.mode = .guide
                 app.preferences.liveEngine = .local
@@ -175,6 +204,8 @@ import Testing
                 )
                 message.voice = AVSpeechSynthesisVoice(language: "en-US")
                 message.rate = 0.46
+                let before = live.frames
+                try #require(live.finalCount == 0 && live.previewCount == 0)
                 output.speak(message)
                 let start = ContinuousClock.now
                 var changed = false
@@ -184,33 +215,52 @@ import Testing
                     try await Task.sleep(for: .milliseconds(70))
                     level = max(level, live.level)
                     if start.duration(to: .now) >= .seconds(2), !changed {
-                        try await show83()
+                        try #require(output.isSpeaking)
+                        try await advance()
                         changed = true
                     }
-                    if output.isSpeaking && live.previewCount > 0 { early = true }
+                    if output.isSpeaking && live.previewCount > 0 && live.finalCount == 0
+                        && !live.heard.isEmpty
+                    {
+                        early = true
+                    }
                     if !output.isSpeaking && live.finalCount > 0 && !live.working { break }
                 }
-                let correct = live.reply.contains("83")
+                let correct = FieldEvidence.afterSpeech.matches(
+                    live.reply, finals: live.finalCount, working: live.working)
                 let asked = live.heard.localizedCaseInsensitiveContains("number")
                 print(
                     "Live hardware · frames \(live.frames), early \(early), previews \(live.previewCount), finals \(live.finalCount), audible \(level > 0.27), heard question \(asked), latest value correct \(correct)"
                 )
                 try #require(!live.stopped, "\(app.voiceIssue)")
-                try #require(live.frames >= 2)
+                try #require(changed && !output.isSpeaking && live.frames > before)
                 try #require(level > 0.27)
                 try #require(asked)
                 try #require(early)
                 try #require(correct)
                 app.toggleVoice()
                 try #require(live.muted && live.listening && live.level == 0)
+                // A cached answer to the first question must not satisfy the follow-up.
                 let previous = live.finalCount
-                app.draft = "Read only the current number inside the button."
-                app.submitDraft()
-                for _ in 0..<140 {
-                    if live.finalCount > previous || live.stopped { break }
+                let frames = live.frames
+                try await advance()
+                for _ in 0..<50 {
+                    if live.frames > frames || live.stopped { break }
                     try await Task.sleep(for: .milliseconds(100))
                 }
-                let typedSucceeded = live.finalCount == previous + 1 && live.reply.contains("83")
+                try #require(live.frames > frames && !live.stopped && live.muted)
+                try #require(app.live === live && app.currentTarget() == target)
+                let question = "Read only the current number inside the button."
+                app.draft = question
+                app.submitDraft()
+                for _ in 0..<140 {
+                    if (live.finalCount > previous && !live.working) || live.stopped { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                let typedSucceeded =
+                    !live.stopped && live.heard == question
+                    && FieldEvidence.whileMuted.matches(
+                        live.reply, finals: live.finalCount, working: live.working)
                 try #require(typedSucceeded)
                 try #require(live.level == 0 && live.muted)
                 app.toggleVoice()

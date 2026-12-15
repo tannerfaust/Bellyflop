@@ -6,6 +6,22 @@ struct FieldError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// Displayed in order. The muted question must require a new observation.
+enum FieldCard: String, CaseIterable {
+    case controls = "pad"
+    case initial = "61"
+    case spoken = "83"
+    case typed = "27"
+
+    var next: Self? {
+        switch self {
+        case .initial: .spoken
+        case .spoken: .typed
+        case .typed, .controls: nil
+        }
+    }
+}
+
 enum Field {
     static let sample = "Bellyflop café 🫧 test"
     static let patch = CGPoint(x: 500, y: 240)
@@ -38,11 +54,11 @@ enum Field {
     /// Test-only. Both this file and the pad are deliberately outside the product.
     @MainActor
     public enum FieldRoutine {
-        /// The first card is visible when this callback runs. Await show83() to
-        /// replace it. The callback must finish its own capture before returning.
+        /// The first card is visible when this callback runs. Each advance()
+        /// displays the next card. Shut down capture before returning.
         public typealias LiveCheck =
             @MainActor (
-                _ target: VoiceTarget, _ show83: @MainActor () async throws -> Void
+                _ target: VoiceTarget, _ advance: @MainActor () async throws -> Void
             ) async throws -> Void
 
         public typealias VoiceCheck = @MainActor (VoiceTarget) async throws -> Void
@@ -156,7 +172,8 @@ enum Field {
             }
 
             var cardIndex = 0
-            func showCard(_ name: String) async throws {
+            func showCard(_ card: FieldCard) async throws {
+                let name = card.rawValue
                 let center = CGPoint(x: 500, y: 500)
                 try requirePad([center], stage: "before card \(name)")
                 let request = "\(cardIndex)-\(name)"
@@ -254,16 +271,21 @@ enum Field {
                     defer { live.stop() }
                     for index in 0..<18 {
                         let blue = index.isMultiple(of: 2)
-                        try await showCard(blue ? "61" : "83")
+                        try await showCard(blue ? .initial : .spoken)
                         _ = try await nextFrame(blue ? "blue" : "red", card: true)
                     }
                     print("PASS  18 alternating cards in a continuous screen stream")
                     return
                 }
                 if let liveCheck {
-                    try await showCard("61")
-                    try await liveCheck(target) { try await showCard("83") }
-                    try await showCard("pad")
+                    var card = FieldCard.initial
+                    try await showCard(card)
+                    try await liveCheck(target) {
+                        guard let next = card.next else { throw FieldError("No more Live test cards.") }
+                        try await showCard(next)
+                        card = next
+                    }
+                    try await showCard(.controls)
                     deadline = ContinuousClock.now + .seconds(30)
                 }
                 try await checkLive()
