@@ -109,10 +109,19 @@ import Foundation
         comparisonID = comparison
         task = Task { [weak self] in
             guard let self else { return }
-            while !Task.isCancelled, let input = queued {
+            while !Task.isCancelled, var input = queued {
                 queued = nil
-                // A queued preview may reach the front during trailing silence.
-                if input.stage == .preview && !windows.canPreview { continue }
+                if input.stage == .preview {
+                    guard windows.canPreview, let latest else { continue }
+                    // A queued preview may already be stale. Keep its speech (including Stop)
+                    // and the original screen. Only a final can include the intervening view.
+                    if input.jpeg != latest {
+                        let first = input.earlier ?? input.jpeg
+                        input = LiveWindow(
+                            turn: input.turn, stage: .preview, pcm: input.pcm, jpeg: latest,
+                            earlier: first == latest ? nil : first)
+                    }
+                }
                 do {
                     let output = try await predict(input, history)
                     guard !Task.isCancelled else { break }
