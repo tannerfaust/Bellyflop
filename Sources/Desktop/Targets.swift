@@ -187,9 +187,15 @@ struct Focus {
         if let keyboardDisplay { try now.verifyKeyboardDisplay(keyboardDisplay) }
     }
 
+    /// A reviewed click belongs to one running application. Drags can cross apps.
+    static func validateOwner<App: Equatable>(for action: Action, expected: App, hit: App) throws {
+        if case .click = action, hit != expected { throw DesktopError.stale }
+    }
+
     /// Recheck a click or drop at its actual destination. Own windows are
     /// intentionally absent from the frame and must never receive these events.
-    static func validateDestination(_ point: CGPoint, on display: DisplaySpace) throws {
+    @discardableResult
+    static func validateDestination(_ point: CGPoint, on display: DisplaySpace) throws -> NSRunningApplication {
         let location = display.windowPoint(point)
         guard
             !(NSApp?.windows ?? []).contains(where: {
@@ -209,5 +215,6 @@ struct Focus {
             !AppTarget.protected(name: app.localizedName, bundleID: app.bundleIdentifier)
         else { throw DesktopError.protectedApp }
         if protectedField(target) { throw DesktopError.secure }
+        return app
     }
 }

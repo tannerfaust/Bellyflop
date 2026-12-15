@@ -345,7 +345,10 @@ public final class MacDesktop: Computer {
             guard try DisplaySpace.resolve(scene.displayID) == display else { throw DesktopError.display }
             try focus.validate(
                 scene, typing: typing, selectionMayChange: secondClick, keyboardDisplay: keyboardDisplay)
-            if let position { try Focus.validateDestination(position, on: display) }
+            if let position {
+                let owner = try Focus.validateDestination(position, on: display)
+                try Focus.validateOwner(for: action, expected: focus.app, hit: owner)
+            }
             try check()
         }
 
