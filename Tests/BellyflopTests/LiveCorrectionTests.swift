@@ -21,6 +21,7 @@ import Testing
     private var gates = [Int: CheckedContinuation<LiveResult, any Error>]()
     private var count = 0
     private var results = [(window: LiveWindow, result: LiveResult)]()
+    private var interruptions = 0
     private var working = false
     private lazy var stream: LocalStream = {
         let stream = LocalStream { [weak self] window, history in
@@ -34,6 +35,7 @@ import Testing
         }
         stream.onResult = { [weak self] in self?.results.append(($0, $1)) }
         stream.onError = { Issue.record("Unexpected error: \($0)") }
+        stream.onSpeech = { [weak self] in self?.interruptions += 1 }
         stream.onWorking = { [weak self] in self?.working = $0 }
         return stream
     }()
@@ -47,9 +49,13 @@ import Testing
 
     @discardableResult
     private func finish(_ call: Prediction, heard: String, answer: String) async throws -> Bool {
+        try await release(call, with: .success(LiveResult(heard: heard, action: .answer(answer))))
+    }
+
+    private func release(_ call: Prediction, with result: Result<LiveResult, any Error>) async throws -> Bool {
         let pending = gates.removeValue(forKey: call.id)
         let gate = try #require(pending)
-        gate.resume(returning: LiveResult(heard: heard, action: .answer(answer)))
+        gate.resume(with: result)
         return try await receive(returned.stream)
     }
 
@@ -64,11 +70,20 @@ import Testing
         for _ in 0..<count { stream.append(data, level: byte == 0 ? 0 : 1) }
     }
 
+    private func checkNextHistory(_ expected: [String]) async throws {
+        stream.type("What next?")
+        let followUp = try await next()
+        #expect(followUp.window.stage == .typed && followUp.window.text == "What next?")
+        #expect(followUp.history == expected)
+        try await finish(followUp, heard: followUp.window.text, answer: "Review the summary.")
+    }
+
     @Test func newerPreviewReplacesAnAnswerAboutAnOldFrame() async throws {
         defer { cleanUp() }
         stream.frame(first)
         packets(18)
         let old = try await next()
+        #expect(old.window.stage == .preview && old.window.jpeg == first)
         stream.frame(second)
         packets(25)
         try await finish(old, heard: "Which tab?", answer: "Accounts")
@@ -90,5 +105,119 @@ import Testing
         packets(25)
         try await finish(old, heard: "Stop listening.", answer: "")
         #expect(results.contains { LiveSession.stopPhrase($0.result.heard) })
+    }
+
+    @Test func pauseReplacesQueuedPreviewWithFinalOnTheLastSpokenFrame() async throws {
+        defer { cleanUp() }
+        stream.frame(first)
+        packets(18)
+        let preview = try await next()
+        stream.frame(second)
+        packets(25)
+        stream.frame(third)
+        packets(10, byte: 0)
+        try await finish(preview, heard: "Read", answer: "12")
+
+        let final = try await next()
+        #expect(interruptions == 1 && working)
+        #expect(results.isEmpty && final.history.isEmpty)
+        #expect(final.window.stage == .final && final.window.turn == preview.window.turn)
+        #expect(final.window.earlier == first && final.window.jpeg == third)
+        #expect(final.window.pcm.count == 53 * LiveWindows.packetSize)
+        try await finish(final, heard: "Read the total", answer: "83")
+        #expect(results.map(\.window.stage) == [.final])
+        #expect(results.first?.result.action == .answer("83"))
+        try await checkNextHistory(["User: Read the total", "Assistant: 83"])
+    }
+
+    @Test(arguments: [false, true])
+    func typedCorrectionCancelsAnInFlightFinalButKeepsPriorHistory(lateError: Bool) async throws {
+        defer { cleanUp() }
+        stream.frame(first)
+        stream.type("Which section?")
+        let seed = try await next()
+        try await finish(seed, heard: seed.window.text, answer: "Billing")
+        let prior = ["User: Which section?", "Assistant: Billing"]
+
+        packets(4)
+        stream.frame(second)
+        packets(10, byte: 0)
+        let stale = try await next()
+        #expect(stale.window.stage == .final && stale.history == prior)
+        stream.frame(third)
+        stream.type("Read the due date instead")
+        let correction = try await next()
+        #expect(correction.window.turn > stale.window.turn && correction.history == prior)
+        #expect(correction.window.stage == .typed && correction.window.jpeg == third)
+        #expect(correction.window.earlier == nil && correction.window.pcm.isEmpty)
+        let cancelled =
+            if lateError {
+                try await release(stale, with: .failure(FlightError.message("Stale prediction failed")))
+            } else {
+                try await finish(stale, heard: "Read the balance", answer: "45")
+            }
+        #expect(cancelled && working)
+        try await finish(correction, heard: correction.window.text, answer: "Friday")
+        #expect(results.map(\.window.turn) == [seed.window.turn, correction.window.turn])
+        try await checkNextHistory(prior + ["User: Read the due date instead", "Assistant: Friday"])
+    }
+
+    @Test func typingDropsQueuedSpeechAndNewSpeechSupersedesTyping() async throws {
+        defer { cleanUp() }
+        stream.frame(first)
+        packets(18)
+        let old = try await next()
+        stream.frame(second)
+        packets(2)
+        packets(10, byte: 0)
+        stream.type("Check the address")
+        let typed = try await next()
+        #expect(typed.window.stage == .typed && typed.window.jpeg == second)
+        let cancelledPreview = try await finish(old, heard: "Read the total", answer: "12")
+        #expect(cancelledPreview && working)
+
+        packets(4, byte: 9)
+        stream.frame(third)
+        packets(10, byte: 0)
+        let spoken = try await next()
+        #expect(spoken.window.stage == .final && spoken.window.turn > typed.window.turn)
+        #expect(spoken.window.earlier == second && spoken.window.jpeg == third)
+        let voice = Data(repeating: 9, count: 4 * LiveWindows.packetSize)
+        #expect(spoken.window.pcm == voice + Data(count: 10 * LiveWindows.packetSize))
+        #expect(spoken.history.isEmpty)
+        try await finish(spoken, heard: "Just the city", answer: "Exeter")
+        let cancelledType = try await finish(typed, heard: typed.window.text, answer: "High Street")
+        #expect(cancelledType && !working)
+        #expect(results.map(\.window.turn) == [spoken.window.turn])
+        try await checkNextHistory(["User: Just the city", "Assistant: Exeter"])
+    }
+
+    @Test func stopClearsContextEvenWhenTurnNumbersAreReused() async throws {
+        defer { cleanUp() }
+        stream.frame(first)
+        stream.type("Which invoice?")
+        let seed = try await next()
+        try await finish(seed, heard: seed.window.text, answer: "302")
+        stream.type("Read its total")
+        let old = try await next()
+        stream.stop()
+        stream.type("No new frame yet")
+        #expect(!working)
+
+        stream.frame(third)
+        stream.type("Which order?")
+        let fresh = try await next()
+        #expect(fresh.history.isEmpty && fresh.window.jpeg == third)
+        try await finish(fresh, heard: fresh.window.text, answer: "604")
+        stream.type("Read its status")
+        let status = try await next()
+        #expect(status.window.turn == old.window.turn)
+        let cancelled = try await finish(old, heard: old.window.text, answer: "49")
+        #expect(cancelled && working)
+        try await finish(status, heard: status.window.text, answer: "Shipped")
+        #expect(results.map(\.result.heard) == ["Which invoice?", "Which order?", "Read its status"])
+        try await checkNextHistory([
+            "User: Which order?", "Assistant: 604", "User: Read its status", "Assistant: Shipped",
+        ])
     }
 }
