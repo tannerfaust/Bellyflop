@@ -27,8 +27,20 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: swift --version && cmake --version
+      - name: Compile all tests
+        run: swift build --build-tests
       - name: Test
-        run: swift test
+        # The Intel VM can stall scheduling AppKit and media tests together.
+        # Keep full coverage and run the same suite in order on that host.
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: |
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            swift test --skip-build --no-parallel
+          else
+            swift test --skip-build
+          fi
       - name: Build signed app and verify bundle
         run: Scripts/package.sh
       - name: Check both executables and stage the archive

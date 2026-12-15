@@ -46,6 +46,8 @@ The 15 December 2026 run used an M2 Pro Mac with 16 GB, macOS 27.0.1, Xcode 27.2
 | Spoken edit | A live spoken instruction produced one typing proposal. The test approved only a matching request for the literal word `hello` in the pinned pad. The pad confirmed receipt. |
 | Silent observation | Guide started muted. It identified the change to 83 on the real display without a typed or spoken question. |
 | Live voice and display | The pad changed from 61 to 83 during speech. The app returned an update before the voice stopped, then answered 83. A typed question while muted, microphone resume and double Escape were checked. |
+| Installed app | Separately verified a locally development-signed installation with all three grants active. The bar displayed 83 during the spoken question and after it finished. For the spoken edit, the field was empty before **Allow once** and contained `hello` afterward. Muting and double Escape worked. |
+| Repeatability | On a separate acoustic run the answer was blue but one expected transcript match failed. A spoken edit also failed to produce its exact proposal in one run. The checks refused unexpected input and stopped on focus changes. Keep the room quiet and inspect every review. |
 | Hosted transport | A local WebSocket fixture exercised the Gemini Live protocol, including interleaved microphone packets and JPEGs, transcripts, audio, tool results, cancellation and failure. No billable Google session was used. |
 
 The hardware runner uses production capture, inference, review and input code with temporary preferences. The runner and the installed app have independent macOS permission identities. A pass in one does not establish grants in the other. Check **Access** in the installed copy.

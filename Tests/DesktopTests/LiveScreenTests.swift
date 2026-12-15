@@ -339,7 +339,8 @@ extension LiveScreenTests {
 }
 
 extension LiveScreenTests {
-    @Test(arguments: [true, false], [982, 945, 1010, 850])
+    // Limit the simultaneous footprint of software and hardware renderers on hosted Macs.
+    @Test(.serialized, arguments: [true, false], [982, 945, 1010, 850])
     func comparesBothProductionEncodersOnANonIntegerDisplayScale(software: Bool, screenHeight: Int) async throws
     {
         let task = FrameCache(softwareRenderer: software)

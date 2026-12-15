@@ -100,34 +100,42 @@ import Testing
         #expect(silent.action == nil)
     }
 
-    @Test func redirectAndStopDiscardStaleWorkEvenIfProviderIgnoresCancellation() async {
+    private func eventually(_ ready: () -> Bool) async throws {
+        let limit = ContinuousClock.now + .seconds(3)
+        while !ready(), ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(2)) }
+        try #require(ready())
+    }
+
+    @Test func redirectAndStopDiscardStaleWorkEvenIfProviderIgnoresCancellation() async throws {
         var continuations = [CheckedContinuation<Void, Never>]()
         var results = [String]()
         let stream = LocalStream { request, _ in
             await withCheckedContinuation { continuations.append($0) }
             return LiveResult(heard: request.text, action: .answer(request.text))
         }
+        defer {
+            stream.stop()
+            for continuation in continuations { continuation.resume() }
+        }
         stream.onResult = { _, r in results.append(r.heard) }
         stream.frame(blue)
         stream.type("one")
-        while continuations.isEmpty { await Task.yield() }
+        try await eventually { continuations.count == 1 }
         stream.type("two")
-        for _ in 0..<200 where continuations.count < 2 { await Task.yield() }
-        #expect(continuations.count == 2)
-        continuations.first?.resume()
-        if continuations.count == 2 { continuations[1].resume() }
-        for _ in 0..<200 where results.isEmpty { await Task.yield() }
+        try await eventually { continuations.count == 2 }
+        continuations.removeFirst().resume()
+        continuations.removeFirst().resume()
+        try await eventually { !results.isEmpty }
         #expect(results == ["two"])
-        continuations.removeAll()
         stream.type("three")
-        while continuations.isEmpty { await Task.yield() }
+        try await eventually { continuations.count == 1 }
         stream.stop()
-        continuations[0].resume()
+        continuations.removeFirst().resume()
         await Task.yield()
         #expect(results == ["two"])
     }
 
-    @Test func silentGuideRequiresAChangeAndRateLimitsIt() async {
+    @Test func silentGuideRequiresAChangeAndRateLimitsIt() async throws {
         var changes = [LiveWindow]()
         let stream = LocalStream { window, _ in
             changes.append(window)
@@ -140,7 +148,7 @@ import Testing
         #expect(changes.isEmpty)
         stream.frame(red)
         stream.noticeChanges(at: start + .seconds(7))
-        for _ in 0..<200 where changes.isEmpty { await Task.yield() }
+        try await eventually { !changes.isEmpty }
         #expect(changes.count == 1)
         #expect(changes.first?.earlier == blue && changes.first?.jpeg == red)
         #expect(changes.first?.stage == .change)
