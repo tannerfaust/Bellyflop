@@ -183,6 +183,37 @@ public enum Policy {
         halfwayAcknowledged = false
     }
 
+    private static let guideOnly = FlightError.message(
+        "Guide mode only shows you where. Choose Review or Assist to control apps.")
+
+    private func checkBudget(_ settings: Settings) throws {
+        guard calls < settings.maxCalls else {
+            throw FlightError.message("Session request limit reached. Start a new session to continue.")
+        }
+    }
+
+    // Reject impossible controls before pinning a field or reading a screen.
+    // perform still validates every resolved step against the current scene.
+    private func preflight(_ command: Command, settings: Settings) throws {
+        switch command {
+        case .act(let action) where action.controlsMac:
+            try action.validate()
+        case .find(let query):
+            guard settings.maxSteps >= 2 else {
+                throw FlightError.message("Find needs two steps. Increase the step limit in Controls.")
+            }
+            try Action.type(query).validate()
+            if settings.mode != .guide, settings.classifier, settings.maxCalls < calls + 2 {
+                throw FlightError.message(
+                    "Find needs two classifier requests. Start a new session to continue.")
+            }
+        case .locate(_, nil): break  // A label click, never a drawing.
+        default: return
+        }
+        guard settings.mode != .guide else { throw Self.guideOnly }
+        if settings.classifier { try checkBudget(settings) }
+    }
+
     public func submit(
         _ input: String, settings: Settings, earlier: EarlierLabels? = nil, expectedTarget: VoiceTarget? = nil
     ) {
@@ -205,6 +236,7 @@ public enum Policy {
         // can run after the user has already moved to a different app.
         let target: VoiceTarget?
         do {
+            try preflight(command, settings: settings)
             let pinned =
                 command.needsKeyboardTarget && settings.mode != .guide
                 ? try computer.pinKeyboardTarget() : nil
@@ -334,9 +366,7 @@ public enum Policy {
 
     private func authorize(_ settings: Settings, for purpose: Purpose = .planning) async throws {
         try Task.checkCancellation()
-        guard calls < settings.maxCalls else {
-            throw FlightError.message("Session request limit reached. Start a new session to continue.")
-        }
+        try checkBudget(settings)
         switch (purpose, settings.classifierSharing) {
         case (.liveCheck, _):
             if let destination = settings.classifierHost {
@@ -425,14 +455,6 @@ public enum Policy {
             if case .type = a { return "Typed the requested text." }
             return a.summary
         case .find(let query):
-            guard settings.maxSteps >= 2 else {
-                throw FlightError.message("Find needs two steps. Increase the step limit in Controls.")
-            }
-            try Action.type(query).validate()
-            if settings.mode != .guide, settings.classifier, settings.maxCalls < calls + 2 {
-                throw FlightError.message(
-                    "Find needs two classifier requests. Start a new session to continue.")
-            }
             let origin = try await directScene()
             try await perform(.key("cmd+f"), goal, origin, settings, direct: true)
             phase = .running("Looking for the Find field…")
@@ -644,10 +666,7 @@ public enum Policy {
         try Task.checkCancellation()
         try action.validate()
         var decision = Policy.decision(action, mode: settings.mode, direct: direct)
-        if decision == .block {
-            throw FlightError.message(
-                "Guide mode only shows you where. Choose Review or Assist to control apps.")
-        }
+        if decision == .block { throw Self.guideOnly }
         if case .type = action { try computer.checkTypingTarget(on: frame) }
         if action.controlsMac && settings.classifier {
             let review = Planner.classification(

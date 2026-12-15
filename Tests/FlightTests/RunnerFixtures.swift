@@ -35,7 +35,11 @@ final class TestComputer: Computer {
             text: ocr ? labels : "", secure: secure)
     }
 
-    func pinKeyboardTarget() throws -> VoiceTarget? { VoiceTarget(pid: pid, displayID: displayID) }
+    var pins = 0
+    func pinKeyboardTarget() throws -> VoiceTarget? {
+        pins += 1
+        return VoiceTarget(pid: pid, displayID: displayID)
+    }
     var noField = false
     var findField: Observation?
     var findUnchanged = false
