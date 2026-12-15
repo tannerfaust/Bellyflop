@@ -123,6 +123,21 @@ public enum Command: Equatable, Sendable {
         return trimmed.lowercased().hasPrefix("please ") ? String(trimmed.dropFirst(7)).trimmed : trimmed
     }
 
+    private static let stops: Set<String> = [
+        "stop", "stop now", "stop please", "stop, please", "stop listening", "cancel",
+        "bellyflop stop", "стоп", "остановись",
+    ]
+
+    /// Live may cancel from a transcript, but must never dispatch a bar command from it.
+    public static func isStopPhrase(_ input: String) -> Bool {
+        let text = instruction(input).folded
+        if stops.contains(text) { return true }
+        for prefix in ["can you ", "could you ", "would you "] where text.hasPrefix(prefix) {
+            return stops.contains(instruction(String(text.dropFirst(prefix.count))))
+        }
+        return false
+    }
+
     public static func parse(_ input: String) -> Command {
         var raw = instruction(input)
         // A question mark belongs to the request only for a polite wrapper.
@@ -132,18 +147,15 @@ public enum Command: Equatable, Sendable {
         }) {
             var request = instruction(String(raw.dropFirst(prefix.count)))
             if request.last == "?" { request.removeLast() }
-            if ["stop", "stop now", "stop please", "stop listening"].contains(request.folded) { return .stop }
-            if ["open ", "launch ", "type ", "type: ", "search ", "scroll "].contains(where: {
+            if stops.contains(request.folded) { return .stop }
+            if ["open ", "launch ", "type ", "type:", "search ", "scroll "].contains(where: {
                 request.lowercased().hasPrefix($0)
             }) {
                 raw = request.trimmed
             }
         }
         let s = raw.folded
-        if ["stop", "stop now", "stop please", "stop listening", "cancel", "bellyflop stop", "стоп"].contains(s)
-        {
-            return .stop
-        }
+        if stops.contains(s) { return .stop }
         if ["clear", "clear marks", "clear drawings", "clear annotations", "clear the screen", "clear notes"]
             .contains(s)
         {
@@ -156,7 +168,7 @@ public enum Command: Equatable, Sendable {
         if s == "scroll down" || s == "scroll up" {
             return .act(.scroll(s == "scroll down" ? 540 : -540, at: nil))
         }
-        if s.contains(" then "), !s.hasPrefix("type "), !s.hasPrefix("type: "), !s.hasPrefix("note ") {
+        if s.contains(" then "), !s.hasPrefix("type "), !s.hasPrefix("type:"), !s.hasPrefix("note ") {
             return .model
         }
         for (prefix, kind) in [
@@ -188,7 +200,7 @@ public enum Command: Equatable, Sendable {
         if let t = tail("watch until ") ?? tail("tell me when ") { return .watchUntil(t) }
         if let t = tail("watch for ") { return .watch(t) }
         if let t = tail("click ") { return .locate(t, nil) }
-        if let t = tail("type ") ?? tail("type: ") { return .act(.type(t)) }
+        if let t = tail("type ") ?? tail("type:") { return .act(.type(t)) }
         if let t = tail("press ") {
             let key = t.folded.replacingOccurrences(of: "command", with: "cmd")
                 .replacingOccurrences(of: " ", with: "+")

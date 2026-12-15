@@ -3,7 +3,7 @@ import Foundation
 /// Two-operand arithmetic stays on device and never opens an interpreter.
 enum Arithmetic {
     static func answer(_ text: String) -> String? {
-        guard text.utf8.count <= 128 else { return nil }
+        guard text.utf8.count <= 128, text.utf8.contains(where: { (48...57).contains($0) }) else { return nil }
         let input = text.lowercased().trimmingCharacters(
             in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "?")))
         let pattern =

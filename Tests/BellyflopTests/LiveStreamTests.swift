@@ -286,6 +286,9 @@ import Testing
         app.escape()
         #expect(!app.confirmingLive && app.live == nil)
         #expect(LiveSession.stopPhrase("Stop listening!"))
+        #expect(LiveSession.stopPhrase("Stop now!"))
+        #expect(LiveSession.stopPhrase("Could you stop?"))
+        #expect(!LiveSession.stopPhrase("Type:Stop"))
         #expect(!LiveSession.stopPhrase("Where is stop?"))
     }
 

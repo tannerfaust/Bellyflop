@@ -55,11 +55,43 @@ extension CommandSuggestionTests {
     }
 
     @Test func stopRequestsNeverNeedAPlanner() {
-        for phrase in ["Could you stop?", "Stop listening.", "Can you please stop?", "Stop please!"] {
+        for phrase in [
+            "Could you stop?", "Stop listening.", "Can you please stop?", "Stop please!", "Stop, please.",
+        ] {
             #expect(Command.parse(phrase) == .stop)
             #expect(Command.suggestion(for: phrase) == nil)
         }
         #expect(Command.parse("Type Stop please!") == .act(.type("Stop please!")))
         #expect(Command.parse("Should I stop?") == .model)
+        #expect(Command.parse("Type:Stop!") == .act(.type("Stop!")))
+        #expect(Command.parse("Type:Hello then goodbye") == .act(.type("Hello then goodbye")))
+        #expect(Command.parse("Can you type:Hi?") == .act(.type("Hi")))
+    }
+}
+
+extension CommandSuggestionTests {
+    @Test func argumentSpansAreCopiedExactly() {
+        for (query, expected) in [
+            ("Find Q4  Plan on this page", "Search for Q4  Plan"),
+            ("Point at the Café  Nord button", "Point to Café  Nord"),
+            ("Where is New Tab?", "Point to New Tab"),
+            ("Where is the Next Tab?", "Point to Next Tab"),
+            ("Where is Page Setup?", "Point to Page Setup"),
+            ("Where is the Export PDF control?", "Point to Export PDF"),
+            ("Bring Safari up", "Open Safari"),
+            ("Start up the Safari app", "Open Safari"),
+            ("Move up slightly", "Scroll up"),
+            ("Go down a bit on this page", "Scroll down"),
+            ("Where’s Save?", "Point to Save"),
+            ("Read everything on my screen", "Read screen"),
+        ] {
+            #expect(Command.suggestion(for: query) == expected, "\(query)")
+        }
+        for misleading in [
+            "bring up Safari\u{200B}", "bring\u{200D} up Safari", "Find Q4\tPlan on this page",
+            "Bring Safari up and type Hello", "Scroll down a line", "Go down a folder", "Where is my laptop?",
+        ] {
+            #expect(Command.suggestion(for: misleading) == nil)
+        }
     }
 }

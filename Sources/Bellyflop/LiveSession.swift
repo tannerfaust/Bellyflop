@@ -5,6 +5,7 @@ import Providers
 import Voice
 
 import enum Flight.Action
+import enum Flight.Command
 import enum Flight.FlightError
 import enum Flight.Planner
 import struct Flight.VoiceTarget
@@ -472,8 +473,9 @@ import struct Flight.VoiceTarget
     }
 
     nonisolated static func stopPhrase(_ text: String) -> Bool {
-        ["stop", "stop listening", "stop live", "стоп", "остановись"].contains(
-            text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)))
+        let phrase = text.lowercased().trimmingCharacters(
+            in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        return phrase == "stop live" || Command.isStopPhrase(phrase)
     }
 
     private func propose(_ action: Action, id: String, heard: String, jpeg: Data) {
