@@ -307,7 +307,8 @@ enum BarShortcut: Equatable {
             ? "waveform.circle.fill"
             : state.listening ? "waveform" : active ? "stop.circle.fill" : "water.waves"
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Bellyflop")
-        button.toolTip = "Bellyflop  \(state.preferences.shortcut.rawValue) · Right-click for settings"
+        let shortcut = state.registeredShortcut.map { "  " + $0 } ?? " · Click to open"
+        button.toolTip = "Bellyflop" + shortcut + " · Right-click for settings"
     }
 
     func showSettings(_ page: Page) {

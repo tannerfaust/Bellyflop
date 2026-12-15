@@ -17,6 +17,10 @@ import Testing
             observations += 1
             return Observation(app: "Pad", pid: 43, displayID: 1)
         }
+        func observeFindField(after scene: Observation) async throws -> Observation {
+            try #require(steps.last == .key("cmd+f"))
+            return scene
+        }
         func perform(_ action: Action, on scene: Observation, pace: Pace) async throws {
             steps.append(action)
         }
@@ -61,6 +65,7 @@ import Testing
         }
         #expect(BarShortcut.resolve(UInt16(kVK_Tab), nil, []) == nil)
         #expect(BarShortcut.resolve(UInt16(kVK_Tab), nil, [.shift]) == nil)
+        #expect(BarShortcut.resolve(UInt16(kVK_Space), " ", []) == nil)
     }
 
     @Test func returnSendsOriginalWhileOfferIsVisible() async throws {
@@ -334,15 +339,115 @@ import Testing
     @Test func knownMissingSetupStillPermitsBuiltIns() async throws {
         app.installed = false
         let edit = try await offer()
-        #expect(app.draftHint?.text == "Return needs AI setup.")
+        #expect(app.draftHint?.text == "Choose Edit, then Return. The original needs AI.")
         app.applyEdit(edit)
-        #expect(app.draftHint?.recovery == nil)
+        #expect(app.draft == "Scroll down" && app.draftHint?.recovery == nil)
+        #expect(pad.steps.isEmpty && pad.requests.isEmpty)
         app.submitDraft()
         guard case .done = try await next() else {
             Issue.record("Expected direct scroll")
             return
         }
         #expect(pad.steps == [.scroll(540, at: nil)] && pad.requests.isEmpty)
+    }
+
+    @Test func failedShortcutOffersClickFallbackAndKeepsTheEdit() async {
+        app.hotkeyIssue = "Unavailable"
+        app.prepare(.type)
+        #expect(app.registeredShortcut == nil && app.draft == "Type ")
+        #expect(app.draftHint?.text.contains("click") == true)
+        #expect(app.draftHint?.text.contains(app.preferences.shortcut.rawValue) == false)
+        app.editDraft("Type Hello")
+        await app.previewTask?.value
+        #expect(app.draftHint?.text.contains("click") == true)
+        app.preferences.shortcut = .optionB
+        app.hotkeyIssue = ""
+        #expect(app.registeredShortcut == "⌥ B" && app.draft == "Type Hello")
+        #expect(pad.requests.isEmpty && pad.steps.isEmpty)
+    }
+
+    @Test func findNamesOnlyTheTwoMatchingActionsAndRequiresSeparateApproval() async throws {
+        app.editDraft("Search for Coral")
+        app.submitDraft()
+        guard case .approval(let first) = try await next() else {
+            Issue.record("Expected Find shortcut review")
+            return
+        }
+        let shortcut = try #require(app.findReview)
+        #expect(shortcut.button == "Allow Find shortcut" && shortcut.id == first.id)
+        #expect(shortcut.position == "Find · 1 of 2" && pad.steps.isEmpty)
+        app.runner.approve(first)
+        guard case .approval(let second) = try await next() else {
+            Issue.record("Expected query review")
+            return
+        }
+        let typing = try #require(app.findReview)
+        #expect(typing.button == "Allow typing in Find" && typing.id == second.id)
+        #expect(typing.position == "Find · 2 of 2" && !typing.announcement.contains("Coral"))
+        #expect(typing.id != shortcut.id && app.findReview?.id == typing.id)
+        app.runner.approve(first)
+        #expect(pad.steps == [.key("cmd+f")] && app.findReview?.id == second.id)
+        app.runner.approve(second)
+        _ = try await next()
+        #expect(pad.steps == [.key("cmd+f"), .type("Coral")] && app.findReview == nil)
+    }
+
+    @Test func unrelatedPromptsKeepTheirOwnButton() {
+        app.lastRequest = "Search for Coral"
+        let detail = Action.type("Coral").summary
+        for kind in [Approval.Kind.sharing, .budget] {
+            app.phase = .approval(Approval("Consent", detail, kind: kind))
+            #expect(app.findReview == nil)
+        }
+        app.phase = .approval(Approval("Review", Action.type("Other").summary))
+        #expect(app.findReview == nil)
+        app.phase = .approval(Approval("Review", detail))
+        app.preferences.mode = .assist
+        #expect(app.findReview?.step == .text)
+        app.live = LiveSession.sample()
+        #expect(app.findReview == nil)
+        app.live = nil
+        app.lastRequest = "Type Coral"
+        #expect(app.findReview == nil)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"))
+    func offscreenFindButtonsNameAndApproveOnlyTheirOwnStep() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 508, height: 215),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = NSHostingView(rootView: PanelView(app: app).environment(\.accessibilityEnabled, true))
+        view.sizingOptions = []
+        window.contentView = view
+        app.editDraft("Search for Coral")
+        app.submitDraft()
+        for (index, name) in ["Allow Find shortcut", "Allow typing in Find"].enumerated() {
+            guard case .approval = try await next() else {
+                Issue.record("Missing Find review")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(150))
+            view.layoutSubtreeIfNeeded()
+            try #require(!window.isVisible && !window.isKeyWindow)
+            // SwiftUI's in-process accessibility nodes expose the AppKit
+            // selectors without declaring NSAccessibilityProtocol conformance.
+            let buttons = (view.accessibilityChildren() ?? []).map { $0 as AnyObject }
+                .filter { $0.accessibilityRole?() == .button }
+            let names = buttons.compactMap { $0.accessibilityTitle?() ?? $0.accessibilityLabel?() }
+            #expect(names.contains("Cancel") && names.filter { $0.hasPrefix("Allow") } == [name])
+            let button = try #require(
+                buttons.first { ($0.accessibilityTitle?() ?? $0.accessibilityLabel?()) == name })
+            #expect(pad.steps.count == index)
+            try #require(button.accessibilityPerformPress?() == true)
+        }
+        guard case .done = try await next() else {
+            Issue.record("Find did not finish")
+            return
+        }
+        #expect(pad.steps == [.key("cmd+f"), .type("Coral")] && pad.requests.isEmpty)
     }
 
     @Test func returningFromSettingsRestoresOnlyTheRoute() async {
