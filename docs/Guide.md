@@ -56,6 +56,8 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 | `Watch for Ready` | Look for a whole label locally for up to 30 seconds. “Not ready” won’t match. |
 | `Watch until the download finishes` | Ask a model to check the condition. After a wait, identical text and image inputs cost no extra model call. Every observation counts toward the step limit. |
 | `Click Search` | Find a unique exact match and wait for approval. |
+| `Where is the “Reading List” button?` | Point to one complete line matching the quoted text. |
+| `Click the “Save As” menu item` | Review a click on the matching line. Quoted text must match spacing, case and punctuation. A missing or duplicate line stops the request. |
 | `Scroll down` | Scroll at the pointer, or near the center if the pointer is over the bar. |
 | `Find: Terms and conditions` | Use the entire phrase as search text. Words such as “and” and “then” stay in the query. |
 | `Search for Coral` | Open Find in this app and propose typing `Coral` in the new search field. |

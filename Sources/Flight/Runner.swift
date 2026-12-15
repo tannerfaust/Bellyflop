@@ -684,12 +684,17 @@ public enum Policy {
         }
         let deadline = ContinuousClock.now + .seconds(30)
         var scope = WatchScope()
+        let literal = watch ? nil : Command.quotedTitle(query)
+        let title = literal ?? query
         repeat {
             let frame = try await scene(.text)
             if watch { try scope.check(frame) }
-            let matches = LabelMap(frame.text).matches(query, exact: watch || kind == nil)
+            let labels = LabelMap(frame.text)
+            let matches =
+                literal.map { text in labels.entries.filter { $0.text == text } }
+                ?? labels.matches(query, exact: watch || kind == nil)
             if matches.count > 1 {
-                throw FlightError.message("Several matches for “\(query)”. Give me a more specific label.")
+                throw FlightError.message("Several matches for “\(title)”. Give me a more specific label.")
             }
             if let match = matches.first {
                 let p = match.center
@@ -711,13 +716,13 @@ public enum Policy {
                 return kind == nil ? "Clicked “\(match.text)”." : "Found “\(match.text)”."
             }
             if !watch {
-                if kind != nil { return nil }
+                if kind != nil && literal == nil { return nil }
                 break
             }
             phase = .running("Watching for “\(query)”…")
             try await Task.sleep(for: .milliseconds(450))
         } while .now < deadline
-        throw FlightError.message("Couldn’t find “\(query)” on this display.")
+        throw FlightError.message("Couldn’t find “\(title)” on this display.")
     }
     private func perform(
         _ action: Action, _ goal: String, _ frame: Observation, _ settings: Settings, direct: Bool,

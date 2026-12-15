@@ -204,10 +204,8 @@ public enum Command: Equatable, Sendable {
         }
         // A single quoted title bypasses aliases and grammar, never the
         // exact installed-app lookup. Reject nested or unmatched quotes.
-        if let start = name.first, start == "\"" || start == "“" {
-            guard name.count > 2, name.last == (start == "\"" ? "\"" : "”") else { return nil }
-            let title = String(name.dropFirst().dropLast())
-            guard title == title.trimmed, !title.contains(where: { ".\"“”".contains($0) }),
+        if let title = quotedTitle(name) {
+            guard !title.contains("."),
                 (try? Action.open(title).validate()) != nil
             else { return nil }
             return title
@@ -288,6 +286,7 @@ public enum Command: Equatable, Sendable {
             var request = instruction(String(raw.dropFirst(prefix.count)))
             if request.last == "?" { request.removeLast() }
             if stops.contains(request.folded) { return .stop }
+            if let location = quotedLocation(request) { return location }
             if ["open ", "launch ", "type ", "type:", "search ", "scroll ", "press ", "hit "].contains(where: {
                 request.lowercased().hasPrefix($0)
             }) {
@@ -325,6 +324,7 @@ public enum Command: Equatable, Sendable {
         if let t = tail("open ") ?? tail("launch "), let name = launchName(t) {
             return .act(.open(name))
         }
+        if let location = quotedLocation(raw) { return location }
         if s.contains(" then "), !s.hasPrefix("type "), !s.hasPrefix("type:"), !s.hasPrefix("note ") {
             return .model
         }

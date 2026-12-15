@@ -327,7 +327,9 @@ private enum Intent: Sendable {
         return nil
     }
 
-    private static let captionWords: Set<String> = ["says", "labeled", "labelled", "named", "called", "reading"]
+    private static let captionWords: Set<String> = [
+        "says", "labeled", "labelled", "named", "called", "reading",
+    ]
     private static let descriptors: Set<String> = [
         "button", "menu", "tab", "field", "link", "control", "arrow",
     ]
