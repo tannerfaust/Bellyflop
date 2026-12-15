@@ -692,9 +692,12 @@ public enum Policy {
             let frame = try await scene(.text)
             if watch { try scope.check(frame) }
             let labels = LabelMap(frame.text)
-            let matches =
+            var matches =
                 literal.map { text in labels.entries.filter { $0.text == text } }
                 ?? labels.matches(query, exact: watch || kind == nil)
+            if matches.isEmpty, kind == .pointer, literal == nil {
+                matches = labels.guideCaptions(for: query, in: goal)
+            }
             if matches.count > 1 {
                 throw FlightError.message("Several matches for “\(title)”. Give me a more specific label.")
             }

@@ -52,6 +52,28 @@ extension Command {
     }
 }
 
+extension LabelMap {
+    /// After a full lookup misses, “show me where the Cedar mode tab is”
+    /// can refer to Cedar mode, The Cedar mode, or Cedar mode tab. Require
+    /// one complete visible caption, without a second capture or a model.
+    func guideCaptions(for query: String, in goal: String) -> [Entry] {
+        guard Command.instruction(goal).lowercased().hasPrefix("show me where "),
+            query.lowercased().hasPrefix("the "),
+            let draft = Command.suggestion(for: "Where is " + query + "?"),
+            case .locate(let title, .pointer) = Command.parse(draft)
+        else { return [] }
+        let subject = String(query.dropFirst(4)).trimmed
+        // Never remove a qualifier or a second task. Only a single
+        // recognized role may follow the exact title in the user's words.
+        guard subject == title || Intent.descriptors.contains(where: { subject == title + " " + $0 })
+        else { return [] }
+        let captions = [title, subject, "the " + title]
+        return entries.filter { row in
+            captions.contains { $0.caseInsensitiveCompare(row.text) == .orderedSame }
+        }
+    }
+}
+
 /// Match the entire request after replacing a verified span with a typed slot.
 /// A known app or a direction by itself is never enough to suggest an action.
 private enum Intent: Sendable {
@@ -330,7 +352,7 @@ private enum Intent: Sendable {
     private static let captionWords: Set<String> = [
         "says", "labeled", "labelled", "named", "called", "reading",
     ]
-    private static let descriptors: Set<String> = [
+    static let descriptors: Set<String> = [
         "button", "menu", "tab", "field", "link", "control", "arrow",
     ]
 
