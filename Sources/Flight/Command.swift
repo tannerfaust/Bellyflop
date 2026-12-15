@@ -214,13 +214,23 @@ public enum Command: Equatable, Sendable {
                     " until ",
                 ].contains(where: phrase.contains)
             else { return .model }
-            var name = t.trimmingCharacters(in: CharacterSet(charactersIn: ".?!"))
+            var name = t
+            if let last = name.last, ".?!".contains(last) { name.removeLast() }
             for suffix in [", please", " please", " on my computer", " on my mac"] {
                 if name.lowercased().hasSuffix(suffix) { name = String(name.dropLast(suffix.count)).trimmed }
             }
-            if name.lowercased().hasPrefix("the ") { name = String(name.dropFirst(4)).trimmed }
-            if ["safari browser", "safari app", "apple safari"].contains(name.lowercased()) {
+            // A direct launch can proceed without a review. "The" can be part
+            // of an exact title, so only expand established system aliases.
+            switch name.lowercased() {
+            case "safari browser", "safari app", "apple safari", "the safari browser", "the safari app":
                 name = "Safari"
+            case "the calculator", "the notes":
+                if name.hasPrefix("the "),
+                    phrase.hasSuffix(" on my computer") || phrase.hasSuffix(" on my mac")
+                {
+                    name = String(name.dropFirst(4))
+                }
+            default: break
             }
             if !name.isEmpty, !name.contains("."), !name.contains("/"), !name.contains(","), !name.contains(":")
             {
@@ -316,21 +326,32 @@ public struct LabelMap: Sendable {
         }
 
         let q = guideText(folded)
-        var full: [Entry] = []
+        var titles: [Entry] = []
+        var hasFull = false
         var partial: [Entry] = []
         for entry in entries {
             let raw = entry.text.folded
             let label = guideText(raw)
             if label == q {
-                full.append(entry)
-            } else if full.isEmpty,
+                hasFull = true
+                titles.append(entry)
+                continue
+            }
+            // A menu item like Save ⌘S competes with a plain Save heading.
+            // A shortcut can block a match, never promote a partial result.
+            if label.hasPrefix(q), label.contains("⌘"), Self.controlTitles.contains(q),
+                label.dropFirst(q.count).wholeMatch(of: /(?:…|\.{3})?\h+[⌃⌥⇧]{0,3}⌘\h?[\p{L}\p{N},]/) != nil
+            {
+                titles.append(entry)
+            }
+            if !hasFull,
                 contains(raw, folded, ending: .prefix)
                     || ((raw != label || folded != q) && contains(label, q, ending: .phrase))
             {
                 partial.append(entry)
             }
         }
-        if !full.isEmpty { return full }
+        if hasFull { return titles }
         // Refuse a lone misleading completion like Tab → Table. Removing
         // candidates from an ambiguous list could select the wrong row.
         if partial.count == 1, let only = partial.first,
