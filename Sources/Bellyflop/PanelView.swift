@@ -43,7 +43,7 @@ struct PanelView: View {
                             canSubmit ? Color.ink : .white.opacity(0.5)
                         )
                         .frame(width: 30, height: 30).background(
-                            canSubmit ? .sky : .white.opacity(0.12), in: Circle())
+                            canSubmit ? Color.sky : Color.white.opacity(0.12), in: Circle())
                     }.buttonStyle(.plain).disabled(!canSubmit).accessibilityLabel("Send")
                 }
             }
@@ -107,7 +107,7 @@ struct PanelView: View {
             .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.76))
             .padding(.leading, 18).padding(.trailing, 11).padding(.vertical, 5)
         }
-        .foregroundStyle(.white).tint(.sky).frame(width: 508).fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(.white).tint(Color.sky).frame(width: 508).fixedSize(horizontal: false, vertical: true)
         .background(
             LinearGradient(
                 colors: [Color(red: 0.13, green: 0.15, blue: 0.225), Color.ink], startPoint: .top,

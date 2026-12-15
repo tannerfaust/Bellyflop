@@ -18,9 +18,11 @@ if [[ ! -f $archive ]]; then
 fi
 echo "$sha256  $archive" | shasum -a 256 -c -
 if [[ ! -d $src ]]; then tar xzf "$archive" -C .build; fi
+# CMake passes these flags through the build tool's shell.
+printf -v prefix_map '%q' "-ffile-prefix-map=$PWD=."
 cmake -S "$src" -B .build/whisper -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
     -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
     -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF \
     -DWHISPER_BUILD_IS_DEV=OFF -DWHISPER_CURL=OFF \
-    "-DCMAKE_C_FLAGS=-ffile-prefix-map=$PWD=." "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=$PWD=."
+    "-DCMAKE_C_FLAGS=$prefix_map" "-DCMAKE_CXX_FLAGS=$prefix_map"
 cmake --build .build/whisper --target whisper-cli --parallel 4
