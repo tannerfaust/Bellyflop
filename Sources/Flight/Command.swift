@@ -197,10 +197,24 @@ public struct LabelMap: Sendable {
     }
     public func matches(_ query: String, exact: Bool) -> [Entry] {
         let q = query.folded
-        guard !q.isEmpty else { return [] }
+        guard let first = q.unicodeScalars.first else { return [] }
         let found = entries.filter { $0.text.folded == q }
         if exact || !found.isEmpty { return found }
-        return entries.filter { $0.text.folded.contains(q) }
+        // Allow prefixes for guidance without matching File inside Profile.
+        // Symbols such as + are searchable even when Foundation skips them as words.
+        let startsWord = CharacterSet.letters.contains(first) || CharacterSet.decimalDigits.contains(first)
+        return entries.filter {
+            let label = $0.text.folded
+            guard label.contains(q) else { return false }
+            if !startsWord || label.hasPrefix(q) { return true }
+            var matched = false
+            label.enumerateSubstrings(in: label.startIndex..., options: [.byWords, .substringNotRequired]) {
+                _, word, _, stop in
+                matched = label[word.lowerBound...].hasPrefix(q)
+                stop = matched
+            }
+            return matched
+        }
     }
     func nearest(_ p: Point) -> String {
         func distance(_ entry: Entry) -> Int {
