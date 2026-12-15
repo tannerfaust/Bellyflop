@@ -16,7 +16,7 @@ struct PracticeSessionTests {
                 return Reply(#"{"action":"answer","text":"Done"}"#)
             }
             if request.prompt.contains("Selected Coral\n") {
-                return Reply(#"{"action":"click","x":500,"y":805}"#)
+                return Reply(#"{"action":"click","x":550,"y":805}"#)
             }
             return Reply(#"{"action":"click","x":500,"y":435}"#)
         }
@@ -29,6 +29,23 @@ struct PracticeSessionTests {
             throw FlightError.message("Expected review, got \(phase)")
         }
         throw FlightError.message("Practice ended before review")
+    }
+
+    @Test func approvalDistinguishesTwoPortsOnTheSameHost() async throws {
+        let drill = Practice()
+        defer { drill.reset() }
+        var config = Preferences()
+        config.planner = Route(.compatible)
+        config.classifier = Route(.compatible)
+        config.planner.url = "https://models.example.invalid:443/v1"
+        config.classifier.url = "https://models.example.invalid:8443/v1"
+        config.useClassifier = true
+        drill.begin(reasoner: PaletteModel(), config: config, vision: false)
+        _ = try await nextDecision(drill)
+        #expect(drill.status.contains("Planner at models.example.invalid receives"))
+        #expect(drill.status.contains("Classifier at models.example.invalid:8443 receives"))
+        config.classifier.url = "https://user:secret@example.invalid:8443/v1"
+        #expect(config.classifier.host == "Invalid address")
     }
 
     @Test func bothRecipientsAreNamedBeforeAnyCaptureOrRequest() async throws {
@@ -73,7 +90,7 @@ struct PracticeSessionTests {
         let sharing = try await nextDecision(drill)
         #expect(sharing.id != cancelled.id && model.requests.isEmpty)
         drill.accept(sharing)
-        for target in [Point(500, 435), Point(500, 805)] {
+        for target in [Point(500, 435), Point(550, 805)] {
             let proposal = try await nextDecision(drill)
             try #require(proposal.kind == .action && proposal.point == target)
             drill.accept(proposal)

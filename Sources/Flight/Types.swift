@@ -68,6 +68,7 @@ public struct Observation: Sendable {
 
 @MainActor public protocol Computer: AnyObject {
     func observe(image: Bool, ocr: Bool) async throws -> Observation
+    func label(at point: Point, in scene: Observation) -> String
     func perform(_ action: Action, on scene: Observation, pace: Pace) async throws
     func clear()
     func endObservation()
@@ -77,6 +78,9 @@ public struct Observation: Sendable {
 }
 
 extension Computer {
+    public func label(at point: Point, in scene: Observation) -> String {
+        LabelMap(scene.text).nearest(point)
+    }
     public func endObservation() {}
     public func restyleLastMark(color: String?, background: String?) throws {
         throw FlightError.message("This window does not support editing drawings.")

@@ -115,17 +115,36 @@ import SwiftUI
         }
         return Flight.Observation(app: "Palette", pid: 0, displayID: 0, jpeg: jpeg, text: ocr ? labels : "")
     }
+    // Practice knows the whole tappable area. OCR centers are only estimates.
+    private enum Target {
+        case swatch(Swatch), apply
+    }
+    private func hit(_ point: Point) -> Target? {
+        if abs(point.y - 435) <= 125, let choice = Self.choices.first(where: { abs(point.x - $0.x) <= 126 })
+        {
+            return .swatch(choice)
+        }
+        if abs(point.y - 805) <= 95 && abs(point.x - 500) <= 145 { return .apply }
+        return nil
+    }
+    func label(at point: Point, in scene: Flight.Observation) -> String {
+        switch hit(point) {
+        case .swatch(let choice): choice.name
+        case .apply: "Apply"
+        case nil: ""
+        }
+    }
     func perform(_ action: Action, on scene: Flight.Observation, pace: Pace) async throws {
         try Task.checkCancellation()
         switch action {
         case .click(let point, 1, false):
-            if abs(point.y - 435) <= 125, let chosen = Self.choices.first(where: { abs(point.x - $0.x) <= 126 })
-            {
+            switch hit(point) {
+            case .swatch(let chosen):
                 selection = chosen
                 applied = nil
-            } else if abs(point.y - 805) <= 95 && abs(point.x - 500) <= 145, let selection {
+            case .apply where selection != nil:
                 applied = selection
-            } else {
+            default:
                 throw FlightError.message("The proposed click missed an enabled control.")
             }
         case .move(let point): pointer = point

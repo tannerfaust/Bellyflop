@@ -182,7 +182,10 @@ final class Deck: NSPanel {
         state.reset()
         showPanel()
     }
-    @objc func stop() { state.stop() }
+    @objc func stop() {
+        endPractice()
+        state.stop()
+    }
     @objc func clear() { state.desktop.clear() }
     @objc func issue() {
         NSWorkspace.shared.open(URL(string: "https://github.com/tannerfaust/Bellyflop/issues/new")!)

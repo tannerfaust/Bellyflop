@@ -325,7 +325,7 @@ public enum Policy {
             if settings.sight == .off && action.target != nil {
                 throw FlightError.message("Turn on Text or Vision before the model targets a screen position.")
             }
-            let label = action.target.map { LabelMap(frame.text).nearest($0) } ?? ""
+            let label = action.target.map { computer.label(at: $0, in: frame) } ?? ""
             if settings.mode != .guide { try plan.checkNext(action, near: label) }
             repeats = action == previous ? repeats + 1 : 0
             guard repeats < 2, !(action == lastInput && needsSingleUse(action)) else {
@@ -476,7 +476,7 @@ public enum Policy {
             if result == .review { decision = .review }
         }
         if decision == .review {
-            let label = action.target.map { LabelMap(frame.text).nearest($0) } ?? ""
+            let label = action.target.map { computer.label(at: $0, in: frame) } ?? ""
             let target = label.isEmpty ? "" : " near “\(label.prefix(80))”"
             try await requestApproval(
                 Approval(

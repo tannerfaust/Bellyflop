@@ -53,7 +53,9 @@ struct Route: Equatable, Codable, Sendable {
     }
 
     var remote: Bool { (try? ModelClient(kind: connection.kind, baseURL: url).isLoopback) != true }
-    var host: String { URL(string: url)?.host ?? "Invalid address" }
+    var host: String {
+        (try? ModelClient(kind: connection.kind, baseURL: url).displayHost) ?? "Invalid address"
+    }
     var canStoreKey: Bool { connection.kind != .ollama }
     var title: String { model.isEmpty ? connection.rawValue : model }
     @MainActor func client(_ runtime: Runtime) async throws -> ModelClient {

@@ -47,6 +47,16 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
     /// Describes the first hop only. A local OpenAI-compatible proxy can have its own upstream.
     public var isLoopback: Bool { server.endpoint.isLoopback }
 
+    /// Only the validated host and a non-default port belong on a consent prompt.
+    public var displayHost: String {
+        let base = server.endpoint.base
+        guard let host = base.host else { return "Invalid address" }
+        if let port = base.port, port != (base.scheme == "https" ? 443 : 80) {
+            return "\(host):\(port)"
+        }
+        return host
+    }
+
     /// Base URLs include the API version for OpenAI-compatible and Anthropic servers.
     /// Native Ollama takes the local origin, e.g. http://127.0.0.1:11434.
     public init(kind: ProviderKind, baseURL: String, key: String? = nil, reasoning: Reasoning = .automatic)
