@@ -185,8 +185,23 @@ package struct Frame: Sendable {
     private static let accurateSlots = OSAllocatedUnfairLock(initialState: 1)
     private static let fastSlots = OSAllocatedUnfairLock(initialState: 3)
 
+    // On Intel the first Vision detector can spend several seconds compiling.
+    // Don't queue a second detector while the fast request is still warming up.
+    #if arch(x86_64)
+        private static let firstFastRead = OSAllocatedUnfairLock(initialState: true)
+    #endif
+
     package static func recognize(_ image: CGImage) async throws -> String {
-        if let text = try await read(image, level: .fast, timeout: .milliseconds(1200)), !text.isEmpty {
+        try Task.checkCancellation()
+        var fastTimeout = Duration.milliseconds(1200)
+        #if arch(x86_64)
+            let cold = firstFastRead.withLock { first in
+                defer { first = false }
+                return first
+            }
+            if cold { fastTimeout = .seconds(20) }
+        #endif
+        if let text = try await read(image, level: .fast, timeout: fastTimeout), !text.isEmpty {
             return text
         }
         if let text = try await read(image, level: .accurate, timeout: .seconds(2)) { return text }
@@ -264,8 +279,14 @@ package struct Frame: Sendable {
         request.automaticallyDetectsLanguage = level == .accurate
         request.usesLanguageCorrection = false
         request.minimumTextHeight = 0.006
-        // Prefer CPU for the fallback so the local planner can use the GPU.
-        if level == .accurate, let devices = try? request.supportedComputeStageDevices[.main] {
+        // Intel hosts, including VMs, may have no usable Metal device.
+        // Leave the fast path to Vision on Apple silicon.
+        #if arch(x86_64)
+            let preferCPU = true
+        #else
+            let preferCPU = level == .accurate
+        #endif
+        if preferCPU, let devices = try? request.supportedComputeStageDevices[.main] {
             for case .cpu(let cpu) in devices {
                 request.setComputeDevice(.cpu(cpu), for: .main)
                 break
