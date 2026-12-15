@@ -4,7 +4,7 @@ import SwiftUI
 
 struct ModelsView: View {
     @Bindable var app: AppModel
-    @State private var classifier = false
+    @Binding var classifier: Bool
 
     var body: some View {
         Heading("Models", "Run a model here or connect a server. Changing providers clears the session.")
@@ -119,8 +119,11 @@ private struct RouteForm: View {
                 }.font(.callout)
                 if names.contains(route.model) {
                     HStack {
-                        Label("Installed on this Mac", systemImage: "checkmark.circle.fill")
-                            .font(.callout).foregroundStyle(.secondary)
+                        Label(
+                            managed ? "Installed on this Mac" : "Available on this server",
+                            systemImage: "checkmark.circle.fill"
+                        )
+                        .font(.callout).foregroundStyle(.secondary)
                         Spacer()
                         if managed {
                             Button("Remove model…") { removal = route }.buttonStyle(InlineAction()).font(
