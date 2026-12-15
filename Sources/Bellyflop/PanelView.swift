@@ -17,7 +17,7 @@ struct PanelView: View {
             HStack(spacing: 12) {
                 Dive().frame(width: 28, height: 28).overlay(Grip().frame(width: 32, height: 32)).help(
                     "Drag to a top corner or the center")
-                TextField("", text: $app.draft)
+                TextField("", text: Binding(get: { app.draft }, set: app.editDraft))
                     .font(.system(size: 16, weight: .regular)).textFieldStyle(.plain)
                     .background(alignment: .leading) {
                         if app.draft.isEmpty {
@@ -74,9 +74,7 @@ struct PanelView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 12)
-            if !busy && !app.listening && !app.starting && !app.confirmingLive && app.voiceIssue.isEmpty {
-                suggestions
-            }
+            if app.ordinaryBar { suggestions }
             if let live = app.live { LiveStrip(session: live) }
             if app.confirmingLive { LiveConsent(app: app) }
             if app.listening {
@@ -102,10 +100,13 @@ struct PanelView: View {
                     Text(app.voiceIssue).foregroundStyle(scheme.notice).fixedSize(
                         horizontal: false, vertical: true)
                     Spacer()
-                    PanelButton(icon: "xmark", hint: "Dismiss voice error") { app.voiceIssue = "" }
+                    if app.voiceIssue == AppModel.missingWhisper {
+                        Button("Controls") { app.openSettings(.control) }.buttonStyle(.plain).fixedSize()
+                    }
+                    PanelButton(icon: "xmark", hint: "Dismiss message") { app.voiceIssue = "" }
                 }.padding(.horizontal, 16).padding(.bottom, 8)
             }
-            status
+            if app.showsPreviousResult { status }
             if !app.budgetNotice.isEmpty {
                 Text(app.budgetNotice).font(.system(size: 11).monospacedDigit()).foregroundStyle(scheme.detail)
                     .padding(.horizontal, 18).padding(.bottom, 7)
@@ -148,20 +149,15 @@ struct PanelView: View {
                         }
                     }
                     Spacer(minLength: 0)
+                    let destinations = app.preferences.destinations
                     Button {
-                        app.openSettings(.models)
+                        app.showModels()
                     } label: {
                         HStack(spacing: 5) {
-                            Image(
-                                systemName: app.preferences.destinations.isEmpty ? "desktopcomputer" : "network"
-                            )
-                            Text(
-                                app.preferences.destinations.isEmpty
-                                    ? localModelLabel
-                                    : app.preferences.destinations.joined(separator: " + ")
-                            )
-                            .lineLimit(1).truncationMode(.middle)
-                        }.foregroundStyle(app.preferences.destinations.isEmpty ? scheme.detail : scheme.notice)
+                            Image(systemName: destinations.isEmpty ? "desktopcomputer" : "network")
+                            Text(verbatim: app.barModelLabel(destinations))
+                                .lineLimit(1).truncationMode(.middle)
+                        }.foregroundStyle(destinations.isEmpty ? scheme.detail : scheme.notice)
                     }.buttonStyle(.plain).help("Models and routing")
                 }
                 PanelButton(icon: "gearshape", hint: "Settings (⌘,)") { app.openSettings(.start) }
@@ -179,7 +175,21 @@ struct PanelView: View {
         } action: { height in
             app.resize(height)
         }
-        .onChange(of: app.focusID, initial: true) { _, _ in editing = true }
+        .onChange(of: app.focusID, initial: true) { _, _ in
+            editing = true
+            app.refreshBarHint()
+        }
+        .onChange(of: app.ordinaryBar) { _, ready in
+            if ready { app.refreshBarHint() }
+        }
+        .onChange(of: app.offeredEdit?.text) { _, _ in
+            guard !app.previewing, let edit = app.offeredEdit, !edit.undo,
+                NSWorkspace.shared.isVoiceOverEnabled
+            else { return }
+            AccessibilityNotification.Announcement(
+                "Command Return to edit “\(edit.text)”. Return submits your original request."
+            ).post()
+        }
         .onChange(of: app.live != nil && app.phase == .paused) { _, interrupted in
             if interrupted {
                 AccessibilityNotification.Announcement("Step interrupted. Screen still on. Stop ends Live.")
@@ -188,25 +198,27 @@ struct PanelView: View {
         }
     }
 
-    private var localModelLabel: String {
-        let planner = app.preferences.planner
-        let managed =
-            planner.connection == .managed
-            && (!app.preferences.useClassifier || app.preferences.classifier.connection == .managed)
-        let name = planner.model == "qwen3.5:2b" ? "Qwen 3.5 2B" : planner.title
-        return (managed ? "On Mac · " : "Server · ") + name
-    }
-
     @ViewBuilder private var suggestions: some View {
-        if app.phase == .idle {
-            if app.preferences.mode == .guide {
-                HStack(spacing: 7) {
+        if !app.draft.isEmpty {
+            HStack(spacing: 10) {
+                if let edit = app.offeredEdit { editButton(edit) }
+                if let hint = app.draftHint {
+                    Text(verbatim: hint.text)
+                        .lineLimit(2).truncationMode(.middle).help(hint.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let recovery = hint.recovery, recovery != .models { recoveryButton(recovery) }
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 12)).foregroundStyle(scheme.detail)
+            .frame(minHeight: 25).padding(.horizontal, 16).padding(.bottom, 8)
+        } else if app.phase == .idle {
+            HStack(spacing: 14) {
+                if app.preferences.mode == .guide {
                     Text("Guide only explains.")
                     Button("Switch to Review to control apps") { app.preferences.mode = .review }
                         .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(scheme.strong)
-                }.font(.callout).foregroundStyle(scheme.detail).padding(.leading, 18).padding(.bottom, 11)
-            } else if app.draft.isEmpty {
-                HStack(spacing: 16) {
+                } else {
                     ForEach(AppModel.Starter.allCases, id: \.self) { starter in
                         Button {
                             app.prepare(starter)
@@ -214,27 +226,41 @@ struct PanelView: View {
                             Label(starter.rawValue, systemImage: starter.icon)
                         }.buttonStyle(.plain).help("Prepare a command for you to review")
                     }
-                }.font(.system(size: 12, weight: .medium)).foregroundStyle(scheme.detail)
-                    .padding(.leading, 18).padding(.bottom, 12)
-            } else if let hint = draftHint {
-                Text(hint).font(.system(size: 12)).foregroundStyle(scheme.detail)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 18).padding(.bottom, 11)
+                }
+                Spacer(minLength: 0)
+                Button(app.hotkeyIssue.isEmpty ? app.preferences.shortcut.rawValue : "Fix shortcut") {
+                    app.openSettings(.control)
+                }.font(.system(size: 11)).buttonStyle(.plain).help("Change the command bar shortcut")
             }
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(scheme.detail)
+            .padding(.horizontal, 18).padding(.bottom, 12)
         }
     }
 
-    private var draftHint: String? {
-        let draft = app.draft.lowercased()
-        if draft.hasPrefix("type ") || draft.hasPrefix("type:") {
-            return "Click the destination field first. Return here with " + app.preferences.shortcut.rawValue
-                + " and review the text before typing."
+    private func editButton(_ edit: DraftEdit) -> some View {
+        let label = edit.undo ? "Undo" : "Edit “\(edit.text)”"
+        return Button {
+            app.applyEdit(edit)
+        } label: {
+            HStack(spacing: 7) {
+                Text(verbatim: label).lineLimit(1).truncationMode(.middle)
+                    .fontWeight(.semibold).foregroundStyle(scheme.strong)
+                if !edit.undo {
+                    Text("⌘↩").font(.system(size: 11, weight: .medium)).fixedSize()
+                }
+            }.padding(.horizontal, 9).frame(height: 25)
+                .background(scheme.strong.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
         }
-        if draft.hasPrefix("search for ") {
-            return "Enter a phrase. Bellyflop opens Find in this app and asks before typing."
-        }
-        if draft == "open safari" { return "Press Return to open Safari." }
-        return nil
+        .buttonStyle(.plain).id(edit.id)
+        .accessibilityLabel(edit.undo ? "Restore original draft" : label)
+        .accessibilityHint("Replaces your draft. Return submits it.")
+        .help(edit.undo ? "Restore your original request" : "Edit “\(edit.text)” without sending it (⌘↩)")
+    }
+
+    private func recoveryButton(_ recovery: BarHint.Recovery) -> some View {
+        Button(recovery.rawValue) { app.recover(recovery) }
+            .font(.system(size: 12, weight: .semibold)).buttonStyle(.plain)
+            .foregroundStyle(scheme.strong).fixedSize()
     }
 
     private func panelMenu<Content: View>(_ name: String, symbol: String, @ViewBuilder content: () -> Content)
@@ -279,8 +305,12 @@ struct PanelView: View {
             }.padding(.horizontal, 19).padding(.bottom, 11)
         case .paused:
             HStack {
-                Text(app.live == nil ? "Paused for you" : "Step interrupted · Screen still on").foregroundStyle(
-                    scheme.detail)
+                Text(
+                    app.live != nil
+                        ? "Step interrupted · Screen still on"
+                        : app.runner.inputStarted ? "Check the app before retrying." : "Paused for you"
+                )
+                .foregroundStyle(scheme.detail)
                 Spacer()
                 if app.live != nil {
                     Button("Dismiss") { app.runner.stop() }.buttonStyle(.plain)
@@ -302,6 +332,9 @@ struct PanelView: View {
                             .font(.caption).foregroundStyle(scheme.notice)
                     }
                     result(message)
+                    if app.runner.inputStarted && app.live == nil && message == "Typed the requested text." {
+                        Text("Check the field before continuing.").font(.caption).foregroundStyle(scheme.detail)
+                    }
                 }
                 PanelButton(icon: "doc.on.doc", hint: "Copy") {
                     NSPasteboard.general.clearContents()
@@ -314,8 +347,15 @@ struct PanelView: View {
                 if app.live != nil {
                     PanelButton(icon: "xmark", hint: "Dismiss") { app.runner.stop() }
                 } else {
-                    Button("Edit request") { app.restoreDraft() }
-                        .buttonStyle(.plain).font(.callout.weight(.medium)).fixedSize()
+                    VStack(alignment: .trailing, spacing: 8) {
+                        if let recovery = app.failureRecovery,
+                            recovery != .models || !app.needsSetup(app.preferences.planner)
+                        {
+                            recoveryButton(recovery)
+                        }
+                        Button("Edit request") { app.restoreDraft() }
+                            .buttonStyle(.plain).font(.callout.weight(.medium)).fixedSize()
+                    }
                 }
             }.padding(.leading, 19).padding(.trailing, 11).padding(.bottom, 10)
         }

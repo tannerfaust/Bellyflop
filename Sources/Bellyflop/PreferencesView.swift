@@ -9,7 +9,6 @@ struct PreferencesView: View {
     @Bindable var app: AppModel
     @Environment(\.colorScheme) private var scheme
     @State private var showShortcuts = false
-    @State private var showActionChecks = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -68,7 +67,7 @@ struct PreferencesView: View {
                             ForEach(
                                 [
                                     ("Show or hide", app.preferences.shortcut.rawValue),
-                                    ("Send request", "Return"),
+                                    ("Send request", "Return"), ("Edit suggestion", "⌘Return"),
                                     ("Toggle voice", "⌘D"), ("Live in bar", "⇧⌘D"), ("Open settings", "⌘,"),
                                     ("Stop task", "Esc  Esc"),
                                 ], id: \.0
@@ -104,8 +103,8 @@ struct PreferencesView: View {
                     case .practice: PracticeView(app: app)
                     case .live: LiveSettings(app: app).onDisappear { app.micCheck?.cancel() }
                     case .models:
-                        ModelsView(app: app, classifier: $showActionChecks)
-                            .onDisappear { showActionChecks = false }
+                        ModelsView(app: app, classifier: $app.showActionChecks)
+                            .onDisappear { app.showActionChecks = false }
                     case .control: controls
                     case .access: AccessView(app: app)
                     case .journal: session
@@ -199,7 +198,7 @@ struct PreferencesView: View {
         _ icon: String, _ label: String, _ model: ModelSummary, _ page: Page, actionChecks: Bool = false
     ) -> some View {
         Button {
-            showActionChecks = actionChecks
+            app.showActionChecks = actionChecks
             app.page = page
         } label: {
             HStack(spacing: 10) {

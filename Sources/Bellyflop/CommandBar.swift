@@ -1,0 +1,269 @@
+import Flight
+import Foundation
+import Providers
+
+/// A button belongs to one edit of the field. Deleting and retyping the same
+/// words must not make an old button valid again.
+struct DraftEdit: Equatable, Sendable {
+    let id = UUID()
+    let text: String
+    var undo = false
+}
+
+struct DraftPreview: Sendable {
+    let command: Command
+    var edit: DraftEdit?
+
+    /// No model, editor, credentials, screenshots or application lookups.
+    /// Keep the grammar on the same trimmed input that submit() will use.
+    static func read(_ input: String, mode: Mode, suggest: Bool) -> Self? {
+        guard !input.isEmpty, input.utf8.prefix(8001).count <= 8000 else { return nil }
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let command = Command.parse(text)
+        var result = Self(command: command)
+        guard suggest, command == .model, input.utf8.count <= 160,
+            let replacement = Command.suggestion(for: input),
+            replacement.utf8.count <= 160
+        else { return result }
+        let candidate = Command.parse(replacement)
+        guard candidate != .model, candidate != .stop,
+            mode != .guide || !candidate.controlsApp
+        else { return result }
+        result.edit = DraftEdit(text: replacement)
+        return result
+    }
+}
+
+extension Command {
+    fileprivate var controlsApp: Bool {
+        switch self {
+        case .act(let action): action.controlsMac
+        case .find, .locate(_, nil): true
+        default: false
+        }
+    }
+    fileprivate var needsScreen: Bool {
+        switch self {
+        case .watch, .watchUntil, .locate, .read: true
+        default: false
+        }
+    }
+}
+
+struct BarHint: Equatable {
+    enum Recovery: String {
+        case review = "Switch to Review"
+        case access = "Screen settings"
+        case models = "Models"
+        case classifier = "Set up classifier"
+    }
+
+    let text: String
+    var recovery: Recovery?
+}
+
+extension AppModel {
+    var ordinaryBar: Bool {
+        !phase.active && phase != .paused && live == nil && !confirmingLive
+            && !listening && !starting && transcript.isEmpty && voiceIssue.isEmpty && !composing
+    }
+
+    var offeredEdit: DraftEdit? {
+        guard ordinaryBar, let edit = preview?.edit, !hasMarkedText() else { return nil }
+        return edit
+    }
+
+    var showsPreviousResult: Bool {
+        switch phase {
+        case .done, .failed: draft.isEmpty || !ordinaryBar
+        default: true
+        }
+    }
+
+    func withdrawEdit() {
+        previewTask?.cancel()
+        previewTask = nil
+        if preview?.edit != nil { preview?.edit = nil }
+    }
+
+    /// Only the ordinary text field supplies candidates. Never classify a
+    /// transcript, partial speech, Live input or a model reply here.
+    func editDraft(_ text: String) {
+        guard !draft.utf8.elementsEqual(text.utf8) else { return }
+        draft = text
+        requestPreview()
+    }
+
+    /// Closing the bar cancels pending work. When the user returns, restore
+    /// the routing hint without reviving a withdrawn suggestion.
+    func refreshBarHint() {
+        guard ordinaryBar, !draft.isEmpty, preview == nil, previewTask == nil else { return }
+        requestPreview(suggest: false)
+    }
+
+    func requestPreview(suggest: Bool = true) {
+        let text = draft
+        withdrawEdit()
+        guard ordinaryBar, !text.isEmpty, text.utf8.prefix(8001).count <= 8000 else { return }
+        let mode = preferences.mode
+        previewTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
+            guard !Task.isCancelled else { return }
+            let value = await Self.analyzeDraft(text, mode: mode, suggest: suggest)
+            guard !Task.isCancelled, let self, ordinaryBar, preferences.mode == mode,
+                draft.utf8.elementsEqual(text.utf8)
+            else { return }
+            preview = value
+            previewTask = nil
+        }
+    }
+
+    nonisolated private static func analyzeDraft(_ text: String, mode: Mode, suggest: Bool) async
+        -> DraftPreview?
+    {
+        .read(text, mode: mode, suggest: suggest)
+    }
+
+    func applyEdit(_ edit: DraftEdit) {
+        guard offeredEdit == edit else { return }
+        let before = draft
+        draft = edit.text
+        preview = .read(draft, mode: preferences.mode, suggest: false)
+        if !edit.undo { preview?.edit = DraftEdit(text: before, undo: true) }
+        focus()
+    }
+
+    func needsSetup(_ route: Route) -> Bool {
+        guard !route.model.isEmpty, !route.url.isEmpty else { return true }
+        guard route.connection == .managed else {
+            return (try? ModelClient(kind: route.connection.kind, baseURL: route.url)) == nil
+        }
+        guard installed, route.url == Runtime.base else { return true }
+        return modelsRoute?.url == route.url && modelsRoute?.connection == route.connection
+            && !modelList.contains(route.model)
+    }
+
+    func barModelLabel(_ destinations: [String]) -> String {
+        let planner = preferences.planner
+        let needsModel = needsSetup(planner)
+        if !destinations.isEmpty {
+            let role = preferences.useClassifier && !planner.remote ? "Checks · " : ""
+            return (needsModel ? "Set up AI · " : "") + role + destinations.joined(separator: " + ")
+        }
+        if needsModel { return "Set up AI" }
+        if preferences.useClassifier && preferences.classifier.connection != planner.connection {
+            return planner.barName + " · " + preferences.classifier.connection.rawValue + " checks"
+        }
+        return (planner.connection == .managed ? "On Mac · " : "Server · ") + planner.barName
+    }
+
+    private func modelHint(_ route: Route, classifier: Bool = false) -> BarHint {
+        if needsSetup(route) {
+            if classifier { return BarHint(text: "Action checks need a model.", recovery: .classifier) }
+            return BarHint(
+                text: offeredEdit == nil
+                    ? "Set up AI below or type Help for built-in commands." : "Return needs AI setup.",
+                recovery: .models)
+        }
+        let name = route.connection == .managed ? route.barName : route.host
+        return BarHint(text: classifier ? "Return checks the action with \(name)" : "Return asks \(name)")
+    }
+
+    private func requirement(for command: Command) -> BarHint? {
+        if preferences.mode == .guide && command.controlsApp {
+            return BarHint(text: "Guide only explains.", recovery: .review)
+        }
+        if preferences.sight == .off && command.needsScreen {
+            return BarHint(text: "Choose Text or Vision to read the screen.", recovery: .access)
+        }
+        return nil
+    }
+
+    var draftHint: BarHint? {
+        guard ordinaryBar, !draft.isEmpty else { return nil }
+        guard draft.utf8.prefix(8001).count <= 8000 else {
+            return BarHint(text: "Shorten your request to 8,000 bytes.")
+        }
+        guard let command = preview?.command else { return nil }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text == "type" || text == "type:" {
+            return BarHint(
+                text: "Add text. Select its destination first, then return with "
+                    + preferences.shortcut.rawValue + ".")
+        }
+        if text == "search for" { return BarHint(text: "Add the words to find in the current app.") }
+        if let hint = requirement(for: command) { return hint }
+        if command.controlsApp && preferences.useClassifier {
+            return modelHint(preferences.classifier, classifier: true)
+        }
+        switch command {
+        case .model:
+            let hint = modelHint(preferences.planner)
+            if text.hasPrefix("type:") {
+                return BarHint(
+                    text: hint.text + " · Use Type followed by a space for literal text.",
+                    recovery: hint.recovery)
+            }
+            if text.hasPrefix("search for ") {
+                return BarHint(
+                    text: hint.text + " · For a literal search, use Open Find, then Type.",
+                    recovery: hint.recovery)
+            }
+            return hint
+        case .watchUntil: return modelHint(preferences.planner)
+        case .locate(_, .some):
+            return BarHint(text: "Checks visible text first. May ask AI if there’s no match.")
+        case .locate(_, nil): return BarHint(text: "Return looks for the label, then asks before clicking.")
+        case .read, .watch: return BarHint(text: "Reads visible text on this Mac.")
+        case .stop: return BarHint(text: "Return stops the task.")
+        case .act(.type): return BarHint(text: "Select the field first. Return opens a typing review.")
+        case .find:
+            return BarHint(
+                text: preferences.mode == .review
+                    ? "Review Find, then the search text." : "Opens Find, then asks before typing.")
+        case .act(.open(let name)): return BarHint(text: "Return opens \(name).")
+        case .act(.scroll(let delta, _)):
+            return BarHint(text: "Return scrolls \(delta < 0 ? "up" : "down") at the pointer.")
+        case .act(let action) where Policy.decision(action, mode: preferences.mode, direct: true) == .review:
+            return BarHint(text: "Return opens a review before this action.")
+        case .act, .edit: return BarHint(text: "Built-in command · No model needed")
+        }
+    }
+
+    var failureRecovery: BarHint.Recovery? {
+        guard case .failed = phase, ordinaryBar, draft.isEmpty, !lastRequest.isEmpty,
+            let command = DraftPreview.read(lastRequest, mode: preferences.mode, suggest: false)?.command
+        else { return nil }
+        if let hint = requirement(for: command) { return hint.recovery }
+        // An unsuccessful edit may have stopped at the field check, before a
+        // classifier call. Do not send someone into setup to fix editor focus.
+        switch command {
+        case .model, .watchUntil: return .models
+        default: return nil
+        }
+    }
+
+    func showModels(classifier: Bool = false) {
+        if case .failed = phase, draft.isEmpty, ordinaryBar { restoreDraft() }
+        showActionChecks = classifier
+        openSettings(.models)
+    }
+
+    func recover(_ recovery: BarHint.Recovery) {
+        guard ordinaryBar, recovery == draftHint?.recovery || recovery == failureRecovery else { return }
+        if case .failed = phase { restoreDraft() }
+        switch recovery {
+        case .review:
+            preferences.mode = .review
+            focus()
+        case .access: openSettings(.access)
+        case .models: showModels()
+        case .classifier: showModels(classifier: true)
+        }
+    }
+}
+
+extension Route {
+    var barName: String { model == "qwen3.5:2b" ? "Qwen 3.5 2B" : title }
+}

@@ -41,6 +41,7 @@ enum Page: String, CaseIterable, Identifiable {
     @ObservationIgnored lazy var runner = Runner(computer: desktop, model: inference)
     var preferences: Preferences {
         didSet {
+            if oldValue.mode != preferences.mode { withdrawEdit() }
             guard oldValue != preferences, !previewing else { return }
             if (live != nil || confirmingLive) && oldValue.dock == preferences.dock { stop() }
             if !preferences.canSampleSpeech { guide.finish() }
@@ -50,6 +51,7 @@ enum Page: String, CaseIterable, Identifiable {
                 let pending = draft
                 reset()
                 draft = pending
+                preview = .read(pending, mode: preferences.mode, suggest: false)
             } else if runner.phase.active && oldValue.dock == preferences.dock {
                 stop()
             }
@@ -60,29 +62,53 @@ enum Page: String, CaseIterable, Identifiable {
     }
     let previewing: Bool
     var page = Page.start
-    var draft = ""
+    var showActionChecks = false
+    var draft = "" {
+        didSet {
+            previewTask?.cancel()
+            previewTask = nil
+            preview = nil
+        }
+    }
+    var preview: DraftPreview?
+    @ObservationIgnored var previewTask: Task<Void, Never>?
+    @ObservationIgnored var hasMarkedText: () -> Bool = { false }
+    var composing = false {
+        didSet { if composing { withdrawEdit() } }
+    }
     var transcript = ""
-    var live: LiveSession?
-    var confirmingLive = false
+    var live: LiveSession? {
+        didSet { if live != nil { withdrawEdit() } }
+    }
+    var confirmingLive = false {
+        didSet { if confirmingLive { withdrawEdit() } }
+    }
     var liveInstalled = LiveAssets.current.installed
     var liveDownload: Task<Void, Never>?
     var liveFraction = 0.0
     var liveInstallStatus = ""
     var micCheck: Task<Void, Never>?
     var checkStatus = ""
-    var listening = false
+    var listening = false {
+        didSet { if listening { withdrawEdit() } }
+    }
     var sampling = false
     @ObservationIgnored private lazy var guide = VoiceGuide(computer: desktop)
     @ObservationIgnored private var speechTarget: VoiceTarget?
     @ObservationIgnored var currentTarget: () -> VoiceTarget? = { MacDesktop.voiceTarget() }
-    var starting = false
+    var starting = false {
+        didSet { if starting { withdrawEdit() } }
+    }
     var volume = 0.0
     var history: [String] = []
     var calls = 0
     var tokens = 0
-    var phase = Phase.idle
+    var phase = Phase.idle {
+        didSet { if phase.active || phase == .paused { withdrawEdit() } }
+    }
     var focusID = 0
     var hotkeyIssue = ""
+    static let missingWhisper = "Choose or install a Whisper model in Controls first."
     var voiceIssue = ""
     var lastRequest = ""
     var canResume = false
@@ -212,11 +238,10 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     func prepare(_ example: Starter) {
-        guard draft.isEmpty, live == nil, !confirmingLive, !phase.active, !listening,
-            preferences.mode != .guide
-        else { return }
+        guard draft.isEmpty, ordinaryBar, preferences.mode != .guide else { return }
         runner.stop()
         draft = example.draft
+        preview = .read(draft, mode: preferences.mode, suggest: false)
         focus()
     }
 
@@ -296,16 +321,17 @@ enum Page: String, CaseIterable, Identifiable {
 
     func restoreDraft() {
         stop()
-        if draft.isEmpty { draft = lastRequest }
+        if draft.isEmpty { editDraft(lastRequest) }
         focus()
     }
 
     func tryExample(_ example: String) {
-        draft = example
+        editDraft(example)
         openPanel()
     }
 
     func stop() {
+        withdrawEdit()
         confirmingLive = false
         live?.end()
         micCheck?.cancel()
@@ -352,7 +378,7 @@ enum Page: String, CaseIterable, Identifiable {
                 FileManager.default.isReadableFile(atPath: model.path)
             else {
                 starting = false
-                voiceIssue = "Choose or install a Whisper model in Controls first."
+                voiceIssue = Self.missingWhisper
                 return
             }
             voice.startWhisper(executable: executable, model: model, previews: preferences.whisperPreviews)
@@ -389,6 +415,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .turnReset(let id):
             if pendingSpeechReset == id { discardSpeech() }
         case .speechBegan:
+            withdrawEdit()
             guard pendingSpeechReset == nil else { return }
             discardSpeech()
             speechTurn = .active
@@ -402,6 +429,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .level(let level): volume = level
         case .failure(let problem): voiceIssue = problem
         case .partial(let value):
+            withdrawEdit()
             if Command.parse(value) == .stop {
                 stop()
                 return
