@@ -138,6 +138,47 @@ public enum Command: Equatable, Sendable {
         return false
     }
 
+    /// Parse an explicit keystroke. Written and symbolic shortcuts use the
+    /// same named keys and validation as any other reviewed action.
+    private static func shortcut(_ input: String) -> String? {
+        guard input.utf8.count <= 96, !input.contains(where: { $0.isNewline }) else { return nil }
+        var chord = input.lowercased()
+        if let last = chord.last, ".!?".contains(last) { chord.removeLast() }
+        if chord.hasSuffix(" key") { chord.removeLast(4) }
+        if chord.hasPrefix("the ") { chord.removeFirst(4) }
+
+        let symbols: [Character: String] = ["⌘": "cmd", "⌥": "option", "⌃": "ctrl", "⇧": "shift"]
+        var parts: [String] = []
+        var seen = Set<String>()
+        while let first = chord.first {
+            let modifier: String
+            if let symbol = symbols[first] {
+                modifier = symbol
+                chord = String(chord.dropFirst()).trimmed
+                if chord.first == "+" || chord.first == "-" { chord = String(chord.dropFirst()).trimmed }
+            } else if let prefix = chord.prefixMatch(
+                of: /(command|cmd|shift|ctrl|control|alt|option)(?:\h*[+-]\h*|\h+)/)
+            {
+                modifier = prefix.1 == "command" ? "cmd" : String(prefix.1)
+                chord.removeSubrange(prefix.range)
+            } else {
+                break
+            }
+            let flag = ["control": "ctrl", "alt": "option"][modifier] ?? modifier
+            guard seen.insert(flag).inserted, parts.count < 3 else { return nil }
+            parts.append(modifier)
+        }
+        let aliases = [
+            "esc": "escape", "⎋": "escape", "⇥": "tab", "↵": "return", "⏎": "return",
+            "page up": "pageup", "page down": "pagedown", "space bar": "space", "spacebar": "space",
+            "←": "left", "→": "right", "↑": "up", "↓": "down",
+            "left arrow": "left", "right arrow": "right", "up arrow": "up", "down arrow": "down",
+        ]
+        parts.append(aliases[chord] ?? chord)
+        let key = parts.joined(separator: "+")
+        return (try? Action.key(key).validate()) == nil ? nil : key
+    }
+
     public static func parse(_ input: String) -> Command {
         var raw = instruction(input)
         // A question mark belongs to the request only for a polite wrapper.
@@ -148,7 +189,7 @@ public enum Command: Equatable, Sendable {
             var request = instruction(String(raw.dropFirst(prefix.count)))
             if request.last == "?" { request.removeLast() }
             if stops.contains(request.folded) { return .stop }
-            if ["open ", "launch ", "type ", "type:", "search ", "scroll "].contains(where: {
+            if ["open ", "launch ", "type ", "type:", "search ", "scroll ", "press ", "hit "].contains(where: {
                 request.lowercased().hasPrefix($0)
             }) {
                 raw = request.trimmed
@@ -201,10 +242,8 @@ public enum Command: Equatable, Sendable {
         if let t = tail("watch for ") { return .watch(t) }
         if let t = tail("click ") { return .locate(t, nil) }
         if let t = tail("type ") ?? tail("type:") { return .act(.type(t)) }
-        if let t = tail("press ") {
-            let key = t.folded.replacingOccurrences(of: "command", with: "cmd")
-                .replacingOccurrences(of: " ", with: "+")
-            if (try? Action.key(key).validate()) != nil { return .act(.key(key)) }
+        if let t = tail("press ") ?? tail("hit "), let key = shortcut(t) {
+            return .act(.key(key))
         }
         if let t = tail("open ") ?? tail("launch "), t.count <= 75 {
             let phrase = t.folded.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
