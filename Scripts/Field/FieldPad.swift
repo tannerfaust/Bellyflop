@@ -71,8 +71,8 @@ private final class PadWindow: NSWindow {
 
 private final class Pad: NSView {
     private let input = NSTextField()
-    private var card = "pad"
-    private var drawState: (card: String, stage: Int)?
+    private var card = FieldCard.controls
+    private var drawState: (card: FieldCard, stage: Int)?
     private var cardIndex = 0
     private var stage = 0
     private var reported = 0
@@ -96,22 +96,22 @@ private final class Pad: NSView {
     func tick(_ directory: URL) {
         if stage == 0 { stage = 1 }
         if stage == 1 {
-            if let requested = ["pad", "83", "61"].first(where: {
-                Field.exists("show-\(cardIndex)-\($0)", directory)
+            if let requested = FieldCard.allCases.first(where: {
+                Field.exists("show-\(cardIndex)-\($0.rawValue)", directory)
             }) {
                 if requested != card {
                     card = requested
-                    input.isHidden = card != "pad"
+                    input.isHidden = card != .controls
                     needsDisplay = true
                     return
                 }
                 guard drawState?.card == card else { return }
                 do {
-                    try Field.signal("drawn-\(cardIndex)-\(card)", directory)
+                    try Field.signal("drawn-\(cardIndex)-\(card.rawValue)", directory)
                     cardIndex += 1
                 } catch { NSApp.terminate(nil) }
             }
-            guard card == "pad" else { return }
+            guard card == .controls else { return }
         }
         if stage == 1, Field.exists("change", directory) { stage = 2 }
         if stage == 2, Field.exists("focus", directory) {
@@ -126,10 +126,7 @@ private final class Pad: NSView {
         }
         let expected =
             ProcessInfo.processInfo.environment["BELLYFLOP_FIELD_VOICE"] == "1" ? "hello" : Field.sample
-        if let editor = input.currentEditor(),
-            editor.string.lowercased() == expected.lowercased()
-                && (expected == "hello" || editor.string == Field.sample)
-        {
+        if let editor = input.currentEditor(), editor.string == expected {
             if stage == 3, editor.selectedRange.location == expected.utf16.count { stage = 4 }
             if stage == 4, editor.selectedRange == NSRange(location: Field.sample.utf16.count - 1, length: 0) {
                 stage = 5
@@ -160,7 +157,7 @@ private final class Pad: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         defer { drawState = (card, stage) }
-        if card != "pad" {
+        if card != .controls {
             NSColor.white.setFill()
             bounds.fill()
             let height = min(bounds.height * 0.52, bounds.width * 0.44)
@@ -169,14 +166,19 @@ private final class Pad: NSView {
                 width: height * 1.56, height: height)
             let blue = NSColor(srgbRed: 0.06, green: 0.24, blue: 0.81, alpha: 1)
             let red = NSColor(srgbRed: 0.82, green: 0.07, blue: 0.12, alpha: 1)
-            (card == "61" ? blue : red).setFill()
+            switch card {
+            case .initial: blue.setFill()
+            case .spoken: red.setFill()
+            case .typed: NSColor(srgbRed: 0.02, green: 0.47, blue: 0.25, alpha: 1).setFill()
+            case .controls: return
+            }
             NSBezierPath(roundedRect: rect, xRadius: height * 0.1, yRadius: height * 0.1).fill()
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: height * 0.76, weight: .bold),
                 .foregroundColor: NSColor.white,
             ]
-            let size = card.size(withAttributes: attrs)
-            card.draw(
+            let size = card.rawValue.size(withAttributes: attrs)
+            card.rawValue.draw(
                 at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
                 withAttributes: attrs)
             return

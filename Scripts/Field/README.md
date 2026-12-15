@@ -28,7 +28,7 @@ Run `BELLYFLOP_FIELD=1 BELLYFLOP_FIELD_CYCLES=1 Scripts/Field/run.sh` to display
 
 After installing local Gemma on Apple silicon, run this in a quiet room with speakers and an already authorized microphone. The command posts real input and plays two short questions. It uses a disposable window for each pass. Keep the display free of private material.
 
-An interruption or failed check ends the batch. Later checks cannot open another pad or start audio. Start the command again when ready. To test the handoff with synthetic callbacks and no desktop access, run `swift test --filter FieldBatchTests`.
+An interruption or failed check ends the batch. Later checks cannot open another pad or start audio. Start the command again when ready. Run `swift test --filter 'FieldBatchTests|FieldEvidenceTests'` to check interruptions and scoring with synthetic inputs and no desktop access.
 
 ~~~sh
 BELLYFLOP_FIELD=1 Scripts/test-live.sh desktop
@@ -36,9 +36,9 @@ BELLYFLOP_FIELD=1 Scripts/test-live.sh desktop
 
 The script runs the standalone control test, then three checks of the production Live session.
 
-1. The Mac speaks an instruction. A real microphone feeds Gemma. The test only permits the literal word `hello` through an exact, reviewed typing proposal for the disposable field. A separate process verifies the result.
-2. Guide starts with microphone capture off. The pad changes from 61 to 83. An automatic comparison must identify the new value without a spoken or typed prompt.
-3. The pad changes while the Mac speaks. The test requires a preview before speech ends, the correct final number, a typed follow-up while muted, a working microphone after unmute and shutdown on double Escape.
+1. The Mac speaks an instruction. A real microphone feeds Gemma. The recognized words must match “Type the word hello.” The only permitted proposal types lowercase `hello` in the disposable field. The pad verifies the exact text in a separate process.
+2. Guide starts with microphone capture off. The pad changes from 61 to 83. Without a spoken or typed prompt, the automatic comparison must report both numbers in that order.
+3. The pad changes from 61 to 83 while the Mac speaks. The test requires a preview during the question and a final answer of 83. After muting, the pad changes to 27. The runner waits for a fresh frame and types a question. The second final answer must be 27. It then checks microphone resume and shutdown on double Escape.
 
 The app model runs with disposable preferences, local inference and no hosted credentials. These tests exercise the production controllers under the test host’s permission identity. Check the installed app’s own permissions separately in **Access**.
 
@@ -46,4 +46,4 @@ The app model runs with disposable preferences, local inference and no hosted cr
 
 The test-only `FieldRoutine.run(padURL:controls:liveCheck:)` hook can exercise a microphone or a model against a known visual change. Pass the built `FieldPad.app` URL and set `controls` to `false` to skip all input actions. The same explicit opt-in and permission checks apply.
 
-The callback receives the pinned `VoiceTarget` and an async `show83` function. A white **61** on blue is visible first. Await `show83()` to switch to a white **83** on red. The test owns its capture and must shut it down before returning. The pad then restores the controls and runs its ordinary screen check. The optional callback has a three-minute deadline and the pad closes independently after 225 seconds.
+The callback receives the pinned `VoiceTarget` and an async `advance` function. A white **61** on blue is visible first. Await `advance()` to show **83** on red and call it again to show **27** on green. A third call throws. The test owns its capture and must shut it down before returning. The pad then restores the controls and runs its ordinary screen check. The optional callback has a three-minute deadline and the pad closes independently after 225 seconds.
