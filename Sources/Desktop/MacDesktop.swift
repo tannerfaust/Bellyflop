@@ -13,6 +13,9 @@ public final class MacDesktop: Computer {
     private var eventMonitor: Any?
     private var observed: (screen: DisplaySpace, focus: Focus, pointer: CGPoint, screenBacked: Bool)?
     private var submittedFocus: Focus?
+    // A planner may wait or ask for review after opening Find. Keep the
+    // confirmed field pinned across those observations until text is sent.
+    private var findFocus: Focus?
     private var active = false
     private var generation = 0
 
@@ -31,6 +34,7 @@ public final class MacDesktop: Computer {
         generation &+= 1
         observed = nil
         submittedFocus = nil
+        findFocus = nil
         feed.stop()
         overlay.hideCursor()
     }
@@ -140,6 +144,13 @@ public final class MacDesktop: Computer {
         return VoiceTarget(pid: focus.app.processIdentifier, displayID: display.id)
     }
 
+    private func verifyFindFocus(_ focus: Focus) throws {
+        guard let findFocus else { return }
+        guard focus.app.processIdentifier == findFocus.app.processIdentifier,
+            focus.window == findFocus.window, focus.element == findFocus.element, !focus.secure
+        else { throw DesktopError.stale }
+    }
+
     public func observe(image: Bool, ocr: Bool) async throws -> Observation {
         try Task.checkCancellation()
         guard active else { throw DesktopError.inactive }
@@ -147,6 +158,7 @@ public final class MacDesktop: Computer {
         let display = try DisplaySpace.underPointer()
         let focus = try Focus()
         let pid = focus.app.processIdentifier
+        try verifyFindFocus(focus)
         if let pinned = submittedFocus {
             submittedFocus = nil
             guard pinned.app.processIdentifier == pid, pinned.window == focus.window,
@@ -178,6 +190,7 @@ public final class MacDesktop: Computer {
             try Task.checkCancellation()
             guard token == generation else { throw CancellationError() }
             let current = try Focus()
+            try verifyFindFocus(current)
             guard current.app.processIdentifier == pid else {
                 feed.stop()
                 throw DesktopError.stale
@@ -229,7 +242,10 @@ public final class MacDesktop: Computer {
             else { throw DesktopError.stale }
             guard !next.secure else { throw DesktopError.secure }
             // A pre-existing search box is not evidence that Command-F worked.
-            if current.focus.element != original.focus.element && current.focus.isFindField { return next }
+            if current.focus.element != original.focus.element && current.focus.isFindField {
+                findFocus = current.focus
+                return next
+            }
         } while .now < deadline
         throw DesktopError.noFindField
     }
@@ -253,6 +269,7 @@ public final class MacDesktop: Computer {
         default:
             guard action.controlsMac else { throw DesktopError.badEvent }
             try await control(action, scene, pace)
+            if case .type = action { findFocus = nil }
         }
     }
 

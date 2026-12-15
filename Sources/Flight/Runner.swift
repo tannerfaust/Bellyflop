@@ -434,6 +434,18 @@ public enum Policy {
         return frame
     }
 
+    /// A shortcut alone is not evidence that the document now has a Find field.
+    private func findField(after origin: Observation) async throws -> Observation {
+        phase = .running("Looking for the Find field…")
+        try Task.checkCancellation()
+        let field = try await computer.observeFindField(after: origin)
+        try Task.checkCancellation()
+        guard VoiceTarget(pid: origin.pid, displayID: origin.displayID).matches(field) else {
+            throw FlightError.message("The search target changed. No search text was entered.")
+        }
+        return field
+    }
+
     private func execute(
         _ command: Command, goal: String, settings: Settings, earlier: EarlierLabels?, target: VoiceTarget?
     ) async throws -> String {
@@ -460,12 +472,7 @@ public enum Policy {
         case .find(let query):
             let origin = try await directScene()
             try await perform(.key("cmd+f"), goal, origin, settings, direct: true)
-            phase = .running("Looking for the Find field…")
-            let field = try await computer.observeFindField(after: origin)
-            try Task.checkCancellation()
-            guard VoiceTarget(pid: origin.pid, displayID: origin.displayID).matches(field) else {
-                throw FlightError.message("The search target changed. No search text was entered.")
-            }
+            let field = try await findField(after: origin)
             try await perform(.type(query), goal, field, settings, direct: true)
             return "Entered the search text."
         case .watchUntil(let condition):
@@ -564,8 +571,13 @@ public enum Policy {
                 default: break
                 }
                 lastInput = action
-                try await Task.sleep(
-                    for: .milliseconds(settings.pace == .fast ? 160 : settings.pace == .balanced ? 360 : 760))
+                if case .key(let chord) = action, chord.lowercased() == "cmd+f" {
+                    _ = try await findField(after: frame)
+                } else {
+                    try await Task.sleep(
+                        for: .milliseconds(
+                            settings.pace == .fast ? 160 : settings.pace == .balanced ? 360 : 760))
+                }
             }
             plan.didPerform(action, near: label)
             steps.append(
