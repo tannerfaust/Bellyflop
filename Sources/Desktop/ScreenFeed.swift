@@ -1,4 +1,5 @@
 import CoreImage
+import CoreML
 import Flight
 import ScreenCaptureKit
 import Vision
@@ -122,47 +123,58 @@ final class ScreenFeed {
     }
 }
 
-struct Frame: Sendable {
+package struct Frame: Sendable {
     var jpeg: Data?
     var pixels: CGImage?
     var text: String = ""
 
-    // Vision can spend tens of seconds compiling an accurate model on a
-    // cold machine. Give it one slot, never queue frames behind it, and fall
-    // back to the lighter recognizer if it misses this observation's deadline.
-    private static let accurateBusy = OSAllocatedUnfairLock(initialState: false)
+    // Vision can spend tens of seconds compiling a detector. Both levels
+    // can share a serial queue, so bound each wait as well as the backlog.
+    private static let accurateSlots = OSAllocatedUnfairLock(initialState: 1)
+    private static let fastSlots = OSAllocatedUnfairLock(initialState: 3)
 
-    static func recognize(_ image: CGImage) async throws -> String {
-        try Task.checkCancellation()
-        let canStart = accurateBusy.withLock { busy in
-            guard !busy else { return false }
-            busy = true
-            return true
+    package static func recognize(_ image: CGImage) async throws -> String {
+        if let text = try await read(image, level: .fast, timeout: .milliseconds(1200)), !text.isEmpty {
+            return text
         }
-        if canStart {
-            let (stream, output) = AsyncStream.makeStream(of: String.self)
-            let worker = Task.detached(priority: .userInitiated) {
-                defer {
-                    accurateBusy.withLock { $0 = false }
-                    output.finish()
-                }
-                if let text = try? lines(in: image, level: .accurate), !text.isEmpty { output.yield(text) }
-            }
-            let timeout = Task {
-                try await Task.sleep(for: .milliseconds(1200))
+        if let text = try await read(image, level: .accurate, timeout: .seconds(2)) { return text }
+        throw DesktopError.recognitionBusy
+    }
+
+    private static func read(_ image: CGImage, level: VNRequestTextRecognitionLevel, timeout: Duration)
+        async throws -> String?
+    {
+        try Task.checkCancellation()
+        let slots = level == .accurate ? accurateSlots : fastSlots
+        guard
+            slots.withLock({ available in
+                guard available > 0 else { return false }
+                available -= 1
+                return true
+            })
+        else { return nil }
+        let (stream, output) = AsyncStream.makeStream(of: String.self)
+        let worker = Task.detached(priority: .userInitiated) {
+            defer {
+                slots.withLock { $0 += 1 }
                 output.finish()
             }
-            defer {
-                worker.cancel()
-                timeout.cancel()
-            }
-            for await text in stream {
-                try Task.checkCancellation()
-                return text
-            }
+            if let text = try? lines(in: image, level: level) { output.yield(text) }
+        }
+        let deadline = Task {
+            try await Task.sleep(for: timeout)
+            output.finish()
+        }
+        defer {
+            worker.cancel()
+            deadline.cancel()
+        }
+        for await text in stream {
+            try Task.checkCancellation()
+            return text
         }
         try Task.checkCancellation()
-        return try lines(in: image, level: .fast)
+        return nil
     }
 
     private static func lines(in image: CGImage, level: VNRequestTextRecognitionLevel) throws -> String {
@@ -200,6 +212,13 @@ struct Frame: Sendable {
         request.automaticallyDetectsLanguage = level == .accurate
         request.usesLanguageCorrection = false
         request.minimumTextHeight = 0.006
+        // Prefer CPU for the fallback so the local planner can use the GPU.
+        if level == .accurate, let devices = try? request.supportedComputeStageDevices[.main] {
+            for case .cpu(let cpu) in devices {
+                request.setComputeDevice(.cpu(cpu), for: .main)
+                break
+            }
+        }
         try VNImageRequestHandler(cgImage: image).perform([request])
         return (request.results ?? []).compactMap { observation in
             guard let line = observation.topCandidates(1).first else { return nil }

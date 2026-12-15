@@ -155,7 +155,7 @@ public enum Policy {
         halfwayAcknowledged = false
     }
 
-    public func submit(_ input: String, settings: Settings) {
+    public func submit(_ input: String, settings: Settings, earlier: EarlierLabels? = nil) {
         let goal = input.trimmed
         guard !goal.isEmpty else { return }
         let command = Command.parse(goal)
@@ -175,7 +175,10 @@ public enum Policy {
             guard current == generation else { return }
             do {
                 try Task.checkCancellation()
-                let result = try await execute(command, goal: goal, settings: settings)
+                let mayUseLabels =
+                    settings.mode == .guide && settings.sight != .off && settings.destination == nil
+                let result = try await execute(
+                    command, goal: goal, settings: settings, earlier: mayUseLabels ? earlier : nil)
                 try Task.checkCancellation()
                 guard current == generation else { return }
                 remember("Bellyflop: \(result)")
@@ -247,7 +250,9 @@ public enum Policy {
         return frame
     }
 
-    private func execute(_ command: Command, goal: String, settings: Settings) async throws -> String {
+    private func execute(_ command: Command, goal: String, settings: Settings, earlier: EarlierLabels?)
+        async throws -> String
+    {
         let prior = history
         if case .act(.type) = command {
             // Do not retain raw dictation as conversation history.
@@ -307,7 +312,8 @@ public enum Policy {
                 let request = try Planner.request(
                     goal: settings.mode == .guide ? goal : plan.current, preferences: settings.preferences,
                     scene: frame,
-                    history: prior + steps, guide: settings.mode == .guide, previousError: correction)
+                    history: prior + steps, guide: settings.mode == .guide, previousError: correction,
+                    earlier: earlier)
                 let reply = try await predict(request, settings: settings)
                 do {
                     action = try Planner.decode(reply)

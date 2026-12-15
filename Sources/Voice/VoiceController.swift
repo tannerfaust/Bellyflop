@@ -5,6 +5,8 @@ public enum VoiceEvent: Sendable, Equatable {
     case listening(Bool)
     /// Sent once when speech starts. Use this to pause work, never to authorize an action.
     case speechBegan
+    /// Speech ended without recognizable words. Discard any partials and samples.
+    case discarded
     /// Replaces the current hypothesis. The recognizer may still revise these words.
     case partial(String)
     /// One completed utterance. Listening continues until stopped or interrupted.
@@ -47,9 +49,9 @@ public final class VoiceController {
     }
 
     /// Whisper submits each complete utterance after a pause. Only microphone access is needed.
-    public func startWhisper(executable: URL, model: URL, language: String = "auto") {
+    public func startWhisper(executable: URL, model: URL, language: String = "auto", previews: Bool = true) {
         let cli = WhisperCLI(executable: executable, model: model, language: language)
-        begin(source: Microphone(whisper: cli), locale: .current) { _ in
+        begin(source: Microphone(whisper: cli, previews: previews), locale: .current) { _ in
             try cli.validate()
             try await VoiceAccess.microphone()
         }

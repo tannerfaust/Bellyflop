@@ -50,7 +50,8 @@ For an Apple Speech build without the C++ helper or network dependencies, run `W
 | Watch | Watch for a text label locally or check a visible condition with a model. The watcher can only report what it sees. |
 | Review | Check each model action before it runs. Direct launch and scrolling commands can run immediately. |
 | Assist | Allow common navigation while retaining review for clicks, drags, typing and other consequential inputs. |
-| Voice | Apple on-device speech with live partials, or local whisper.cpp with multilingual Base or your own GGML weights. |
+| Voice | Live text with on-device Apple Speech or local whisper.cpp. Download multilingual Base or use your own GGML weights. |
+| Screen changes | With built-in Ollama in Guide, opt in to compare labels across a spoken phrase. Ask “What just disappeared?” |
 | Models | Managed Ollama, existing Ollama, LM Studio, llama.cpp, OpenAI, Anthropic and compatible Chat Completions servers. |
 | Classifier | A second model and your own rules can block an action or ask for review. Built-in checks still apply. |
 | Interrupt | Start a new phrase, move the mouse or type in another app to pause. Resume before any input has started, or edit your request. Stop, close or double Escape to cancel. |

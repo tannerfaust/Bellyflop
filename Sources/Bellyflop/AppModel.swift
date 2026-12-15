@@ -6,8 +6,11 @@ import Voice
 
 import struct Flight.Approval
 import enum Flight.Command
+import struct Flight.EarlierLabels
 import enum Flight.Phase
 import class Flight.Runner
+import class Flight.VoiceGuide
+import struct Flight.VoiceTarget
 
 enum Page: String, CaseIterable, Identifiable {
     case start = "Start"
@@ -37,6 +40,7 @@ enum Page: String, CaseIterable, Identifiable {
     var preferences: Preferences {
         didSet {
             guard oldValue != preferences, !previewing else { return }
+            if !preferences.canSampleSpeech { guide.finish() }
             if oldValue.planner != preferences.planner || oldValue.classifier != preferences.classifier
                 || oldValue.useClassifier != preferences.useClassifier || oldValue.sight != preferences.sight
             {
@@ -56,6 +60,10 @@ enum Page: String, CaseIterable, Identifiable {
     var draft = ""
     var transcript = ""
     var listening = false
+    var sampling = false
+    @ObservationIgnored private lazy var guide = VoiceGuide(computer: desktop)
+    @ObservationIgnored private var speechTarget: VoiceTarget?
+    @ObservationIgnored var currentTarget: () -> VoiceTarget? = { MacDesktop.voiceTarget() }
     var starting = false
     var volume = 0.0
     var history: [String] = []
@@ -100,6 +108,7 @@ enum Page: String, CaseIterable, Identifiable {
     init(preview: Bool = false) {
         previewing = preview
         preferences = preview ? Preferences() : Preferences.load()
+        guide.onActivity = { [weak self] in self?.sampling = $0 }
         runner.onPhase = { [weak self] in self?.changed($0) }
         desktop.onTakeover = { [weak self] in self?.runner.pause() }
         desktop.onEscape = { [weak self] in self?.escape() }
@@ -162,13 +171,15 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     func resume() {
+        guide.finish()
         inference.config = preferences
         runner.resume(settings: preferences.settings)
     }
 
-    func submit(_ input: String? = nil) {
+    func submit(_ input: String? = nil, earlier: EarlierLabels? = nil) {
         let goal = (input ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty else { return }
+        guide.finish()
         if input == nil { draft = "" }
         if Command.parse(goal) == .stop {
             stop()
@@ -176,7 +187,8 @@ enum Page: String, CaseIterable, Identifiable {
         }
         lastRequest = goal
         inference.config = preferences
-        runner.submit(goal, settings: preferences.settings)
+        runner.submit(
+            goal, settings: preferences.settings, earlier: preferences.canSampleSpeech ? earlier : nil)
     }
 
     func restoreDraft() {
@@ -229,34 +241,44 @@ enum Page: String, CaseIterable, Identifiable {
                 voiceIssue = "Choose or install a Whisper model in Controls first."
                 return
             }
-            voice.startWhisper(executable: executable, model: model)
+            voice.startWhisper(executable: executable, model: model, previews: preferences.whisperPreviews)
         }
     }
-    func mute() {
+    private func discardSpeech() {
+        guide.finish()
+        speechTarget = nil
         earlyTask?.cancel()
         earlyPhrase = ""
-        voice.stop()
         transcript = ""
+    }
+    func mute() {
+        discardSpeech()
+        voice.stop()
         volume = 0
         starting = false
         listening = false
         refreshMonitor()
     }
-    private func onVoice(_ event: VoiceEvent) {
+    func onVoice(_ event: VoiceEvent) {
         switch event {
         case .listening(let isOn):
             listening = isOn
             starting = false
             if !isOn {
-                transcript = ""
+                discardSpeech()
                 volume = 0
-                earlyTask?.cancel()
-                earlyPhrase = ""
             }
             refreshMonitor()
             activityChanged()
         case .speechBegan:
-            if earlyPhrase.isEmpty { runner.pause(forSpeech: true) }
+            discardSpeech()
+            runner.pause(forSpeech: true)
+            speechTarget = currentTarget()
+            if let speechTarget, listening, preferences.canSampleSpeech, !phase.active {
+                guide.start(at: speechTarget)
+            }
+        case .discarded:
+            discardSpeech()
         case .level(let level): volume = level
         case .failure(let problem): voiceIssue = problem
         case .partial(let value):
@@ -267,22 +289,35 @@ enum Page: String, CaseIterable, Identifiable {
             }
             if phase.active && earlyPhrase.isEmpty { runner.pause() }
             earlyTask?.cancel()
-            guard preferences.early, earlyPhrase.isEmpty else { return }
+            guard preferences.voiceEngine == .apple, preferences.early, earlyPhrase.isEmpty else { return }
             if Self.canStartEarly(value) {
                 earlyTask = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(350))
                     guard !Task.isCancelled, let self, listening, transcript == value else { return }
+                    guard speechTarget == currentTarget() else { return }
                     earlyPhrase = value
                     submit(value)
                 }
             }
         case .final(let value):
-            earlyTask?.cancel()
             let first = earlyPhrase
-            earlyPhrase = ""
-            transcript = ""
+            let earlier = guide.finish()
+            let origin = speechTarget
+            discardSpeech()
+            if Command.parse(value) == .stop {
+                stop()
+                return
+            }
             if !first.isEmpty && Command.parse(value) == Command.parse(first) { return }
-            submit(Self.finalInstruction(value, prefix: first, phase: phase))
+            var launched = false
+            if case .act(.open) = Command.parse(first), case .done = phase { launched = true }
+            if let origin, !launched, origin != currentTarget() {
+                if draft.isEmpty { draft = value }
+                voiceIssue =
+                    "The app or display changed while you spoke. Check your draft or repeat the request."
+                return
+            }
+            submit(Self.finalInstruction(value, prefix: first, phase: phase), earlier: earlier)
         }
     }
 

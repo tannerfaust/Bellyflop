@@ -77,7 +77,7 @@ struct DisplaySpace: Equatable, Sendable {
 enum DesktopError: LocalizedError {
     case display, coordinate, recording, noFrame, unavailable, inaccessible, stale, secure, protectedApp
     case unknownApp, invalidKey, badEvent, obstruction, inactive, changed, keyboardDisplay
-    case missingMark, invalidColor, missingLabel, markLimit
+    case recognitionBusy, missingMark, invalidColor, missingLabel, markLimit
 
     var errorDescription: String? {
         switch self {
@@ -86,6 +86,7 @@ enum DesktopError: LocalizedError {
             "Couldn’t locate the keyboard target on this display. Move your pointer to the active app and retry."
         case .coordinate: "The requested position is outside the display."
         case .recording: "Allow Screen Recording for Bellyflop, then quit and reopen it."
+        case .recognitionBusy: "Text recognition is still starting. Wait a moment and try again."
         case .noFrame: "The screen stream stopped. Check Screen Recording access and try again."
         case .unavailable: "Bellyflop could not isolate its own windows from the screen stream."
         case .inaccessible: "Allow Accessibility for Bellyflop to control other apps."

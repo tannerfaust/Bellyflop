@@ -51,15 +51,21 @@ Moving your pointer or typing in another app pauses a running task. **Resume** s
 Choose Apple Speech or Whisper under **Controls**. Start with the microphone muted. Press **⌘D** to listen and speak in short phrases. Pause to submit. **Stop** cancels the current task and microphone. Muting alone leaves work running.
 
 - Apple Speech requires installed on-device recognition for your language and two permissions, Speech Recognition and Microphone. A stable partial phrase can launch a small set of common apps or clear marks. Disable early steps in Controls to wait for a complete phrase.
-- Whisper needs only the microphone. Download multilingual Base in Controls or select a trusted whisper.cpp GGML model. Voice activity can pause a task before transcription. A turn ends after roughly 720 ms of quiet. Speak for less than 28 seconds at a time. Recognition runs after each phrase. The audio travels to the bundled helper through a pipe in memory.
+- Whisper needs only the microphone. Download multilingual Base in Controls or select a trusted whisper.cpp GGML model. Voice activity can pause a task before transcription. A turn ends after roughly 720 ms of quiet. Speak for less than 28 seconds at a time. Turn on **Show words as I speak** for interim transcripts. The full phrase determines the action. A recognized stop can interrupt immediately. The audio travels to the bundled helper through a pipe in memory.
 - A new instruction supersedes the previous task. A cancelled action may already have changed something. Inspect the app before retrying. To approve an edit, use **Allow once**. Spoken instructions cannot approve a pending action.
+
+### Comparing screen changes during speech
+
+In **Controls**, turn on **Compare labels while I speak in Guide**. Choose **Guide** and **Text** or **Vision** in the bar. This option requires built-in Ollama for the planner and any enabled classifier. It starts off.
+
+While speaking, look for **Reading labels**. Ask “What was the progress percentage before this finished?” The Mac reads labels at intervals during the phrase. It keeps up to three sets of earlier labels for your question. A brief change can be missed. If you switch apps or displays during a phrase, Bellyflop can hold the request for you to check. Muting discards pending samples.
 
 ## Working with models
 
 1. **Models → Planner** picks the model for open-ended instructions. The local runtime is optional. It binds to 127.0.0.1 on port 21438 and stops on a normal quit. The first download needs roughly 4 GB free for the runtime, Qwen3.5 2B and installation files. Leave extra working space.
 2. **Models → Classifier** can independently connect to another model. Give it rules such as “Review anything involving contacts.” Failure or malformed output stops the action. The local policy always runs.
 3. Use **Refresh** for available IDs. Model availability depends on the server. Incompatible models may be listed. Use **Test model** before requesting control. Testing a hosted model may incur a charge.
-4. **Practice** uses synthetic labels and an optional image. Check that the ring lands on Coral and then Apply. A failed check means the model did not finish the task. No live app is affected.
+4. **Practice** uses a simulated palette. With **Include sample image**, Apple Vision reads the labels from the drawing and the planner gets the picture too. Check that the ring lands on Coral and then Apply. A failed check means the model did not finish the task. No live app is affected.
 5. **Session** shows recent actions and provider-reported tokens. The request counter includes retries and classifier calls. Short notices appear as usage advances. At the halfway pause the mic turns off. Press Return or click Continue to carry on, or use ⌘D to continue with voice. Limits apply to the command bar. Practice has its own small budget. Test requests are separate. Provider billing is authoritative.
 
 ## Files and removal

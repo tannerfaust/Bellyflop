@@ -21,7 +21,10 @@ struct Utterance {
         let words =
             text.contains(where: { $0.isLetter || $0.isNumber })
             ? text.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        if final { return words.isEmpty ? [] : [.final(words)] }
+        if final {
+            if words.isEmpty { return announced ? [.discarded] : [] }
+            return [.final(words)]
+        }
         guard words != partial else { return [] }
         partial = words
         lastChange = time

@@ -30,14 +30,14 @@ Test host on 14–15 December 2026 was an Apple silicon Mac with 16 GB memory, m
 
 | Coverage | Result |
 | --- | --- |
-| Flight | 59 tests cover commands, steps, consent, grammar, cancellation, request budgets, read-only watching, grouped marks and speech interruptions. |
+| Flight | 63 tests cover commands, steps, consent, grammar, cancellation, request budgets, read-only watching, grouped marks and speech interruptions. |
 | Desktop | 27 tests cover screen geometry, OCR, changed targets, Unicode, cross-display checks and resizable annotations. |
-| Voice | 23 tests include a synthesized English sentence processed by the signed Whisper helper, segmentation, cancellation and simulated Apple recognition. |
+| Voice | 25 tests include interim and final recognition of a synthesized English sentence by the signed Whisper helper, segmentation, cancellation and simulated Apple recognition. |
 | Providers | 16 tests cover reasoning settings, request formats, download progress, redirect rejection, authentication scope, cloud aliases and Keychain. |
-| App | 11 tests cover routing, per-role settings, practice isolation, download lifecycle and both temporary installer downloads. |
-| Running app | Opened Calculator, confirmed the review named Calculator, cancelled typing with two Esc presses, placed and cleared a note, discovered and tested the installed model and completed image-backed Practice. |
-| Local inference | Qwen3.5 2B returned the target at (755, 820) for a synthetic Export label. The same model acting as planner and classifier completed the two-click palette task with text, then with text and image. |
-| Further checks | Synthetic English and Russian audio transcribed through the bundled helper. Local Qwen identified Save from a Russian request, drew two pointers at distinct coordinates and waited for a simulated download status to change before reporting completion. |
+| App | 15 tests cover routing, per-role settings, speech target changes, opt-in defaults, practice isolation, real OCR of a rendered palette, download lifecycle and both temporary installer downloads. |
+| Running app | Verified bar snapping to three positions, opened Calculator, confirmed the review named Calculator, cancelled typing with two Esc presses, placed and cleared a note, discovered and tested the installed model and completed image-backed Practice. |
+| Local inference | Qwen3.5 2B returned the target at (755, 820) for a synthetic Export label. The same model acting as planner and classifier completed the two-click palette task with text, then with Apple Vision OCR and the rendered image. |
+| Further checks | Synthetic English and Russian audio transcribed through the bundled helper. Local Qwen identified Save from a Russian request, drew two pointers at distinct coordinates and waited for a simulated download status to change before reporting completion. A separate Guide test recovered “Downloading 35%” after the label changed to “Download complete”. |
 | Delivery | Local release package, independent source build, signature and unpacked app checks. |
 
 The default suite skips four optional tests for networking, Keychain and the external helper. Performance on the small synthetic tasks is not a benchmark of real desktop reliability. See [model measurements](Providers.md).
@@ -52,4 +52,4 @@ Use disposable content in a blank document. Avoid testing on a live inbox or che
 4. Try both voice engines with a physical microphone. Verify mute, silence, interruption, language handling and device disconnection.
 5. For a hosted model, use a dedicated test key and synthetic screen. Decline sharing first, then start a clean session and verify the recipient before consenting. Check provider-side usage.
 
-The preview test record does not certify live permission-gated screen recording, input injection, microphone hardware, paid API accounts, notarization, Intel or earlier macOS releases.
+The preview test record does not certify live permission-gated screen recording, input injection, microphone hardware, paid API accounts, notarization or interactive use on other hardware and macOS versions. [GitHub Actions](https://github.com/tannerfaust/Bellyflop/actions) checks the default suite and packaging on hosted Intel and Apple silicon Macs.

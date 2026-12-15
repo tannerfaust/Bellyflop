@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Security
 
-/// Runs one local whisper.cpp process per complete utterance. No audio files or shell.
+/// Runs whisper.cpp locally for an utterance or a partial transcript. No audio files or shell.
 struct WhisperCLI: Sendable {
     let executable: URL
     let model: URL

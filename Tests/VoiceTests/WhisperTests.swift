@@ -81,6 +81,34 @@ struct WhisperTests {
         #expect(clips == expected)
     }
 
+    @Test func snapshotsArePacedAndDoNotConsumeSpeech() throws {
+        var detector = WhisperSegmenter()
+        let voice = frames(70, value: 1900)
+        _ = try detector.append(voice.dropLast())
+        #expect(detector.preview() == nil)
+        _ = try detector.append(voice.suffix(1))
+        #expect(detector.preview() == WhisperSegmenter.wav(voice))
+        #expect(detector.preview() == nil)
+        _ = try detector.append(voice)
+        #expect(detector.preview() == WhisperSegmenter.wav(voice + voice))
+        #expect(try detector.append(frames(36)) == [.clip(WhisperSegmenter.wav(voice + voice + frames(36)))])
+        #expect(detector.preview() == nil)
+        _ = try detector.append(voice)
+        #expect(detector.preview() == WhisperSegmenter.wav(voice))
+    }
+
+    @Test func snapshotsSkipQuietAndSlowForLongPhrases() throws {
+        var detector = WhisperSegmenter()
+        _ = try detector.append(frames(55, value: 2000) + frames(18))
+        #expect(detector.preview() == nil)
+        _ = try detector.append(frames(300, value: 1900))
+        #expect(detector.preview() != nil)
+        _ = try detector.append(frames(70, value: 1800))
+        #expect(detector.preview() == nil)
+        _ = try detector.append(frames(70, value: 1900))
+        #expect(detector.preview() != nil)
+    }
+
     @Test func longUnbrokenNoiseIsBounded() {
         var detector = WhisperSegmenter()
         #expect(throws: VoiceError.self) { try detector.append(frames(1401, value: 3000)) }
@@ -149,7 +177,13 @@ struct WhisperTests {
             }
         }
         var detector = WhisperSegmenter()
-        let events = try detector.append(samples + frames(40))
+        let split = 2 * WhisperSegmenter.rate
+        var events = try detector.append(samples.prefix(split))
+        let snapshot = detector.preview()
+        let preview = try #require(snapshot)
+        let hypothesis = try await cli.transcribe(preview)
+        #expect(hypothesis?.localizedCaseInsensitiveContains("open") == true)
+        events += try detector.append(samples.dropFirst(split) + frames(40))
         try #require(events.count == 2)
         #expect(events.first == .speechBegan)
         guard case .clip(let clip) = events[1] else {

@@ -44,6 +44,18 @@ import Testing
             AppModel.finalInstruction(phrase, prefix: "Open Notes", phase: .done("Open Notes"))
                 == "write a title")
     }
+    @Test func visionPracticeLocatesControlsFromPixels() async throws {
+        let sim = Practice()
+        let scene = try await sim.observe(image: true, ocr: true)
+        let labels = LabelMap(scene.text)
+        #expect(scene.jpeg != nil)
+        for label in ["Coral", "Apply"] {
+            let point = try #require(labels.matches(label, exact: true).first?.center, "OCR: \(scene.text)")
+            try await sim.perform(.click(point, count: 1, right: false), on: scene, pace: .fast)
+        }
+        let result = try await sim.observe(image: true, ocr: true)
+        #expect(result.text.contains("Applied Coral"))
+    }
     @Test func rehearsalCannotTouchDesktop() async throws {
         let sim = Practice()
         let scene = try await sim.observe(image: false, ocr: true)

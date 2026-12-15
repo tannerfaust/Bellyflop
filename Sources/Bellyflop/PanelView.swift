@@ -14,7 +14,8 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Dive().frame(width: 28, height: 28).overlay(Grip()).help("Drag to a top corner or the center")
+                Dive().frame(width: 28, height: 28).overlay(Grip().frame(width: 32, height: 32)).help(
+                    "Drag to a top corner or the center")
                 TextField("", text: $app.draft)
                     .font(.system(size: 16, weight: .regular)).textFieldStyle(.plain)
                     .background(alignment: .leading) {
@@ -67,6 +68,10 @@ struct PanelView: View {
                     }.frame(height: 20)
                     Text(app.transcript.isEmpty ? "Listening on this Mac…" : app.transcript)
                         .lineLimit(3).font(.system(size: 13)).foregroundStyle(scheme.strong)
+                    if app.sampling {
+                        Label("Reading labels", systemImage: "text.viewfinder").font(.caption)
+                            .foregroundStyle(scheme.notice).fixedSize()
+                    }
                 }.padding(.horizontal, 19).padding(.bottom, 10)
             }
             if !app.voiceIssue.isEmpty {
@@ -212,22 +217,20 @@ private struct Grip: NSViewRepresentable {
     final class DragView: NSView {
         // Track the release explicitly. NSWindow.performDrag returns before a
         // drag is complete and the system may consume the final mouseUp.
-        private var start: (pointer: NSPoint, origin: NSPoint)?
+        private var anchor: NSPoint?
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {
-            guard let panel = window as? Deck else { return }
-            start = (NSEvent.mouseLocation, panel.frame.origin)
+            anchor = event.locationInWindow
         }
         override func mouseDragged(with event: NSEvent) {
-            guard let start, let panel = window as? Deck else { return }
-            let point = NSEvent.mouseLocation
-            panel.setFrameOrigin(
-                NSPoint(
-                    x: start.origin.x + point.x - start.pointer.x,
-                    y: start.origin.y + point.y - start.pointer.y))
+            guard let anchor, let panel = window as? Deck else { return }
+            let pointer = panel.convertPoint(toScreen: event.locationInWindow)
+            panel.setFrameOrigin(NSPoint(x: pointer.x - anchor.x, y: pointer.y - anchor.y))
         }
         override func mouseUp(with event: NSEvent) {
-            guard start != nil else { return }
-            start = nil
+            guard anchor != nil else { return }
+            anchor = nil
             (window as? Deck)?.didDrop()
         }
         override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }

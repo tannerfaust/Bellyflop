@@ -1,3 +1,4 @@
+import Desktop
 import Flight
 import SwiftUI
 
@@ -75,7 +76,7 @@ import SwiftUI
     }
     func observe(image: Bool, ocr: Bool) async throws -> Flight.Observation {
         pointer = nil
-        let labels = "[500,132] \(title)\n[195,435] Mint\n[500,435] Coral\n[805,435] Sky\n[500,805] Apply"
+        var labels = "[500,132] \(title)\n[195,435] Mint\n[500,435] Coral\n[805,435] Sky\n[500,805] Apply"
         var jpeg: Data?
         if image {
             let view = PaletteView(simulator: self).frame(width: 520, height: 184)
@@ -84,6 +85,10 @@ import SwiftUI
             guard let picture = renderer.cgImage else {
                 throw FlightError.message("Practice image unavailable.")
             }
+            // The vision drill uses the real OCR pipeline. The only pixels
+            // come from the in-memory drawing, never the user's display.
+            if ocr { labels = try await Frame.recognize(picture) }
+            try Task.checkCancellation()
             jpeg = NSBitmapImageRep(cgImage: picture).representation(
                 using: .jpeg, properties: [.compressionFactor: 0.9])
         }
@@ -119,9 +124,10 @@ struct PaletteView: View {
                 CGPoint(x: Double(x) / 1000 * size.width, y: Double(y) / 1000 * size.height)
             }
             let shape = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 15)
-            ctx.fill(
-                shape,
-                with: .color(simulator.applied?.color.opacity(0.45) ?? Color(white: 0.935)))
+            ctx.fill(shape, with: .color(Color(white: 0.935)))
+            if let applied = simulator.applied {
+                ctx.fill(shape, with: .color(applied.color.opacity(0.45)))
+            }
             ctx.draw(
                 Text(simulator.title).font(.system(size: 15, weight: .semibold)).foregroundColor(.ink),
                 at: point(500, 132))
@@ -173,7 +179,8 @@ struct PracticeView: View {
                 Button("Run practice") {
                     drill.begin(model: app.inference, config: app.preferences, vision: vision)
                 }.buttonStyle(Primary(compact: true))
-                Toggle("Include sample image", isOn: $vision)
+                Toggle("Include sample image", isOn: $vision).help(
+                    "Run on-device OCR on the palette and include the picture.")
             }
             Spacer()
             Text(drill.count == 1 ? "1 request" : "\(drill.count) requests").foregroundStyle(.secondary)

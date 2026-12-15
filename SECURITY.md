@@ -11,6 +11,7 @@ Bellyflop operates with the macOS permissions you grant it. This preview should 
 | Login Keychain | API keys, scoped by adapter and base URL. Changing the URL leaves the old key in its previous scope. |
 | Planner | Request, recent context, preferences, foreground app name and optionally recognized text and a JPEG of the pointer’s display. |
 | Optional classifier | Goal, foreground app name, proposed action including text to type, and classifier rules. It receives no image. |
+| Optional spoken Guide | During a phrase, up to three earlier sets of OCR labels in memory. Only a managed, local Guide request can use them. The model’s answer can mention them and stay in session history. |
 | Apple Speech or whisper.cpp | Audio on this Mac while listening. Apple Speech requires on-device support. Whisper receives WAV bytes through a pipe. |
 | Downloads | GitHub for the pinned Ollama runtime, the model registry for Ollama pulls and Hugging Face for optional Whisper Base. Building with Whisper downloads its pinned source archive. |
 

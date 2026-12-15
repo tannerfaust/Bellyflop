@@ -23,8 +23,11 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
     private var segmenter = WhisperSegmenter()
     private var transcription: Task<Void, Never>?
 
-    init(whisper: WhisperCLI? = nil) {
+    private let previews: Bool
+
+    init(whisper: WhisperCLI? = nil, previews: Bool = true) {
         self.whisper = whisper
+        self.previews = previews
     }
 
     func start(locale: Locale, sink: AsyncStream<VoiceEvent>.Continuation) {
@@ -84,20 +87,31 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
         sink?.yield(.listening(true))
     }
 
-    private func transcribe(_ wav: Data, with cli: WhisperCLI) {
+    private func transcribe(_ wav: Data, with cli: WhisperCLI, final: Bool) {
+        // A completed utterance supersedes any preview, even one whose
+        // result has already been enqueued on the capture queue.
+        transcription?.cancel()
+        turnID = UUID()
         let id = turnID
         transcription = Task { [weak self] in
-            let event: VoiceEvent
+            let event: VoiceEvent?
             do {
-                guard let text = try await cli.transcribe(wav) else { return }
-                event = .final(text)
+                let words = try await cli.transcribe(wav)
+                if final {
+                    event = words.map(VoiceEvent.final) ?? .discarded
+                } else if let words {
+                    event = .partial(words)
+                } else {
+                    event = nil
+                }
             } catch {
-                event = .failure(error.localizedDescription)
+                event = final ? .failure(error.localizedDescription) : nil
             }
             // Serialize completion with speech onset and stop, including cancellation races.
             self?.queue.async { [weak self] in
                 guard let self, turnID == id else { return }
-                sink?.yield(event)
+                transcription = nil
+                if let event { sink?.yield(event) }
             }
         }
     }
@@ -123,9 +137,12 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
                     transcription = nil
                     sink?.yield(.speechBegan)
                 case .clip(let clip):
-                    transcribe(clip, with: cli)
+                    transcribe(clip, with: cli, final: true)
                 }
             }
+        }
+        if previews, transcription == nil, let clip = segmenter.preview() {
+            transcribe(clip, with: cli, final: false)
         }
         if time - lastMeter >= 0.05 {
             lastMeter = time

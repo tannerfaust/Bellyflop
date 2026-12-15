@@ -15,6 +15,7 @@ struct WhisperSegmenter {
     private var recentVoice: UInt8 = 0
     private var speaking = false
     private var quiet = 0
+    private var previewLength = 0
     private(set) var level = 0.0
 
     mutating func append(_ input: some Sequence<Int16>) throws -> [Event] {
@@ -60,11 +61,21 @@ struct WhisperSegmenter {
                 events.append(.clip(Self.wav(samples)))
                 samples.removeAll(keepingCapacity: true)
                 speaking = false
+                previewLength = 0
                 recentVoice = 0
                 quiet = 0
             }
         }
         return events
+    }
+
+    /// Ask for a snapshot only when the decoder is free. Skip the trailing
+    /// silence and slow down on longer phrases to bound repeated work.
+    mutating func preview() -> Data? {
+        let interval = Self.frameSize * (previewLength < Self.rate * 7 ? 70 : 140)
+        guard speaking, quiet < 12, samples.count - previewLength >= interval else { return nil }
+        previewLength = samples.count
+        return Self.wav(samples)
     }
 
     /// An energy threshold alone also trips on mains hum and broadband hiss. Count

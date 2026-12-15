@@ -82,7 +82,7 @@ final class Deck: NSPanel {
 }
 
 @MainActor final class Host: NSObject, NSApplicationDelegate {
-    let state = AppModel()
+    let state = AppModel(preview: CommandLine.arguments.contains("--smoke-test"))
     let panel = Deck()
     let hotkey = Hotkey()
     var settings: NSWindow?
@@ -307,8 +307,11 @@ final class Deck: NSPanel {
     private func snap() {
         guard let screen = panel.screen ?? mouseScreen else { return }
         lastScreen = screen
-        let t = (panel.frame.midX - screen.frame.minX) / screen.frame.width
-        state.preferences.dock = t < 0.35 ? .left : t > 0.65 ? .right : .center
+        let rect = screen.visibleFrame
+        let travel = max(0, rect.width - panel.frame.width - 32)
+        let offset = panel.frame.midX - rect.midX
+        state.preferences.dock =
+            abs(offset) <= travel / 4 || travel == 0 ? .center : offset < 0 ? .left : .right
         position()
     }
     private func position() {

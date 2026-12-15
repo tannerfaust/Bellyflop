@@ -17,6 +17,13 @@ public final class MacDesktop: Computer {
 
     public init() {}
 
+    public static func voiceTarget() -> VoiceTarget? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            let screen = try? DisplaySpace.underPointer()
+        else { return nil }
+        return VoiceTarget(pid: app.processIdentifier, displayID: screen.id)
+    }
+
     /// Invalidate the previous command's pixels and target even if voice or
     /// takeover monitoring remains active across consecutive commands.
     public func endObservation() {

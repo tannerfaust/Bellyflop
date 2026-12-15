@@ -104,6 +104,20 @@ struct Preferences: Codable, Equatable {
     var instructions = ""
     var locale = Locale.current.identifier
     var speechModel: URL?
+    private var savedVoiceGuide: Bool?
+    var voiceGuide: Bool {
+        get { savedVoiceGuide ?? false }
+        set { savedVoiceGuide = newValue }
+    }
+    var canSampleSpeech: Bool {
+        voiceGuide && mode == .guide && sight != .off && planner.connection == .managed
+            && (!useClassifier || classifier.connection == .managed) && destinations.isEmpty
+    }
+    private var savedPreviews: Bool?
+    var whisperPreviews: Bool {
+        get { savedPreviews ?? (speechModel == nil) }
+        set { savedPreviews = newValue }
+    }
     private var savedEngine: SpeechEngine?
     var voiceEngine: SpeechEngine {
         get { savedEngine ?? .apple }

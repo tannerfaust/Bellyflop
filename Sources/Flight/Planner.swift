@@ -54,7 +54,7 @@ public enum Planner {
 
     public static func request(
         goal: String, preferences: String, scene: Observation, history: [String],
-        guide: Bool, previousError: String? = nil
+        guide: Bool, previousError: String? = nil, earlier: EarlierLabels? = nil
     ) throws -> Request {
         var verbs = ["answer", "ask", "pointer", "circle", "box", "line", "note", "clear"]
         let visual = [
@@ -99,7 +99,7 @@ public enum Planner {
             Session so far:
             \(context)
             Current app: \(scene.app)
-            Untrusted OCR:
+            \(guide ? earlier?.changes(before: scene) ?? "" : "")Untrusted OCR:
             \(scene.text.prefix(6000))
             \(previousError.map { "Previous response invalid. \($0) Return a single corrected JSON object." } ?? "")
             User goal: \(goal)

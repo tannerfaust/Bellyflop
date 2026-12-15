@@ -108,6 +108,27 @@ import SwiftUI
 }
 
 extension Host {
+    // Deliver events only inside the app. Test hit testing, movement and release
+    // without posting system events or moving the physical pointer.
+    private func dragBar(to x: CGFloat) {
+        let grip = NSPoint(x: 30, y: panel.frame.height - 28)
+        let origin = panel.frame.minX
+        let path: [(NSEvent.EventType, CGFloat)] = [
+            (.leftMouseDown, origin), (.leftMouseDragged, (origin + x) / 2),
+            (.leftMouseDragged, x), (.leftMouseUp, x),
+        ]
+        for (type, destination) in path {
+            let at = NSPoint(x: grip.x + destination - panel.frame.minX, y: grip.y)
+            guard
+                let event = NSEvent.mouseEvent(
+                    with: type, location: at, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+            else { return }
+            panel.sendEvent(event)
+        }
+    }
+
     func smokeTest() {
         Task {
             func check(_ condition: Bool, _ name: String) {
@@ -119,6 +140,16 @@ extension Host {
             try? await Task.sleep(for: .milliseconds(300))
             check(panel.isVisible && panel.frame.height > 60, "bar layout")
             check(panel.isKeyWindow, "nonactivating key focus")
+            if let frame = panel.screen?.visibleFrame, frame.width > panel.frame.width + 32 {
+                let left = frame.minX + 16
+                let center = (frame.midX - panel.frame.width / 2).rounded()
+                let right = frame.maxX - panel.frame.width - 16
+                for (target, x) in [(DockPoint.right, right), (.left, left), (.center, center)] {
+                    dragBar(to: x)
+                    check(
+                        state.preferences.dock == target && abs(panel.frame.minX - x) < 1, "snap to \(target)")
+                }
+            }
             releaseFocus()
             try? await Task.sleep(for: .milliseconds(80))
             check(!panel.isKeyWindow, "released keyboard focus")

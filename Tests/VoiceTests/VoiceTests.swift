@@ -52,7 +52,7 @@ struct UtteranceTests {
         _ = turn.transcription("don't", final: false, at: 31)
         #expect(turn.transcription("", final: false, at: 31.1) == [.partial("")])
         #expect(turn.observe(decibels: -70, at: 32) == .listen)
-        #expect(turn.transcription("", final: true, at: 32.1).isEmpty)
+        #expect(turn.transcription("", final: true, at: 32.1) == [.discarded])
     }
 
     @Test func meterHandlesClippingAndMissingLevels() {

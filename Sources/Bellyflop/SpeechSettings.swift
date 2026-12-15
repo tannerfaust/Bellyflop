@@ -50,10 +50,15 @@ struct SpeechSettings: View {
                 Button("Choose file…") { browse() }.disabled(app.speechDownload != nil)
             }
             if !app.speechInstallIssue.isEmpty { Text(app.speechInstallIssue).foregroundStyle(.orange) }
+            Toggle("Show words as I speak", isOn: $app.preferences.whisperPreviews)
             caption(
-                "Speak, then pause. Whisper detects the language and transcribes each phrase on this Mac. Only microphone access is needed. Choose a trusted whisper.cpp GGML .bin file for another model."
+                "Whisper detects the language locally. Previews use more power. Pause to submit the full phrase. Only microphone access is needed. Choose a trusted GGML .bin file for another model."
             )
         }
+        Toggle("Compare labels while I speak in Guide", isOn: $app.preferences.voiceGuide)
+        caption(
+            "With built-in Ollama and Text or Vision, sample screen text during a phrase. Ask what changed. Earlier labels stay on this Mac and are discarded after the request."
+        )
     }
 
     private func browse() {
