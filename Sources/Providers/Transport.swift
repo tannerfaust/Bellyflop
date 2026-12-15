@@ -66,8 +66,23 @@ struct Transport: Sendable {
         return request
     }
 
-    func fetch<T: Decodable>(_ request: URLRequest) async throws -> T {
-        let data = try await transfer(request, expectsJSON: true)
+    // Both a native model check and a generation use POST. Only the latter sends a prompt.
+    enum Query {
+        case modelCheck, generation
+
+        func failure(for code: URLError.Code) -> ProviderError {
+            switch (self, code) {
+            case (.modelCheck, .timedOut): .modelCheckTimedOut
+            case (.modelCheck, .networkConnectionLost): .modelCheckInterrupted
+            case (.generation, .timedOut): .replyTimedOut
+            case (.generation, .networkConnectionLost): .replyInterrupted
+            default: .unavailable
+            }
+        }
+    }
+
+    func fetch<T: Decodable>(_ request: URLRequest, for query: Query) async throws -> T {
+        let data = try await transfer(request, query: query)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let result = try? decoder.decode(T.self, from: data) else { throw ProviderError.malformed }
@@ -85,7 +100,7 @@ struct Transport: Sendable {
     }
 
     private func transfer(
-        _ request: URLRequest, expectsJSON: Bool = false, progress: (@Sendable (PullProgress) -> Void)? = nil
+        _ request: URLRequest, query: Query? = nil, progress: (@Sendable (PullProgress) -> Void)? = nil
     ) async throws -> Data {
         try Task.checkCancellation()
         let session = progress != nil ? Self.downloads : (endpoint.isLoopback ? Self.local : Self.remote)
@@ -96,7 +111,7 @@ struct Transport: Sendable {
             guard let http = response as? HTTPURLResponse else { throw ProviderError.malformed }
             guard (200..<300).contains(http.statusCode) else { throw ProviderError.status(http.statusCode) }
             // An event stream can keep the JSON reader waiting for a document that never arrives.
-            if expectsJSON, http.mimeType?.lowercased() == "text/event-stream" {
+            if query != nil, http.mimeType?.lowercased() == "text/event-stream" {
                 throw ProviderError.unexpectedStream
             }
             let limit = progress == nil ? 2 * 1024 * 1024 : 64 * 1024
@@ -127,7 +142,10 @@ struct Transport: Sendable {
         } catch {
             if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             if let failure = error as? ProviderError { throw failure }
-            if (error as? URLError)?.code == .timedOut { throw ProviderError.timedOut }
+            if let code = (error as? URLError)?.code {
+                if let query { throw query.failure(for: code) }
+                if code == .timedOut { throw ProviderError.timedOut }
+            }
             throw ProviderError.unavailable
         }
     }

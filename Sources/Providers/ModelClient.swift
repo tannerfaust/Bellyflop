@@ -95,7 +95,8 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             payload["format"] = format
             // A cloud stub might have been renamed since model selection. Check before sending
             // prompts or images, using only the model ID.
-            let info: OllamaInfo = try await server.fetch(server.request("api/show", body: ["model": model]))
+            let info: OllamaInfo = try await server.fetch(
+                server.request("api/show", body: ["model": model]), for: .modelCheck)
             if info.remote { throw ProviderError.cloud }
             if let capabilities = info.capabilities {
                 if image != nil && !capabilities.contains("vision") { throw ProviderError.vision }
@@ -109,7 +110,8 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             // Keep the prompt intact both on input and when generation fills the context.
             payload["truncate"] = false
             payload["shift"] = false
-            let reply: OllamaReply = try await server.fetch(server.request("api/chat", body: payload))
+            let reply: OllamaReply = try await server.fetch(
+                server.request("api/chat", body: payload), for: .generation)
             if reply.message.refusal != nil { throw ProviderError.refused }
             // When done_reason is absent, require a positive count below the generation limit.
             let belowLimit = (1..<maxTokens).contains(reply.evalCount ?? 0)
@@ -124,7 +126,7 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             let request = try chatRequest(
                 model: model, system: system, prompt: prompt, image: image,
                 json: format != nil, maxTokens: maxTokens)
-            let reply: OpenAIReply = try await server.fetch(request)
+            let reply: OpenAIReply = try await server.fetch(request, for: .generation)
             guard reply.choices.count == 1, let choice = reply.choices.first else {
                 throw ProviderError.malformed
             }
@@ -157,7 +159,8 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             payload["system"] = system
             payload["messages"] = [user]
             payload["max_tokens"] = maxTokens
-            let reply: ClaudeReply = try await server.fetch(server.request("messages", body: payload))
+            let reply: ClaudeReply = try await server.fetch(
+                server.request("messages", body: payload), for: .generation)
             if reply.stopReason == "refusal" { throw ProviderError.refused }
             // We never supply custom stop sequences.
             guard reply.stopReason == "end_turn" else { throw ProviderError.incomplete }
@@ -205,10 +208,10 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
         let names: [String]
         switch server.endpoint.kind {
         case .ollama:
-            let result: OllamaList = try await server.fetch(server.request("api/tags"))
+            let result: OllamaList = try await server.fetch(server.request("api/tags"), for: .modelCheck)
             names = result.models.filter { !$0.remote }.compactMap { $0.name ?? $0.model }
         case .anthropic, .openAI:
-            let result: ModelList = try await server.fetch(server.request("models"))
+            let result: ModelList = try await server.fetch(server.request("models"), for: .modelCheck)
             names = result.data.map(\.id)
         }
         return Set(names.compactMap { try? server.endpoint.modelID($0) }).sorted()

@@ -86,6 +86,7 @@ extension UInt8 {
 enum ProviderError: LocalizedError, Equatable {
     case address, localOnly, key, model, cloud, vision, invalidSchema, tooLarge, incomplete, malformed
     case unavailable, timedOut, pullFailed, refused, unexpectedStream
+    case modelCheckTimedOut, modelCheckInterrupted, replyTimedOut, replyInterrupted
     case reasoningLimit(canDisable: Bool)
     case status(Int)
     case keychain(Int32)
@@ -110,6 +111,14 @@ enum ProviderError: LocalizedError, Equatable {
             "The server sent an event stream. Use an endpoint that supports non-streaming JSON replies."
         case .unavailable: "Couldn’t reach the model server. Check that it’s running and verify the base URL."
         case .timedOut: "The model server timed out. Try again or choose a smaller model."
+        case .modelCheckTimedOut:
+            "The model check timed out. It sent no prompt. Check the server, then use Refresh in Models."
+        case .modelCheckInterrupted:
+            "Connection lost during the model check. It sent no prompt. Try Refresh in Models."
+        case .replyTimedOut:
+            "The reply timed out. The server may still be working. Check its activity before resending."
+        case .replyInterrupted:
+            "Connection lost while waiting for a reply. Check server activity before resending."
         case .pullFailed: "Download interrupted. Check the model tag, connection and available disk space."
         case .refused: "The model declined this request."
         case .status(let code):
