@@ -137,3 +137,16 @@ extension CommandSuggestionTests {
         }
     }
 }
+
+extension CommandSuggestionTests {
+    @Test func aTabOrMenuCanAlsoBeTheLabel() {
+        for (question, title) in [
+            ("Where is Tab?", "Tab"), ("Where is the menu?", "menu"),
+            ("Where is Duplicate Tab?", "Duplicate Tab"), ("Where is Pin Tab?", "Pin Tab"),
+            ("Where is the Main Menu?", "Main Menu"), ("Where is the File menu?", "File"),
+            ("Where is Page Setup menu?", "Page Setup"),
+        ] {
+            #expect(Command.suggestion(for: question) == "Point to " + title, "\(question)")
+        }
+    }
+}

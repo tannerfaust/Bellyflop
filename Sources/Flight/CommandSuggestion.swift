@@ -152,13 +152,6 @@ private enum Intent: Sendable {
         "reminders", "messages", "music", "photos", "pages", "numbers", "keynote", "xcode", "slack",
         "firefox", "google chrome", "visual studio code", "system settings", "quicktime player",
     ]
-    private static let controls: Set<String> = [
-        "save", "save as", "cancel", "done", "apply", "edit", "file", "view", "help", "search",
-        "open", "settings", "preferences", "share", "send", "export", "print", "continue", "ok",
-        "next", "back", "close", "add", "sign in", "download", "undo", "redo", "copy", "paste",
-        "import", "new tab", "next tab", "previous tab", "close tab", "new folder", "page setup",
-        "new window", "open file", "copy link", "select all", "select", "delete", "rename",
-    ]
     private static let exclusions: Set<String> = [
         "and", "or", "then", "never", "no", "not", "dont", "except", "without", "stop", "instead",
         "if", "but", "before", "after", "unless", "also", "actually", "rather", "while", "until",
@@ -250,7 +243,16 @@ private enum Intent: Sendable {
         let descriptor = ["button", "menu", "tab", "field", "link", "control", "arrow"].contains(
             visible.last ?? "")
         // "New Tab" can itself be a title. Don't silently shorten it to "New".
-        let known = (1...3).contains { controls.contains(visible.suffix($0).joined(separator: " ")) }
+        let controls = LabelMap.controlTitles
+        let known = (2...3).contains { controls.contains(visible.suffix($0).joined(separator: " ")) }
+        if descriptor && !known, let last = visible.last, controls.contains(last) {
+            let stem = visible.dropLast()
+            let prefix = stem.last == "the" ? stem.dropLast() : stem
+            if classify(Array(prefix) + ["@label"]) == .point {
+                let title = String(original[visible.count - 1])
+                return ("Point to " + title, .locate(title, .pointer))
+            }
+        }
         let end = visible.count - (descriptor && !known ? 1 : 0)
         for length in [1, 2, 3] where end > length {
             let span = (end - length)..<end

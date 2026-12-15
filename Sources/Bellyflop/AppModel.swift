@@ -213,7 +213,7 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     private func isStop(_ text: String) -> Bool {
-        Command.parse(text) == .stop || ((confirmingLive || live != nil) && LiveSession.stopPhrase(text))
+        Command.isStopPhrase(text) || ((confirmingLive || live != nil) && LiveSession.stopPhrase(text))
     }
 
     enum Starter: String, CaseIterable {
@@ -430,7 +430,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .failure(let problem): voiceIssue = problem
         case .partial(let value):
             withdrawEdit()
-            if Command.parse(value) == .stop {
+            if Command.isStopPhrase(value) {
                 stop()
                 return
             }
@@ -450,7 +450,7 @@ enum Page: String, CaseIterable, Identifiable {
                 }
             }
         case .final(let value):
-            if Command.parse(value) == .stop {
+            if Command.isStopPhrase(value) {
                 stop()
                 return
             }
