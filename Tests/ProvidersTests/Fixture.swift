@@ -8,10 +8,13 @@ final class Fixture: Sendable {
         let bytes: Data
         let stall: Bool
 
-        init(_ body: String, status: Int = 200, header: String = "", stall: Bool = false) {
+        init(
+            _ body: String, status: Int = 200, header: String = "", stall: Bool = false,
+            contentType: String = "application/x-ndjson"
+        ) {
             let length = body.utf8.count + (stall ? 1 : 0)
             let headers =
-                "HTTP/1.1 \(status) Fixture\r\nContent-Length: \(length)\r\nConnection: close\r\nContent-Type: application/x-ndjson\r\n\(header)\r\n"
+                "HTTP/1.1 \(status) Fixture\r\nContent-Length: \(length)\r\nConnection: close\r\nContent-Type: \(contentType)\r\n\(header)\r\n"
             bytes = Data((headers + body).utf8)
             self.stall = stall
         }

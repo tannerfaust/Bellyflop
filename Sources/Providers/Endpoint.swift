@@ -85,7 +85,7 @@ extension UInt8 {
 /// These descriptions intentionally omit remote response bodies, URLs, and request contents.
 enum ProviderError: LocalizedError, Equatable {
     case address, localOnly, key, model, cloud, vision, invalidSchema, tooLarge, incomplete, malformed
-    case unavailable, timedOut, pullFailed, refused
+    case unavailable, timedOut, pullFailed, refused, unexpectedStream
     case reasoningLimit(canDisable: Bool)
     case status(Int)
     case keychain(Int32)
@@ -106,6 +106,8 @@ enum ProviderError: LocalizedError, Equatable {
         case .reasoningLimit(false):
             "The model hit its limit while reasoning. Try another model."
         case .malformed: "No usable reply. Check the provider, base URL and model."
+        case .unexpectedStream:
+            "The server sent an event stream. Use an endpoint that supports non-streaming JSON replies."
         case .unavailable: "Couldn’t reach the model server. Check that it’s running and verify the base URL."
         case .timedOut: "The model server timed out. Try again or choose a smaller model."
         case .pullFailed: "Download interrupted. Check the model tag, connection and available disk space."

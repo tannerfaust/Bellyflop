@@ -67,7 +67,7 @@ struct Transport: Sendable {
     }
 
     func fetch<T: Decodable>(_ request: URLRequest) async throws -> T {
-        let data = try await transfer(request)
+        let data = try await transfer(request, expectsJSON: true)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let result = try? decoder.decode(T.self, from: data) else { throw ProviderError.malformed }
@@ -85,7 +85,7 @@ struct Transport: Sendable {
     }
 
     private func transfer(
-        _ request: URLRequest, progress: (@Sendable (PullProgress) -> Void)? = nil
+        _ request: URLRequest, expectsJSON: Bool = false, progress: (@Sendable (PullProgress) -> Void)? = nil
     ) async throws -> Data {
         try Task.checkCancellation()
         let session = progress != nil ? Self.downloads : (endpoint.isLoopback ? Self.local : Self.remote)
@@ -95,6 +95,10 @@ struct Transport: Sendable {
             defer { task.cancel() }
             guard let http = response as? HTTPURLResponse else { throw ProviderError.malformed }
             guard (200..<300).contains(http.statusCode) else { throw ProviderError.status(http.statusCode) }
+            // An event stream can keep the JSON reader waiting for a document that never arrives.
+            if expectsJSON, http.mimeType?.lowercased() == "text/event-stream" {
+                throw ProviderError.unexpectedStream
+            }
             let limit = progress == nil ? 2 * 1024 * 1024 : 64 * 1024
             if progress == nil, response.expectedContentLength > limit { throw ProviderError.tooLarge }
             return try await withTaskCancellationHandler {
