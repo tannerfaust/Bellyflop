@@ -87,6 +87,13 @@ public enum Policy {
     public private(set) var phase = Phase.idle {
         didSet { onPhase(phase) }
     }
+    // A completed turn does not imply the app accepted the requested edit.
+    public enum ResultKind: String, Sendable {
+        case reply = "Bellyflop"
+        case clarification = "Model question"
+        case unverifiedReport = "Unverified model report"
+    }
+    public private(set) var resultKind = ResultKind.reply
     public private(set) var history: [String] = []
     public private(set) var calls = 0
     public private(set) var tokens = 0
@@ -107,6 +114,7 @@ public enum Policy {
     }
     private func cancel() {
         generation &+= 1
+        resultKind = .reply
         computer.endObservation()
         task?.cancel()
         task = nil
@@ -181,7 +189,7 @@ public enum Policy {
                     command, goal: goal, settings: settings, earlier: mayUseLabels ? earlier : nil)
                 try Task.checkCancellation()
                 guard current == generation else { return }
-                remember("Bellyflop: \(result)")
+                remember("\(resultKind.rawValue): \(result)")
                 phase = .done(result)
             } catch {
                 guard current == generation else { return }
@@ -334,7 +342,12 @@ public enum Policy {
             }
             previous = action
             switch action {
-            case .answer(let s), .ask(let s): return s
+            case .answer(let text):
+                if inputStarted { resultKind = .unverifiedReport }
+                return text
+            case .ask(let text):
+                resultKind = .clarification
+                return text
             case .wait(let ms):
                 phase = .running("Waiting for \(frame.app)…")
                 try await Task.sleep(for: .milliseconds(ms))

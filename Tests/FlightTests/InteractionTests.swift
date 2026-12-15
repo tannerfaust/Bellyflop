@@ -54,6 +54,30 @@ struct InteractionTests {
         return f
     }
 
+    // The same two inputs can lead to opposite results. Neither screenshot
+    // nor a model answer proves that the application wrote a file.
+    @Test(arguments: ["Report.PDF", "Save failed. Disk full."])
+    func modelReportIsUnverifiedAfterInput(_ outcome: String) async throws {
+        let f = exportFixture([pdf, save, #"{"action":"answer","text":"Saved as PDF"}"#])
+        defer { f.runner.stop() }
+        f.mac.beforeFrame = { [weak mac = f.mac] in
+            guard let mac else { return }
+            mac.labels = mac.actions.count < 2 ? ExportSheet(mac.actions).labels : "[80,90] " + outcome
+        }
+        let select = try await f.approval("Select PDF, then click Save")
+        f.runner.approve(select)
+        let confirm = try await f.approval()
+        f.runner.approve(confirm)
+        try await f.finishTurn()
+        #expect(f.model.requests.last?.prompt.contains(outcome) == true)
+        #expect(f.runner.resultKind == .unverifiedReport)
+        #expect(f.runner.history.last == "Unverified model report: Saved as PDF")
+        #expect(f.mac.actions.count == 2 && f.runner.calls == 3)
+        try await f.finishTurn("2+2")
+        #expect(f.runner.resultKind == .reply)
+        #expect(f.runner.history.last == "Bellyflop: 4")
+    }
+
     @Test func redirectAfterClarificationSavesOnlyTheRevisedFormat() async throws {
         let f = exportFixture([
             #"{"action":"ask","text":"Which format?"}"#,
@@ -63,6 +87,8 @@ struct InteractionTests {
         let goal = "Select the export format, then click Save"
         try await f.finishTurn(goal)
         #expect(f.mac.actions.isEmpty && f.runner.calls == 1)
+        #expect(f.runner.resultKind == .clarification)
+        #expect(f.runner.history.last == "Model question: Which format?")
         let chooseCSV = try await f.approval("Select CSV, then click Save")
         let followUp = try #require(f.model.requests.last)
         #expect(followUp.prompt.contains(goal) && followUp.prompt.contains("Which format?"))

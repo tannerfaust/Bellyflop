@@ -183,7 +183,17 @@ struct PanelView: View {
             }.padding(.horizontal, 18).padding(.bottom, 10)
         case .done(let message):
             HStack(alignment: .top, spacing: 8) {
-                result(message)
+                VStack(alignment: .leading, spacing: 4) {
+                    switch app.runner.resultKind {
+                    case .reply: EmptyView()
+                    case .clarification:
+                        Text("Model question").font(.caption).foregroundStyle(scheme.detail)
+                    case .unverifiedReport:
+                        Text("Model report · Check the result in the app")
+                            .font(.caption).foregroundStyle(scheme.notice)
+                    }
+                    result(message)
+                }
                 PanelButton(icon: "doc.on.doc", hint: "Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(message, forType: .string)
