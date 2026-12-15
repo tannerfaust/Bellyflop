@@ -7,7 +7,7 @@ Open it from the Dock, the wave in the menu bar or **⌃⌥Space**. Drag the div
 | Shortcut | Result |
 | --- | --- |
 | ⌃⌥Space | Show or hide the bar. Choose another shortcut under Controls. |
-| Return | Submit the draft. At the halfway budget pause, continue without losing the draft. App actions and sharing still require their own buttons. |
+| Return | Submit the draft. At the halfway budget pause, a Stop command cancels. Otherwise Return continues and keeps the draft. App actions and sharing still require their own buttons. |
 | ⌘D | Toggle the microphone while the bar has focus. |
 | ⌘, | Open Controls. |
 | Esc twice within a second | Cancel work and stop listening. Global keyboard monitoring requires Accessibility. |
@@ -54,7 +54,7 @@ Choose Apple Speech or Whisper under **Controls**. Start with the microphone mut
 
 - Apple Speech requires installed on-device recognition for your language and two permissions, Speech Recognition and Microphone. A stable partial phrase can launch a small set of common apps or clear marks. Disable early steps in Controls to wait for a complete phrase.
 - Whisper needs only the microphone. Download multilingual Base in Controls or select a trusted whisper.cpp GGML model. Voice activity can pause a task before transcription. A turn ends after roughly 720 ms of quiet. Speak for less than 28 seconds at a time. Turn on **Show words as I speak** for interim transcripts. The full phrase determines the action. A recognized stop can interrupt immediately. The audio travels to the bundled helper through a pipe in memory.
-- A new instruction supersedes the previous task. A cancelled action may already have changed something. Inspect the app before retrying. To approve an edit, use **Allow once**. Spoken instructions cannot approve a pending action.
+- A typed correction supersedes the current spoken phrase, even if its transcript arrives later. A spoken Stop still cancels. A cancelled action may already have changed something. Inspect the app before retrying. To approve an edit, use **Allow once**. Spoken instructions cannot approve a pending action.
 
 ### Comparing screen changes during speech
 
