@@ -152,4 +152,32 @@ import Testing
         #expect(f.mac.actions == [note])
         #expect(f.yielded == 0)
     }
+
+    @Test(arguments: [false, true])
+    func liveUsesTheExplicitClassifierEvenWithOrdinarySettings(remotePlanner: Bool) async throws {
+        let f = FlightFixture([#"{"verdict":"allow"}"#])
+        defer { f.runner.stop() }
+        f.settings.sight = .vision
+        f.settings.classifier = true
+        f.settings.classifierSharing = .remote("check.example.invalid")
+        f.settings.destination = remotePlanner ? "plan.example.invalid" : nil
+        attempt(f, .key("left"))
+        let grant = try await f.approval()
+        #expect(grant.kind == .sharing && grant.button == "Share once")
+        #expect(grant.title.contains("check.example.invalid") && !grant.title.contains("plan.example.invalid"))
+        #expect(f.model.requests.isEmpty && f.mac.actions.isEmpty)
+    }
+
+    @Test func liveLocalCheckDoesNotAskToShareWithThePlanner() async throws {
+        let f = FlightFixture([#"{"verdict":"allow"}"#])
+        defer { f.runner.stop() }
+        f.settings.sight = .vision
+        f.settings.classifier = true
+        f.settings.classifierSharing = .local
+        f.settings.destination = "plan.example.invalid"
+        attempt(f, .key("left"))
+        let grant = try await f.approval()
+        #expect(grant.kind == .action && f.mac.actions.isEmpty)
+        #expect(f.model.requests.map(\.review) == [true])
+    }
 }

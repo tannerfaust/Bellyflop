@@ -20,6 +20,15 @@ public struct Settings: Sendable {
     }
     public var destination: String?
     public var classifierSharing = ClassifierSharing.withPlanner
+
+    public var classifierHost: String? {
+        switch classifierSharing {
+        case .withPlanner: destination
+        case .local: nil
+        case .remote(let host): host
+        }
+    }
+
     public init() {}
 }
 
@@ -330,7 +339,7 @@ public enum Policy {
         }
         switch (purpose, settings.classifierSharing) {
         case (.liveCheck, _):
-            if let destination = settings.destination {
+            if let destination = settings.classifierHost {
                 try await requestApproval(
                     Approval(
                         "Check this step with \(destination)?",

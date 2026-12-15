@@ -164,4 +164,31 @@ struct SessionTests {
         f.runner.submit("  ", settings: f.settings)
         #expect(f.runner.lastGoal == "Note label-19")
     }
+
+    @Test(arguments: [false, true])
+    func aPlanCannotAuthorizeTheReviewerOnItsOwnHost(localPlanner: Bool) async throws {
+        let f = FlightFixture([#"{"action":"type","text":"sample"}"#, #"{"verdict":"allow"}"#])
+        defer { f.runner.stop() }
+        let host = "both.example.invalid"
+        f.settings.classifier = true
+        f.settings.classifierSharing = .remote(host)
+        f.settings.destination = localPlanner ? nil : host
+        f.settings.sight = .vision
+        f.runner.submit("Write a greeting", settings: f.settings)
+        if !localPlanner {
+            let plan = try await f.approval()
+            try #require(plan.kind == .sharing && f.model.requests.isEmpty && f.mac.captures.isEmpty)
+            f.runner.approve(plan)
+            f.runner.approve(plan)
+        }
+        let check = try await f.approval()
+        try #require(check.kind == .sharing && check.title.contains(host))
+        #expect(f.model.requests.map(\.review) == [false])
+        f.runner.approve(check)
+        f.runner.approve(check)
+        let edit = try await f.approval()
+        #expect(edit.kind == .action && f.mac.actions.isEmpty)
+        #expect(f.model.requests.map(\.review) == [false, true])
+        #expect(f.model.requests.first?.jpeg != nil && f.model.requests.last?.jpeg == nil)
+    }
 }

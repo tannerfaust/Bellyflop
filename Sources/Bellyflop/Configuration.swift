@@ -119,7 +119,7 @@ struct Preferences: Codable, Equatable {
     var liveSettings: Settings {
         var s = settings
         s.sight = .vision
-        s.destination = useClassifier && classifier.remote ? classifier.host : nil
+        s.destination = s.classifierHost
         if s.mode == .assist { s.mode = .review }
         return s
     }
