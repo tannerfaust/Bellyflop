@@ -73,6 +73,51 @@ enum FieldEvidence {
         }
     }
 
+    // Distinct opt-in. Never turn on the microphone or speaker tests when
+    // asking for a file replay. Only the literal fixture can reach the pad.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_SILENT_PAD"] == "1"))
+    func silentFileToPad() async throws {
+        try await run { pad in
+            let heard = try await FileSpeech.decode("Type the word hello.")
+            try #require(FieldEvidence.canReview(.type("hello"), heard: heard))
+            try await FieldRoutine.run(
+                padURL: pad,
+                voiceCheck: { target in
+                    let app = AppModel(preview: true)
+                    app.preferences.voiceEngine = .whisper
+                    app.preferences.mode = .review
+                    defer { app.stop() }
+                    guard let field = focusedEditor(in: target.pid), app.currentTarget() == target else {
+                        throw Failure.missingEditor
+                    }
+                    app.onVoice(.speechBegan)
+                    app.onVoice(.final(heard))
+                    for _ in 0..<60 {
+                        if case .approval = app.phase { break }
+                        if !app.phase.active { break }
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                    guard case .approval(let request) = app.phase, request.kind == .action,
+                        request.detail == "Type “hello”", request.displayID == target.displayID,
+                        app.runner.calls == 0
+                    else { throw Failure.missingApproval }
+                    var text: CFTypeRef?
+                    guard focusedEditor(in: target.pid) == field,
+                        AXUIElementCopyAttributeValue(field, kAXValueAttribute as CFString, &text) == .success,
+                        text as? String == "", app.currentTarget() == target
+                    else { throw Failure.missingEditor }
+                    try Task.checkCancellation()
+                    app.runner.approve(request)
+                    for _ in 0..<60 {
+                        if !app.phase.active { break }
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                    try #require(app.phase == .done("Typed the requested text."))
+                    print("Whisper file replay · exact approved edit, no audio devices")
+                })
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_EDIT"] == "1"))
     func reviewsSpeechThenTypesIntoThePad() async throws {
         try await run(spokenEdit)
@@ -163,7 +208,10 @@ enum FieldEvidence {
             })
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_AV"] == "1"))
+    @Test(
+        .enabled(
+            if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_AV"] == "1"
+                || ProcessInfo.processInfo.environment["BELLYFLOP_SILENT_PAD"] == "1"))
     func noticesRealChangeWhileStartingWithoutAudio() async throws {
         try await run(silentChange)
     }
@@ -175,6 +223,7 @@ enum FieldEvidence {
                 let app = AppModel(preview: true)
                 app.preferences.mode = .guide
                 app.preferences.liveEngine = .local
+                app.preferences.liveAudioReplies = false
                 app.preferences.liveWatch = true
                 defer { app.stop() }
                 try #require(app.currentTarget() == target)
@@ -192,6 +241,16 @@ enum FieldEvidence {
                 }
                 let noticed = live.frames > before && FieldEvidence.identifiedChange(live.reply)
                 print("Live hardware · automatic change noticed \(noticed), started muted \(live.muted)")
+                if !noticed {
+                    // Log only fixture matches. Never log a captured frame or its description.
+                    let values = live.reply.split(whereSeparator: { !$0.isNumber })
+                    print(
+                        "Change check · new frame \(live.frames > before) · answer \(!live.reply.isEmpty) · stopped \(live.stopped)"
+                    )
+                    print(
+                        "Change check · earlier \(values.contains("61")) · current \(values.contains("83")) · ordered \(values == ["61", "83"])"
+                    )
+                }
                 try #require(noticed)
                 try #require(live.heard.isEmpty && live.level == 0 && live.muted && !live.stopped)
             })

@@ -10,6 +10,8 @@ Run from the project root with Xcode selected.
 | `xcrun swift-format lint --strict -r Sources Tests` | Swift style checks |
 | `Scripts/build.sh` | Release build, verified whisper.cpp source download, static speech helper, ad hoc signing and bundle verification |
 | `Scripts/package.sh` | ZIP, extraction check, home-path scan, dependency audit and SHA-256 file in `.build/distribution` |
+| `Scripts/test-silent.sh` | Generate speech into temporary WAV files and replay five commands through Whisper, review and a simulated editor. Requires a built helper and Whisper Base. No microphone, audio playback, screen capture or real app input. |
+| `BELLYFLOP_FIELD=1 Scripts/test-silent.sh desktop` | [Real disposable pad](../Scripts/Field/README.md#silent-desktop-check) with generated Whisper input and muted local screen observation. Posts input and captures the display. |
 | `Scripts/test-all.sh` | Command bar, Whisper, temporary installer downloads, Keychain and local planner checks in a logged-in session |
 | `Scripts/test-live.sh model` | Local Gemma on generated audio, changing images and a spoken action, without desktop or microphone access |
 | `Scripts/test-live.sh microphone` | Plays a question through speakers, captures it with a real microphone and pairs it with a generated image |

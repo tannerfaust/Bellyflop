@@ -1,16 +1,24 @@
 # Using Bellyflop
 
+## Your first minute
+
+From a blank document, click where you want text to go. Press **⌃⌥Space**. In **Review**, choose **Type text**, add `hello` after `Type ` and press Return. Check the app and text, then click **Allow once**. Continue typing directly in the document. If you change fields during review, select the right field and use **Edit request** for a fresh review.
+
+**Open Safari** and **Find in app** also prepare editable drafts. Press Return to run a draft. Find opens the active app’s Find bar with **⌘F**. In Review, check the shortcut first, then the search text. Bellyflop only offers the text when a new Find field appears in the same window. It never presses Return to submit a search. If Find is already open, click its field and use `Type` instead.
+
+These built-ins work with **Screen off**. App input requires Accessibility. **Guide** only explains and annotates. Pick **Review** to control apps. **Settings → Start** shows the selected planner, speech engine, Live engine and any action reviewer. The microphone button listens for ordinary commands. **Live** asks separately to share the entire display and processes voice and screen together.
+
 ## The command bar
 
 Open it from the Dock, the wave in the menu bar or **⌃⌥Space**. Drag the diver to either top corner or the middle of your current display. Right-click the menu bar icon for Settings, Stop, New session and Quit. Closing the bar stops listening and clears drawings. It preserves the draft and recent conversation until you reset or quit.
 
 | Shortcut | Result |
 | --- | --- |
-| ⌃⌥Space | Show or hide the bar. Choose another shortcut under Controls. |
+| ⌃⌥Space | Open or refocus the bar. Press again while focused to hide it. Change the shortcut in Controls. |
 | Return | Submit the draft. At the halfway budget pause, continue without losing the draft. App actions and sharing still require their own buttons. |
 | ⇧⌘D | Start or stop Live in the bar. Each new session asks before sharing. |
 | ⌘D | Toggle the microphone while the bar has focus. In Live, screen sharing continues. |
-| ⌘, | Open Controls. |
+| ⌘, | Open Settings at Start. |
 | Esc twice within a second | Cancel work and stop listening. Global keyboard monitoring requires Accessibility. |
 | ⌘W | Close the focused bar or settings window. |
 
@@ -35,6 +43,7 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 | `Watch until the download finishes` | Ask a model to check the condition. After a wait, identical text and image inputs cost no extra model call. Every observation counts toward the step limit. |
 | `Click Search` | Find a unique exact match and wait for approval. |
 | `Scroll down` | Scroll at the pointer, or near the center if the pointer is over the bar. |
+| `Search for Coral` | Open Find in this app and propose typing `Coral` in the new search field. |
 | `Press cmd+f` | Propose a shortcut in the target app. Shortcut names use US physical keys. |
 | `Type Привет, мир!` | Propose typing the exact line without replacing the clipboard. |
 | `Clear drawings` | Dismiss all current annotations. |
@@ -85,6 +94,8 @@ Choose Apple Speech or Whisper under **Controls**. Start with the microphone mut
 - Apple Speech requires installed on-device recognition for your language and two permissions, Speech Recognition and Microphone. A stable partial phrase can launch a small set of common apps or clear marks. Disable early steps in Controls to wait for a complete phrase.
 - Whisper needs only the microphone. Download multilingual Base in Controls or select a trusted whisper.cpp GGML model. Voice activity can pause a task before transcription. A turn ends after roughly 720 ms of quiet. Speak for less than 28 seconds at a time. Turn on **Show words as I speak** for interim transcripts. The full phrase determines the action. A recognized stop can interrupt immediately. The audio travels to the bundled helper through a pipe in memory.
 - A typed correction supersedes the current spoken phrase, even if its transcript arrives later. A spoken Stop still cancels. A cancelled action may already have changed something. Inspect the app before retrying. To approve an edit, use **Allow once**. Spoken instructions cannot approve a pending action.
+
+A completed ordinary voice request such as “Type the word hello” proposes `hello`. For a literal line, enter `Type the word hello.` in the bar to keep `the word hello.` unchanged. Review the exact spelling and punctuation before approving. Speech recognition can add punctuation or mishear a word.
 
 ### Comparing screen changes during speech
 

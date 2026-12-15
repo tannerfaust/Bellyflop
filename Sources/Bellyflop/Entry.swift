@@ -30,6 +30,19 @@ enum Entry {
             print(String(describing: Command.parse(text)))
             return
         case "--diagnose":
+            let preferences = Preferences.load()
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            let voice = ModelSummary.voice(
+                preferences, installed: SpeechWeights.installed,
+                helper: SpeechWeights.executable != nil)
+            let live = ModelSummary.live(preferences.liveEngine, installed: LiveAssets.current.installed)
+            print("Bellyflop " + (version ?? "source build"))
+            print("Planner " + preferences.planner.connection.rawValue)
+            print("Voice " + voice.name + " · " + voice.detail)
+            print("Live " + live.name + " · " + live.detail)
+            print(
+                "Classifier " + (preferences.useClassifier ? preferences.classifier.connection.rawValue : "off")
+            )
             print("Ollama runtime \(Runtime.installed ? "installed" : "absent")")
             print("Screen recording \(CGPreflightScreenCaptureAccess() ? "allowed" : "off")")
             print("Accessibility \(AXIsProcessTrusted() ? "allowed" : "off")")

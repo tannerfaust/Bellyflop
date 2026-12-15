@@ -39,6 +39,12 @@ struct PreferencesView: View {
                     }.buttonStyle(.plain)
                 }
                 Spacer()
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+                    as? String
+                {
+                    Text("Version " + version).font(.caption).foregroundStyle(scheme.detail).padding(
+                        .leading, 10)
+                }
                 if app.pulling {
                     ProgressView(value: app.pullFraction)
                     Text(app.modelStatus).lineLimit(2).font(.caption)
@@ -92,7 +98,7 @@ struct PreferencesView: View {
                 .background(scheme == .light ? Color(white: 0.957) : Color(white: 0.16))
             Rectangle().fill(scheme == .light ? Color(white: 0.875) : Color(white: 0.24)).frame(width: 1)
             ScrollView {
-                VStack(alignment: .leading, spacing: 19) {
+                VStack(alignment: .leading, spacing: app.page == .start ? 16 : 19) {
                     switch app.page {
                     case .start: start
                     case .practice: PracticeView(app: app)
@@ -115,7 +121,7 @@ struct PreferencesView: View {
         PoolArt()
         VStack(alignment: .leading, spacing: 5) {
             Text("Start with a command").font(.system(size: 28, weight: .semibold)).tracking(-0.8)
-            Text("Open the bar from any app. Type a request and press Return. Press Esc twice to stop.")
+            Text("Type a request and press Return. Press Esc twice to stop.")
                 .font(.system(size: 14)).foregroundStyle(scheme.detail).fixedSize(
                     horizontal: false, vertical: true)
         }
@@ -152,9 +158,14 @@ struct PreferencesView: View {
             }
         }
         Divider()
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
             Text("Your AI settings").font(.headline)
             modelRow("cpu", "Other requests", summary(app.preferences.planner), .models)
+            modelRow(
+                "mic", "Voice commands",
+                .voice(
+                    app.preferences, installed: app.speechInstalled,
+                    helper: app.previewing || SpeechWeights.executable != nil), .control)
             modelRow("waveform", "Live", .live(app.preferences.liveEngine, installed: app.liveInstalled), .live)
             if app.preferences.useClassifier && app.preferences.mode != .guide {
                 modelRow(

@@ -39,6 +39,20 @@ struct ModelSummary: Equatable {
         return Self(name: name, detail: "\(client.displayHost) · \(key)")
     }
 
+    static func voice(_ preferences: Preferences, installed: Bool, helper: Bool) -> Self {
+        if preferences.voiceEngine == .apple {
+            return Self(name: "Apple Speech", detail: "On-device recognition · No API key")
+        }
+        let custom = preferences.speechModel != nil
+        let name = custom ? "Custom Whisper model" : "Whisper Base"
+        guard helper else { return Self(name: name, detail: "Set up whisper.cpp in Controls") }
+        if custom { return Self(name: name, detail: "Selected on this Mac · No API key") }
+        return Self(
+            name: name,
+            detail: installed
+                ? "Installed on this Mac · No API key" : "Install in Controls · No API key")
+    }
+
     static func live(_ engine: LiveEngine, installed: Bool) -> Self {
         switch engine {
         case .local:

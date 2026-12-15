@@ -53,6 +53,8 @@ import SwiftUI
             let dark = AppModel(preview: true)
             dark.installed = true
             dark.liveInstalled = true
+            dark.preferences.voiceEngine = .whisper
+            dark.speechInstalled = true
             dark.preferences.liveEngine = .local
             dark.modelList = [dark.preferences.planner.model]
             dark.modelsRoute = dark.preferences.planner

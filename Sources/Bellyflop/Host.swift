@@ -146,7 +146,7 @@ enum BarShortcut: Equatable {
             case .escape: self.state.escape()
             case .live: self.state.toggleLive()
             case .voice: self.state.toggleVoice()
-            case .settings: self.showSettings(.control)
+            case .settings: self.showSettings(.start)
             case .close: self.dismiss()
             }
             return nil
@@ -207,7 +207,7 @@ enum BarShortcut: Equatable {
         // Bring it back in one shortcut without resetting an unfinished draft.
         if panel.isVisible && panel.isKeyWindow { dismiss() } else { showPanel() }
     }
-    @objc func controls() { showSettings(.control) }
+    @objc func controls() { showSettings(.start) }
     @objc func showLive() {
         if !panel.isVisible { showPanel() }
         state.toggleLive()
@@ -310,6 +310,9 @@ enum BarShortcut: Equatable {
     }
     func showPanel() {
         endPractice()
+        if case .done = state.phase, state.runner.inputStarted, state.live == nil, !state.listening {
+            state.runner.stop()
+        }
         settings?.orderOut(nil)
         if !CommandLine.arguments.contains("--smoke-test") {
             UserDefaults.standard.set(true, forKey: "hasOpened")

@@ -24,6 +24,16 @@ To test recovery from a stalled screen stream, run `BELLYFLOP_FIELD=1 BELLYFLOP_
 
 Run `BELLYFLOP_FIELD=1 BELLYFLOP_FIELD_CYCLES=1 Scripts/Field/run.sh` to display 18 alternating blue and red cards. This check requires every color in sequence from a single Live session. It skips typing, clicking and microphone capture.
 
+## Silent desktop check
+
+Run `Scripts/test-silent.sh` for an in-memory editor with no desktop access. It renders speech directly to temporary WAV files and tests the installed Whisper Base model with a built copy of the helper. The optional desktop pass below uses **real input and screen capture** in disposable windows. It never starts the microphone or plays the fixtures. It requires Apple silicon, local Gemma, Whisper Base and the runner’s existing desktop grants.
+
+~~~sh
+BELLYFLOP_FIELD=1 Scripts/test-silent.sh desktop
+~~~
+
+The runner first checks typing, keyboard movement, scrolling, dragging and clicking. It then replays one generated phrase through Whisper and the ordinary command handler. The only permitted approval types lowercase `hello` into the original empty test field. The pad confirms the exact insertion independently. Finally, local Guide starts muted, with audio replies disabled, and must identify the change from 61 to 83 without being prompted. Losing focus stops the current batch.
+
 ## Complete Live check
 
 After installing local Gemma on Apple silicon, run this in a quiet room with speakers and an already authorized microphone. The command posts real input and plays two short questions. It uses a disposable window for each pass. Keep the display free of private material.

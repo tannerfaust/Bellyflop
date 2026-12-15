@@ -157,7 +157,7 @@ struct PanelView: View {
                             )
                             Text(
                                 app.preferences.destinations.isEmpty
-                                    ? "On Mac · " + app.preferences.planner.title
+                                    ? localModelLabel
                                     : app.preferences.destinations.joined(separator: " + ")
                             )
                             .lineLimit(1).truncationMode(.middle)
@@ -186,6 +186,15 @@ struct PanelView: View {
                     .post()
             }
         }
+    }
+
+    private var localModelLabel: String {
+        let planner = app.preferences.planner
+        let managed =
+            planner.connection == .managed
+            && (!app.preferences.useClassifier || app.preferences.classifier.connection == .managed)
+        let name = planner.model == "qwen3.5:2b" ? "Qwen 3.5 2B" : planner.title
+        return (managed ? "On Mac · " : "Server · ") + name
     }
 
     @ViewBuilder private var suggestions: some View {

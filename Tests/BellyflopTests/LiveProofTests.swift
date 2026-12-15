@@ -252,6 +252,35 @@ import Testing
         #expect(answered(answer.action, "83"))
     }
 
+    @Test(.enabled(if: enabled)) func everydayLocalControlProposals() async throws {
+        let model = LocalLive()
+        defer { model.stop() }
+        try await model.start()
+        let image = try card("61", .systemBlue)
+        let phrases = [
+            "Open Safari.", "Scroll down.", "Scroll up.", "Press Command F.", "Type the word hello.",
+        ]
+        for phrase in phrases {
+            let sound = try audio(phrase)
+            let window = LiveWindow(turn: 1, stage: .final, pcm: sound, jpeg: image)
+            let result: LiveResult
+            do { result = try await model.infer(window, guide: false, instructions: "", history: []) } catch {
+                Issue.record("Failed to decode control for \(phrase)")
+                continue
+            }
+            print("Local control · \(result.heard) · \(result.action?.summary ?? "ignored")")
+            #expect(!result.heard.isEmpty)
+            switch (phrase, result.action) {
+            case ("Open Safari.", .open(let name)): #expect(name.lowercased() == "safari")
+            case ("Scroll down.", .scroll(let dy, _)): #expect(dy > 0)
+            case ("Scroll up.", .scroll(let dy, _)): #expect(dy < 0)
+            case ("Press Command F.", .key(let key)): #expect(key.lowercased() == "cmd+f")
+            case ("Type the word hello.", .type(let text)): #expect(text == "hello")
+            default: Issue.record("Missing or incorrect Live proposal for \(phrase)")
+            }
+        }
+    }
+
     @Test(.enabled(if: enabled)) func hearsAndSeesTogether() async throws {
         let model = LocalLive()
         defer { model.stop() }

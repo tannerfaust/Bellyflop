@@ -1,4 +1,5 @@
 import Flight
+import Foundation
 import Testing
 
 @testable import Bellyflop
@@ -37,6 +38,22 @@ import Testing
         #expect(summary.detail == "example.org:8888 · Check server key requirements")
         route.url = "https://name:secret@example.org/v1"
         #expect(ModelSummary.route(route, installed: true).detail == "Check the address in Models")
+    }
+
+    @Test func voiceDistinguishesSelectedInstalledAndMissingAssets() {
+        var prefs = Preferences()
+        prefs.voiceEngine = .apple
+        #expect(ModelSummary.voice(prefs, installed: false, helper: false).name == "Apple Speech")
+        prefs.voiceEngine = .whisper
+        #expect(
+            ModelSummary.voice(prefs, installed: false, helper: true).detail.contains("Install in Controls"))
+        #expect(ModelSummary.voice(prefs, installed: true, helper: false).detail.contains("whisper.cpp"))
+        #expect(
+            ModelSummary.voice(prefs, installed: true, helper: true).detail
+                == "Installed on this Mac · No API key")
+        prefs.speechModel = URL(fileURLWithPath: "/Users/test/private.bin")
+        let custom = ModelSummary.voice(prefs, installed: true, helper: true)
+        #expect(!custom.name.contains("private") && custom.detail.hasPrefix("Selected"))
     }
 
     @Test func liveUsesItsOwnEngineAndInstallationState() {

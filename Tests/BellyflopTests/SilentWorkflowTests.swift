@@ -106,10 +106,6 @@ struct SilentWorkflowTests {
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_SILENT_VOICE"] == "1"))
     func fileOnlyWhisperReplay() async throws {
-        let env = ProcessInfo.processInfo.environment
-        let executable = URL(fileURLWithPath: try #require(env["BELLYFLOP_WHISPER_CLI"]))
-        let weights = URL(fileURLWithPath: try #require(env["BELLYFLOP_WHISPER_MODEL"]))
-        let decoder = WhisperCLI(executable: executable, model: weights, language: "auto", bundled: executable)
         let samples: [(String, [Action])] = [
             ("Open Safari.", [.open("Safari")]),
             ("Type the word hello.", [.type("hello")]),
@@ -118,20 +114,30 @@ struct SilentWorkflowTests {
             ("Search for coral.", [.key("cmd+f"), .type("Coral")]),
         ]
         for (phrase, expected) in samples {
-            let wav = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
-            defer { try? FileManager.default.removeItem(at: wav) }
-            let render = Process()
-            render.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-            render.arguments = [
-                "-v", "Samantha", "-o", wav.path, "--file-format=WAVE", "--data-format=LEI16@16000", phrase,
-            ]
-            try render.run()
-            render.waitUntilExit()
-            try #require(render.terminationStatus == 0)
-            let result = try await decoder.transcribe(Data(contentsOf: wav))
-            let heard = try #require(result)
+            let heard = try await FileSpeech.decode(phrase)
             print("File replay · \(phrase) → \(heard)")
             try await replay(heard, expected: expected)
         }
+    }
+}
+
+enum FileSpeech {
+    static func decode(_ phrase: String) async throws -> String {
+        let env = ProcessInfo.processInfo.environment
+        let executable = URL(fileURLWithPath: try #require(env["BELLYFLOP_WHISPER_CLI"]))
+        let weights = URL(fileURLWithPath: try #require(env["BELLYFLOP_WHISPER_MODEL"]))
+        let decoder = WhisperCLI(executable: executable, model: weights, language: "auto", bundled: executable)
+        let wav = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: wav) }
+        let render = Process()
+        render.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        render.arguments = [
+            "-v", "Samantha", "-o", wav.path, "--file-format=WAVE", "--data-format=LEI16@16000", phrase,
+        ]
+        try render.run()
+        render.waitUntilExit()
+        try #require(render.terminationStatus == 0)
+        let result = try await decoder.transcribe(Data(contentsOf: wav))
+        return try #require(result)
     }
 }
