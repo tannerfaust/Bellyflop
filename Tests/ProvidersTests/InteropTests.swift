@@ -8,7 +8,7 @@ struct InteropTests {
         -> ModelReply
     {
         let mock = try await Fixture { request in
-            if request.hasPrefix("POST /api/show ") { return .init("{}") }
+            if request.hasPrefix("POST /api/show ") { return .init(#"{"error":null}"#) }
             return .init(response)
         }
         defer { withExtendedLifetime(mock) {} }
@@ -16,6 +16,51 @@ struct InteropTests {
         return try await client.complete(
             model: "demo", system: "Classify", prompt: "Next", schema: Data(#"{"type":"object"}"#.utf8),
             maxTokens: maxTokens)
+    }
+
+    @Test(arguments: ProviderKind.allCases)
+    func providerErrorOverridesAllow(_ kind: ProviderKind) async throws {
+        let fields: String
+        switch kind {
+        case .ollama:
+            fields = #""message":{"content":"{\"verdict\":\"allow\"}"},"done":true,"done_reason":"stop""#
+        case .openAI:
+            fields = #""choices":[{"message":{"content":"{\"verdict\":\"allow\"}"},"finish_reason":"stop"}]"#
+        case .anthropic:
+            fields = #""content":[{"type":"text","text":"{\"verdict\":\"allow\"}"}],"stop_reason":"end_turn""#
+        }
+        for error in [#""private detail""#, #"{"message":"private detail"}"#] {
+            await #expect(throws: ProviderError.malformed) {
+                try await complete(kind, #"{"error":\#(error),\#(fields)}"#)
+            }
+        }
+        let answer = try await complete(kind, #"{"error":null,\#(fields)}"#)
+        #expect(answer.text == #"{"verdict":"allow"}"#)
+    }
+
+    @Test func ollamaShowErrorStopsBeforeSendingContext() async throws {
+        let mock = try await Fixture { request in
+            if request.hasPrefix("POST /api/show ") {
+                return .init(#"{"error":"private detail","capabilities":["vision"]}"#)
+            }
+            return .init(#"{"message":{"content":"ok"},"done":true,"done_reason":"stop"}"#)
+        }
+        let client = try ModelClient(kind: .ollama, baseURL: mock.root)
+        await #expect(throws: ProviderError.malformed) {
+            try await client.complete(model: "demo", system: "Classify", prompt: "Next", jpeg: Data([1]))
+        }
+        #expect(mock.requests.count == 1)
+        #expect(mock.requests.first?.hasPrefix("POST /api/show ") == true)
+    }
+
+    @Test(arguments: ProviderKind.allCases)
+    func providerErrorOverridesModelList(_ kind: ProviderKind) async throws {
+        let mock = try await Fixture { _ in
+            .init(#"{"error":"private detail","models":[{"name":"demo"}],"data":[{"id":"demo"}]}"#)
+        }
+        defer { withExtendedLifetime(mock) {} }
+        let client = try ModelClient(kind: kind, baseURL: mock.root)
+        await #expect(throws: ProviderError.malformed) { try await client.models() }
     }
 
     @Test(arguments: ProviderKind.allCases)

@@ -219,16 +219,21 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
     }
 }
 
+// Even HTTP 200 can carry a provider error alongside plausible content. Never? accepts
+// absent and null fields only. Transport maps other values to a generic malformed reply.
 private struct ModelList: Decodable {
     struct Entry: Decodable { let id: String }
+    let error: Never?
     let data: [Entry]
 }
 
 private struct OllamaList: Decodable {
+    let error: Never?
     let models: [OllamaInfo]
 }
 
 private struct OllamaInfo: Decodable {
+    let error: Never?
     let name, model, remoteModel, remoteHost: String?
     let capabilities: [String]?
     var remote: Bool { !(remoteModel ?? "").isEmpty || !(remoteHost ?? "").isEmpty }
@@ -251,6 +256,7 @@ private struct ChatMessage: Decodable {
 }
 
 private struct OllamaReply: Decodable {
+    let error: Never?
     let message: ChatMessage
     let done: Bool
     let doneReason: String?
@@ -263,6 +269,7 @@ private struct OpenAIReply: Decodable {
         let finishReason: String?
     }
     struct Usage: Decodable { let promptTokens, completionTokens: Int? }
+    let error: Never?
     let choices: [Choice]
     let usage: Usage?
 }
@@ -273,6 +280,7 @@ private struct ClaudeReply: Decodable {
         let text: String?
     }
     struct Usage: Decodable { let inputTokens, outputTokens: Int? }
+    let error: Never?
     let role: String?
     let content: [Block]
     let stopReason: String
