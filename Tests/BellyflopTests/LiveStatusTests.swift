@@ -1,8 +1,47 @@
+import Foundation
 import Testing
 
 @testable import Bellyflop
+@testable import Voice
 
-@MainActor @Suite struct LiveStatusTests {
+private final class PendingInput: LiveMicrophoneSource {
+    let starts = AsyncStream.makeStream(of: AsyncStream<LiveMicrophoneEvent>.Continuation.self)
+    func start(sink: AsyncStream<LiveMicrophoneEvent>.Continuation) {
+        sink.yield(.listening(true))
+        starts.continuation.yield(sink)
+    }
+    func stop() {}
+}
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct LiveStatusTests {
+    @Test func unmuteWaitsForAuthorizationThenAudioBeforeOfferingVoice() async throws {
+        let source = PendingInput()
+        let permission = AsyncStream.makeStream(of: CheckedContinuation<Void, Never>.self)
+        let mic = LiveMicrophone(source: source) {
+            await withCheckedContinuation { permission.continuation.yield($0) }
+        }
+        let session = LiveSession.sample(muted: true, microphone: mic)
+        defer { session.end() }
+        var prompts = permission.stream.makeAsyncIterator()
+        var starts = source.starts.stream.makeAsyncIterator()
+        session.toggleMicrophone()
+        let grant = try #require(await prompts.next())
+        #expect(!session.acceptsVoice && !session.muted)
+        #expect(!session.microphoneStalled(at: .now + .seconds(5)))
+        grant.resume()
+        let sink = try #require(await starts.next())
+        for _ in 0..<100 where !mic.isListening { try await Task.sleep(for: .milliseconds(2)) }
+        try #require(mic.isListening)
+        #expect(!session.acceptsVoice && session.displayStatus != "Listening")
+        #expect(session.microphoneStalled(at: .now + .seconds(5)))
+        sink.yield(.audio(Data(count: 1920), 0.2))
+        for _ in 0..<100 where session.level == 0 { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(session.level == 0.2 && session.acceptsVoice && session.displayStatus == "Listening")
+        #expect(!session.microphoneStalled(at: .now))
+        session.toggleMicrophone()
+        #expect(!session.acceptsVoice && !session.microphoneStalled(at: .now + .seconds(5)))
+    }
+
     @Test func speechGateAndStatusAgreeThroughPlaybackAndCooldown() {
         let session = LiveSession.sample()
         let now = ContinuousClock.now

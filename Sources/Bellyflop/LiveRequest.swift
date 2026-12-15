@@ -9,21 +9,23 @@ struct LiveRequest {
 
     private var queued = 0
     private var crossedBoundary = false
+    private var awaitingCompletion = false
     var sendingText: Bool { queued > 0 }
+    var canShowSpeech: Bool { !sendingText && !awaitingCompletion && !crossedBoundary }
     private var typed: String?
     private var speech = ""
     private var overflow = false
     private(set) var waitingID: String?
 
     var evidence: Evidence {
-        guard !sendingText, !crossedBoundary, !overflow else { return .unavailable }
+        guard canShowSpeech, !overflow else { return .unavailable }
         if let typed { return speech.isEmpty ? .goal(typed) : .unavailable }
         return speech.isEmpty ? .awaitingTranscript : .goal(speech)
     }
 
     // The sender drains in FIFO order. Two identical redirects still require two writes.
     mutating func enqueue(_ text: String) {
-        if !sendingText { crossedBoundary = false }
+        if !sendingText { crossedBoundary = awaitingCompletion }
         queued += 1
         typed = text
         speech = ""
@@ -57,11 +59,14 @@ struct LiveRequest {
     mutating func clearWait() { waitingID = nil }
 
     // Every blocking proposal needs a result unless the provider has cancelled it.
-    mutating func finishTurn() -> String? {
+    mutating func finishTurn(interrupted: Bool = false) -> String? {
         defer { clearWait() }
-        // The send may complete after the previous turn ends. A delayed
-        // transcript cannot fill in the missing goal during this interval.
-        crossedBoundary = sendingText
+        // An interruption and the following completion close one turn.
+        // A write can finish between them. Carry its ambiguity through both
+        // events, so a late transcript cannot authorize the old request.
+        crossedBoundary =
+            sendingText || (interrupted && typed != nil) || (awaitingCompletion && crossedBoundary)
+        awaitingCompletion = interrupted
         typed = nil
         speech = ""
         overflow = false

@@ -14,7 +14,7 @@ import struct Flight.VoiceTarget
     let target: VoiceTarget
     let engine: LiveEngine
     private let prefs: Preferences
-    private let mic = LiveMicrophone()
+    private let mic: LiveMicrophone
     private let screen = LiveScreenSource()
     private let speaker = LiveSpeaker()
     private let model = LocalLive()
@@ -25,10 +25,12 @@ import struct Flight.VoiceTarget
     private(set) var listening = false
     private(set) var muted = false
     private(set) var speechSuppressed = false
-    var acceptsVoice: Bool { listening && !muted && !speechSuppressed }
+    private var resuming = false
+    var acceptsVoice: Bool { listening && !muted && !resuming && !speechSuppressed }
     var displayStatus: String {
         guard listening else { return status }
         if muted { return "Mic off · Screen on" }
+        if resuming { return "Starting mic · Screen on" }
         if speechSuppressed { return "Voice paused · Screen on" }
         return working ? "Thinking…" : status
     }
@@ -54,6 +56,7 @@ import struct Flight.VoiceTarget
     @ObservationIgnored private var request = LiveRequest()
     @ObservationIgnored private var newReply = true
     @ObservationIgnored private var voiceCooldown: ContinuousClock.Instant?
+    @ObservationIgnored private var captureStarted: ContinuousClock.Instant?
     @ObservationIgnored private var lastPacket: ContinuousClock.Instant?
     @ObservationIgnored private var lastFrame: ContinuousClock.Instant?
     @ObservationIgnored private var began: ContinuousClock.Instant?
@@ -66,19 +69,28 @@ import struct Flight.VoiceTarget
         case endAudio
     }
 
-    init(target: VoiceTarget, prefs: Preferences, startMuted: Bool = false) {
+    init(
+        target: VoiceTarget, prefs: Preferences, startMuted: Bool = false,
+        microphone: LiveMicrophone = LiveMicrophone()
+    ) {
+        mic = microphone
         self.target = target
         self.prefs = prefs
         self.engine = prefs.liveEngine
         muted = startMuted
         playReplies = prefs.liveAudioReplies
+        mic.onEvent = { [weak self] event in self?.handle(event) }
     }
 
-    /// Used only for deterministic UI previews. Never starts a device or server.
-    static func sample(muted: Bool = false, working: Bool = false, playback: Bool = false) -> LiveSession {
+    /// UI previews and synthetic tests. Construction starts no device or server.
+    static func sample(
+        muted: Bool = false, working: Bool = false, playback: Bool = false,
+        microphone: LiveMicrophone = LiveMicrophone()
+    ) -> LiveSession {
         var prefs = Preferences()
         prefs.liveEngine = .local
-        let session = LiveSession(target: VoiceTarget(pid: 0, displayID: 0), prefs: prefs)
+        let session = LiveSession(
+            target: VoiceTarget(pid: 0, displayID: 0), prefs: prefs, microphone: microphone)
         session.status = "Listening"
         session.listening = true
         session.elapsed = 26
@@ -95,7 +107,6 @@ import struct Flight.VoiceTarget
 
     func start() {
         guard !stopped, jobs.isEmpty else { return }
-        mic.onEvent = { [weak self] event in self?.handle(event) }
         screen.onInvalidated = { [weak self] issue in self?.end(issue) }
         run { [self] in
             guard CGPreflightScreenCaptureAccess() else {
@@ -181,7 +192,7 @@ import struct Flight.VoiceTarget
                 end("Live session ended. Start again to continue.")
                 return
             }
-            if listening && !muted && (lastPacket ?? began).duration(to: now) > .seconds(4) {
+            if microphoneStalled(at: now) {
                 throw FlightError.message("The microphone stopped sending audio. Check the input device.")
             }
             let cadence: Duration = engine == .local ? .milliseconds(400) : .seconds(1)
@@ -221,15 +232,23 @@ import struct Flight.VoiceTarget
         }
     }
 
+    func microphoneStalled(at now: ContinuousClock.Instant) -> Bool {
+        guard listening, !muted, let lastSignal = lastPacket ?? captureStarted else { return false }
+        return lastSignal.duration(to: now) > .seconds(4)
+    }
+
     func toggleMicrophone() {
         guard listening, !stopped else { return }
         if muted {
             muted = false
-            lastPacket = .now
+            resuming = true
+            captureStarted = nil
+            lastPacket = nil
             status = "Resuming…"
             mic.start()
         } else {
             muted = true
+            resuming = false
             speechSuppressed = false
             mic.stop()
             level = 0
@@ -257,7 +276,9 @@ import struct Flight.VoiceTarget
         switch event {
         case .failure(let issue): end(issue)
         case .listening(let on):
-            if on && listening { status = "Listening" }
+            // The device starts after permission is granted. Until its first
+            // packet arrives we still cannot accept spoken corrections.
+            if on && !muted { captureStarted = .now }
             if !on && listening && !muted {
                 // A capture failure sends its specific error immediately after this event.
                 Task { [weak self] in
@@ -268,12 +289,16 @@ import struct Flight.VoiceTarget
         case .audio(let pcm, let value):
             lastPacket = .now
             guard listening, !muted else { return }
+            if resuming {
+                resuming = false
+                status = "Listening"
+            }
             // Prevent the assistant from speaking commands to itself. Keep the
             // remote clock moving with silence even during speaker playback.
             updatePlaybackGate(playing: speaker.isPlaying, at: .now)
             level = speechSuppressed ? 0 : value
             let bytes = speechSuppressed ? Data(count: pcm.count) : pcm
-            if let local { local.append(bytes, level: level) } else { send(.audio(bytes)) }
+            if engine == .local { local?.append(bytes, level: level) } else { send(.audio(bytes)) }
         }
     }
 
@@ -382,14 +407,14 @@ import struct Flight.VoiceTarget
             withdraw("The spoken request changed. Check the new instruction.")
             guard !stopped else { return }
             let caption = request.caption(adding: fragment)
-            if !request.sendingText { heard = caption }
+            if request.canShowSpeech { heard = caption }
             if Self.stopPhrase(caption) { end("") }
         case .inputTranscript(let fragment):
             if pending != nil { withdraw("The spoken request changed. Check the new instruction.") }
             guard !stopped else { return }
             if request.evidence == .awaitingTranscript { reply = "" }
             let caption = request.appendSpeech(fragment)
-            if !request.sendingText { heard = caption }
+            if request.canShowSpeech { heard = caption }
             if Self.stopPhrase(caption) { end("") }
         case .outputTranscript(let fragment):
             guard !request.sendingText else { return }
@@ -408,7 +433,7 @@ import struct Flight.VoiceTarget
             cancelWait()
             pending = nil
             reply = ""
-            _ = request.finishTurn()
+            _ = request.finishTurn(interrupted: true)
             newReply = true
             working = request.sendingText
             onInterrupt()

@@ -62,6 +62,52 @@ import Testing
         #expect(request.beginWait("fresh") == true)
     }
 
+    @Test(arguments: [true, false])
+    func interruptionAndCompletionEndOneTurnEvenIfTheSendFinishesBetweenThem(_ combined: Bool) {
+        var request = LiveRequest()
+        request.enqueue("Request B")
+        _ = request.finishTurn(interrupted: true)
+        if !combined { request.sent() }
+        #expect(request.beginWait("during interruption") == false)
+        _ = request.finishTurn()
+        if combined { request.sent() }
+        _ = request.appendSpeech("Request A")
+        #expect(request.evidence == .unavailable)
+        #expect(!request.canShowSpeech)
+        #expect(request.beginWait("stale A") == false)
+        _ = request.finishTurn()
+        #expect(request.canShowSpeech)
+        _ = request.appendSpeech("Fresh speech")
+        #expect(request.evidence == .goal("Fresh speech"))
+    }
+
+    @MainActor @Test func ambiguousSpeechCannotOverwriteTheTypedCaptionButCanStillStop() {
+        var request = LiveRequest()
+        request.enqueue("B")
+        _ = request.finishTurn(interrupted: true)
+        request.sent()
+        _ = request.finishTurn()
+        _ = request.appendSpeech("St")
+        #expect(!request.canShowSpeech)
+        #expect(LiveSession.stopPhrase(request.caption(adding: "op")))
+        request.enqueue("C")
+        #expect(!request.canShowSpeech)
+        request.sent()
+        #expect(request.canShowSpeech && request.evidence == .goal("C"))
+    }
+
+    @Test func interruptionBlocksReviewUntilCompletionAndAcceptsFreshSpeechAfterward() {
+        var request = LiveRequest()
+        _ = request.appendSpeech("Old request")
+        #expect(request.beginWait("A") == true)
+        #expect(request.finishTurn(interrupted: true) == "A")
+        _ = request.appendSpeech("Old fragment")
+        #expect(request.beginWait("stale") == false)
+        #expect(request.finishTurn() == nil)
+        _ = request.appendSpeech("New request")
+        #expect(request.evidence == .goal("New request"))
+    }
+
     @Test func delayedSpeechCannotChangeATypedGoalOrReviveAnEndedTurn() {
         var request = LiveRequest()
         request.enqueue("Request B")
