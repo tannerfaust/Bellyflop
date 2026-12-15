@@ -131,6 +131,12 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             if choice.message.refusal != nil || choice.finishReason == "content_filter" {
                 throw ProviderError.refused
             }
+            if choice.reasoningLimit {
+                let canDisable =
+                    server.endpoint.base.host != "api.openai.com"
+                    && !reasoning.requestsNone(model: model, local: isLoopback, luna: false)
+                throw ProviderError.reasoningLimit(canDisable: canDisable)
+            }
             guard choice.finishReason == "stop" else { throw ProviderError.incomplete }
             return try ModelReply(
                 choice.message.assistantText(), input: reply.usage?.promptTokens,
@@ -277,6 +283,29 @@ private struct OpenAIReply: Decodable {
     struct Choice: Decodable {
         let message: ChatMessage
         let finishReason: String?
+        let reasoningLimit: Bool
+
+        private enum Keys: String, CodingKey { case message, finishReason }
+        private enum ReasoningField: String, CodingKey, CaseIterable { case reasoning, reasoningContent }
+
+        init(from decoder: Decoder) throws {
+            let choice = try decoder.container(keyedBy: Keys.self)
+            message = try choice.decode(ChatMessage.self, forKey: .message)
+            finishReason = try choice.decodeIfPresent(String.self, forKey: .finishReason)
+            // Only inspect Ollama and llama.cpp extensions on an empty length stop.
+            // Never retain reasoning or treat it as an answer.
+            guard finishReason == "length", message.refusal == nil,
+                let text = try? message.assistantText() ?? "", text.allSatisfy(\.isWhitespace)
+            else {
+                reasoningLimit = false
+                return
+            }
+            let fields = try choice.nestedContainer(keyedBy: ReasoningField.self, forKey: .message)
+            reasoningLimit = ReasoningField.allCases.contains { key in
+                guard let value = try? fields.decode(String.self, forKey: key) else { return false }
+                return value.contains { !$0.isWhitespace }
+            }
+        }
     }
     struct Usage: Decodable { let promptTokens, completionTokens: Int? }
     let error: Never?

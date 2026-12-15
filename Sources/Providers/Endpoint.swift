@@ -86,6 +86,7 @@ extension UInt8 {
 enum ProviderError: LocalizedError, Equatable {
     case address, localOnly, key, model, cloud, vision, invalidSchema, tooLarge, incomplete, malformed
     case unavailable, timedOut, pullFailed, refused
+    case reasoningLimit(canDisable: Bool)
     case status(Int)
     case keychain(Int32)
 
@@ -100,6 +101,10 @@ enum ProviderError: LocalizedError, Equatable {
         case .invalidSchema: "The model output schema must be a JSON object."
         case .tooLarge: "The model request or response exceeded its size limit."
         case .incomplete: "The reply ended early. Shorten the request or try another model."
+        case .reasoningLimit(true):
+            "The model hit its limit while reasoning. In Models, try setting Reasoning to Disabled."
+        case .reasoningLimit(false):
+            "The model hit its limit while reasoning. Try another model."
         case .malformed: "No usable reply. Check the provider, base URL and model."
         case .unavailable: "Couldn’t reach the model server. Check that it’s running and verify the base URL."
         case .timedOut: "The model server timed out. Try again or choose a smaller model."
