@@ -38,6 +38,7 @@ struct Transport: Sendable {
     }
 
     func request(_ path: String, body: [String: Any]? = nil) throws -> URLRequest {
+        try Task.checkCancellation()
         var url = endpoint.base.appendingPathComponent(path)
         if endpoint.kind == .anthropic && path == "models" {
             url = url.appending(queryItems: [URLQueryItem(name: "limit", value: "1000")])
@@ -85,7 +86,10 @@ struct Transport: Sendable {
         let data = try await transfer(request, query: query)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let result = try? decoder.decode(T.self, from: data) else { throw ProviderError.malformed }
+        // Stop can arrive after the transport finishes, while the decoder is still working.
+        let decoded = try? decoder.decode(T.self, from: data)
+        try Task.checkCancellation()
+        guard let result = decoded else { throw ProviderError.malformed }
         return result
     }
 

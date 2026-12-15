@@ -25,9 +25,9 @@ public struct ModelReply: Sendable, Equatable {
     public let inputTokens, outputTokens: Int
 
     fileprivate init(_ text: String?, input: Int?, output: Int?, maxTokens: Int) throws {
-        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
-            throw ProviderError.malformed
-        }
+        let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        try Task.checkCancellation()
+        guard let text = trimmed, !text.isEmpty else { throw ProviderError.malformed }
         guard text.utf8.count <= 65_536, (0...100_000_000).contains(input ?? 0),
             (0...maxTokens).contains(output ?? 0)
         else { throw ProviderError.tooLarge }
