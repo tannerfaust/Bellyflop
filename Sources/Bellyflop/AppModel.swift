@@ -101,6 +101,7 @@ enum Page: String, CaseIterable, Identifiable {
     @ObservationIgnored private var installTask: Task<Void, Never>?
     private enum SpeechTurn { case idle, active, superseded }
     @ObservationIgnored private var speechTurn = SpeechTurn.idle
+    @ObservationIgnored private var pendingSpeechReset: UUID?
     @ObservationIgnored private var earlyTask: Task<Void, Never>?
     private var earlyPhrase = ""
     private var lastEscape: TimeInterval = -.infinity
@@ -192,9 +193,10 @@ enum Page: String, CaseIterable, Identifiable {
             draft = ""
             // Keep listening, but callbacks for this phrase can no longer
             // replace the typed request. Stop is always honored.
-            if speechTurn == .active {
+            if listening || speechTurn == .active {
                 discardSpeech()
                 speechTurn = .superseded
+                pendingSpeechReset = voice.resetTurn()
             }
         }
         if Command.parse(goal) == .stop {
@@ -261,6 +263,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     private func discardSpeech() {
+        pendingSpeechReset = nil
         speechTurn = .idle
         guide.finish()
         speechTarget = nil
@@ -287,7 +290,10 @@ enum Page: String, CaseIterable, Identifiable {
             }
             refreshMonitor()
             activityChanged()
+        case .turnReset(let id):
+            if pendingSpeechReset == id { discardSpeech() }
         case .speechBegan:
+            guard pendingSpeechReset == nil else { return }
             discardSpeech()
             speechTurn = .active
             runner.pause(forSpeech: true)
@@ -296,7 +302,7 @@ enum Page: String, CaseIterable, Identifiable {
                 guide.start(at: speechTarget)
             }
         case .discarded:
-            discardSpeech()
+            if pendingSpeechReset == nil { discardSpeech() }
         case .level(let level): volume = level
         case .failure(let problem): voiceIssue = problem
         case .partial(let value):
@@ -320,16 +326,15 @@ enum Page: String, CaseIterable, Identifiable {
                 }
             }
         case .final(let value):
-            let superseded = speechTurn == .superseded
-            let first = earlyPhrase
-            let earlier = guide.finish()
-            let origin = speechTarget
-            discardSpeech()
             if Command.parse(value) == .stop {
                 stop()
                 return
             }
-            guard !superseded else { return }
+            guard pendingSpeechReset == nil, speechTurn != .superseded else { return }
+            let first = earlyPhrase
+            let earlier = guide.finish()
+            let origin = speechTarget
+            discardSpeech()
             if !first.isEmpty && Command.parse(value) == Command.parse(first) { return }
             var launched = false
             if case .act(.open) = Command.parse(first), case .done = phase { launched = true }

@@ -7,6 +7,8 @@ public enum VoiceEvent: Sendable, Equatable {
     case speechBegan
     /// Speech ended without recognizable words. Discard any partials and samples.
     case discarded
+    /// Earlier queued hypotheses precede this marker on the same stream.
+    case turnReset(UUID)
     /// Replaces the current hypothesis. The recognizer may still revise these words.
     case partial(String)
     /// One completed utterance. Listening continues until stopped or interrupted.
@@ -85,6 +87,14 @@ public final class VoiceController {
         }
     }
 
+    /// Start fresh recognition without reopening a live microphone.
+    public func resetTurn() -> UUID? {
+        guard isListening, let activeSource else { return nil }
+        let id = UUID()
+        activeSource.resetTurn(id)
+        return id
+    }
+
     /// Immediately drops queued results, including a pending final transcription.
     public func stop() {
         guard let session else { return }
@@ -109,6 +119,7 @@ public final class VoiceController {
 
 protocol VoiceSource: Sendable {
     func start(locale: Locale, sink: AsyncStream<VoiceEvent>.Continuation)
+    func resetTurn(_ id: UUID)
     func stop()
 }
 

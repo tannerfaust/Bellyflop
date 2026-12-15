@@ -63,6 +63,19 @@ struct RedirectTests {
         #expect(app.lastRequest == "1+2")
     }
 
+    @Test func aFinalWithoutAnyPreviewCannotReplaceTypedWork() {
+        let app = makeApp()
+        defer { app.stop() }
+        app.listening = true
+        app.draft = "Help"
+        app.submitDraft()
+        app.onVoice(.final("Open Notes"))
+        #expect(app.lastRequest == "Help")
+        app.onVoice(.speechBegan)
+        app.onVoice(.final("2+2"))
+        #expect(app.lastRequest == "2+2")
+    }
+
     @Test func aSpokenStopStillWinsAfterATypedCorrection() {
         let app = makeApp()
         app.onVoice(.speechBegan)

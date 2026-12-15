@@ -89,6 +89,8 @@ private final class SimulatedInput: VoiceSource {
         starts.continuation.yield((locale, sink))
     }
 
+    let resets = AsyncStream.makeStream(of: UUID.self)
+    func resetTurn(_ id: UUID) { resets.continuation.yield(id) }
     func stop() { stops.continuation.yield(()) }
 }
 
@@ -131,6 +133,31 @@ struct VoiceControllerTests {
         next.yield(.listening(true))
         #expect(await received.next() == .listening(true))
         voice.stop()
+    }
+
+    @Test func resetMarksTheBoundaryWithoutStoppingCapture() async throws {
+        let input = SimulatedInput()
+        let voice = VoiceController(source: input) { _ in }
+        let events = AsyncStream.makeStream(of: VoiceEvent.self)
+        voice.onEvent = { events.continuation.yield($0) }
+        var starts = input.starts.stream.makeAsyncIterator()
+        var resets = input.resets.stream.makeAsyncIterator()
+        var received = events.stream.makeAsyncIterator()
+        #expect(voice.resetTurn() == nil)
+        voice.start()
+        defer { voice.stop() }
+        let (_, sink) = try #require(await starts.next())
+        sink.yield(.listening(true))
+        #expect(await received.next() == .listening(true))
+        sink.yield(.final("Older phrase"))
+        let boundary = try #require(voice.resetTurn())
+        #expect(await resets.next() == boundary)
+        sink.yield(.turnReset(boundary))
+        sink.yield(.final("New phrase"))
+        #expect(await received.next() == .final("Older phrase"))
+        #expect(await received.next() == .turnReset(boundary))
+        #expect(await received.next() == .final("New phrase"))
+        #expect(voice.isListening)
     }
 
     @Test func permissionFailureNeverOpensMicrophone() async {

@@ -45,6 +45,30 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
         queue.async { [self] in close() }
     }
 
+    func resetTurn(_ id: UUID) {
+        queue.async { [self] in
+            guard let sink else { return }
+            // Invalidate callbacks before cancelling recognition. Capture
+            // continues on this queue and the next buffer starts a fresh turn.
+            turnID = UUID()
+            if whisper != nil {
+                transcription?.cancel()
+                transcription = nil
+                segmenter = WhisperSegmenter()
+            } else {
+                pending.removeAll()
+                recognition?.cancel()
+                do {
+                    try nextTurn()
+                } catch {
+                    close(error.localizedDescription)
+                    return
+                }
+            }
+            sink.yield(.turnReset(id))
+        }
+    }
+
     private func open(_ locale: Locale) throws {
         dispatchPrecondition(condition: .onQueue(queue))
         if whisper == nil { recognizer = try VoiceAccess.offlineRecognizer(for: locale) }
