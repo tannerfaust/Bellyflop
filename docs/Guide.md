@@ -40,7 +40,7 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 
 Both watches stop if a new observation comes from another app or display. Choose `Watch for` when you know the full label. Use `Watch until` for a condition that needs interpretation.
 
-For screen commands, enable Screen Recording and choose **Text** or **Vision**. Text uses Apple Vision OCR locally. Vision sends the selected model a JPEG as well. **Off** still includes the active app name in model prompts. App input needs **Accessibility**. You can open the app’s location in Finder from Access if the system asks you to add it. Relaunch after granting access if macOS requests it.
+For screen commands, grant Screen Recording and separately choose **Text** or **Vision**. Text uses Apple Vision OCR locally. Vision sends the selected model a JPEG as well. **Off** still includes the active app name in model prompts. App input needs **Accessibility**. You can open the app’s location in Finder from Access if the system asks you to add it. Relaunch after granting access if macOS requests it.
 
 ## Take over
 
@@ -67,7 +67,7 @@ While speaking, look for **Reading labels**. Ask “What was the progress percen
 1. **Models → Planner** picks the model for open-ended instructions. The local runtime is optional. It binds to 127.0.0.1 on port 21438 and stops on a normal quit. The first download needs roughly 4 GB free for the runtime, Qwen3.5 2B and installation files. Leave extra working space.
 2. **Models → Classifier** can independently connect to another model. Give it rules such as “Review anything involving contacts.” Failure or malformed output stops the action. The local policy always runs.
 3. Use **Refresh** for available IDs. Model availability depends on the server. Incompatible models may be listed. Use **Test model** before requesting control. Testing a hosted model may incur a charge.
-4. **Practice** uses a simulated palette. With **Include sample image**, Apple Vision reads the labels from the drawing and the planner gets the picture too. Check that the ring lands on Coral and then Apply. A failed check means the model did not finish the task. No live app is affected.
+4. **Practice** uses a simulated palette without your saved instructions or classifier rules. Check the recipients before sharing sample data. With **Include sample image**, Apple Vision reads the labels from the drawing and the planner gets the picture too. Check that the ring lands on Coral and then Apply. A failed check means the model did not finish the task. No live app is affected.
 5. **Session** shows recent actions and provider-reported tokens. The request counter includes retries and classifier calls. Short notices appear as usage advances. At the halfway pause the mic turns off. Press Return or click Continue to carry on, or use ⌘D to continue with voice. Limits apply to the command bar. Practice has its own small budget. Test requests are separate. Provider billing is authoritative.
 
 ## Files and removal

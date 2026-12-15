@@ -299,7 +299,7 @@ struct AccessView: View {
         )
         Divider()
         permission("Screen Recording", "Read text and locate controls.", screen, "Privacy_ScreenCapture") {
-            if CGRequestScreenCaptureAccess() { app.preferences.sight = .vision }
+            screen = CGRequestScreenCaptureAccess()
         }
         permission(
             "Accessibility", "Click, type and detect keyboard takeover.", control, "Privacy_Accessibility"

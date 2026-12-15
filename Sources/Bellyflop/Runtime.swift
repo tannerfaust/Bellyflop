@@ -59,6 +59,17 @@ final class Runtime {
         }.value
     }
 
+    /// Scope offline operation and MLX cache policy to the managed child.
+    static func serverEnvironment(home: URL, models: URL) -> [String: String] {
+        [
+            "HOME": home.path, "OLLAMA_MODELS": models.path,
+            "OLLAMA_HOST": "127.0.0.1:21438", "OLLAMA_NO_CLOUD": "1",
+            "OLLAMA_KV_CACHE_DISK_SIZE": "0",
+            "OLLAMA_CONTEXT_LENGTH": "8192", "OLLAMA_KEEP_ALIVE": "2m",
+            "PATH": "/usr/bin:/bin", "TMPDIR": NSTemporaryDirectory(),
+        ]
+    }
+
     func start() async throws {
         if let starting { return try await starting.value }
         if server?.isRunning == true { return }
@@ -79,12 +90,7 @@ final class Runtime {
             process.executableURL = Self.executable
             process.currentDirectoryURL = Self.bin
             process.arguments = ["serve"]
-            process.environment = [
-                "HOME": home.path, "OLLAMA_MODELS": models.path,
-                "OLLAMA_HOST": "127.0.0.1:21438", "OLLAMA_NO_CLOUD": "1",
-                "OLLAMA_CONTEXT_LENGTH": "8192", "OLLAMA_KEEP_ALIVE": "2m",
-                "PATH": "/usr/bin:/bin", "TMPDIR": NSTemporaryDirectory(),
-            ]
+            process.environment = Self.serverEnvironment(home: home, models: models)
             process.standardError = FileHandle.nullDevice
             process.standardOutput = FileHandle.nullDevice
             try process.run()

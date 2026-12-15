@@ -26,11 +26,15 @@ import SwiftUI
     private var runner: Runner?
 
     func begin(model: Inference, config: Preferences, vision: Bool) {
-        reset()
         // Isolate the practice history from conversation and custom instructions.
         let inference = Inference(runtime: model.runtime)
         inference.config = config
-        let r = Runner(computer: self, model: inference)
+        begin(reasoner: inference, config: config, vision: vision)
+    }
+
+    func begin(reasoner: any Reasoner, config: Preferences, vision: Bool) {
+        reset()
+        let r = Runner(computer: self, model: reasoner)
         runner = r
         r.onPhase = { [weak self] phase in
             guard let self else { return }
@@ -39,7 +43,7 @@ import SwiftUI
             switch phase {
             case .running(let s): status = s
             case .approval(let check):
-                status = check.detail
+                status = check.kind == .sharing ? Self.sharing(config, vision: vision) : check.detail
                 pointer = check.point
             case .failed(let reason): status = reason
             case .done(let reply):
@@ -54,10 +58,27 @@ import SwiftUI
         settings.mode = .review
         settings.sight = vision ? .vision : .text
         settings.preferences = ""
+        settings.rules = ""
         settings.maxSteps = 6
         settings.maxCalls = min(16, settings.maxCalls)
         r.submit(Self.task, settings: settings)
     }
+
+    private static func sharing(_ config: Preferences, vision: Bool) -> String {
+        var recipients: [String] = []
+        if config.planner.remote {
+            let sample = vision ? "sample text and palette image" : "sample text"
+            recipients.append(
+                "Planner at \(config.planner.host) receives the practice task, actions and \(sample).")
+        }
+        if config.useClassifier, config.classifier.remote {
+            recipients.append(
+                "Classifier at \(config.classifier.host) receives the practice task and proposed actions.")
+        }
+        recipients.append("Allow sharing for this run? Provider charges may apply.")
+        return recipients.joined(separator: "\n")
+    }
+
     func accept(_ check: Approval) { runner?.approve(check) }
     func reset() {
         runner?.stop()

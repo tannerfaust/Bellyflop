@@ -5,6 +5,14 @@ import Testing
 @testable import Bellyflop
 
 struct ModelSettingsTests {
+    @Test @MainActor func managedServerKeepsTheConversationCacheOffDisk() {
+        let env = Runtime.serverEnvironment(home: URL(filePath: "/example"), models: URL(filePath: "/models"))
+        #expect(env["OLLAMA_KV_CACHE_DISK_SIZE"] == "0")
+        #expect(env["OLLAMA_NO_CLOUD"] == "1")
+        #expect(env["OLLAMA_HOST"] == "127.0.0.1:21438")
+        #expect(env["OLLAMA_MODELS"] == "/models")
+    }
+
     @Test func legacyRouteDefaultsToAutomatic() throws {
         let old = #"{"connection":"LM Studio","url":"http://127.0.0.1:1234/v1","model":"qwen3.5:2b"}"#
         var route = try JSONDecoder().decode(Route.self, from: Data(old.utf8))
