@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/Icon.png" width="116" alt=""></p>
 <h1 align="center">Bellyflop</h1>
-<p align="center">A voice and text command bar for your Mac. Bring your own models.</p>
+<p align="center">A Mac assistant that can see your screen, hear you and act with your approval.</p>
 <p align="center"><a href="https://github.com/tannerfaust/Bellyflop/releases">Download</a> · <a href="#build-on-your-mac">Build</a> · <a href="docs/Guide.md">Guide</a> · <a href="docs/Providers.md">Models</a> · <a href="docs/Testing.md">Tests</a></p>
 <p align="center">
   <picture>
@@ -13,7 +13,17 @@ Press **Control Option Space** from another app. Ask where a control is, watch f
 
 Bellyflop is an independent, MIT-licensed alternative to [Skydive](https://openai.com/index/meet-skydive/). It runs as a native Swift app. You can use it offline after downloading weights, or connect an API. It does not require a ChatGPT account.
 
-**Preview release.** The command bar, local models and practice task are usable today. Live capture and input depend on macOS permissions. Small models make mistakes. Read the proposed action and check its target before you approve it.
+## Live
+
+<p><img src="docs/images/LiveBar.png" width="508" alt="Live session on Mac showing the answer to a question about a changing button"></p>
+
+From another app, press **⌃⌥Space**, then **⇧⌘D**. Read the sharing prompt. Ask “What changed while I was talking?” or start with the microphone off and type. **⌘D** toggles the microphone during Live. **Stop** ends sharing.
+
+- **On this Mac** runs Gemma 4 E2B on Apple silicon. It processes the sound of your voice and changing screen images together. It can answer before you finish speaking. No API key needed.
+- **Gemini Live** streams to Google with your own API key. Check [setup, usage and pricing](docs/Providers.md#gemini-live) first.
+- **Guide** can point things out or explain changes while you’re quiet. For edits, Live asks before each control step. Switching apps or displays ends sharing.
+
+**Preview release.** Check the app, target and proposed action before you approve. The model can mishear speech, miss a screen change or suggest a wrong step.
 
 <p align="center">
   <picture>
@@ -24,11 +34,12 @@ Bellyflop is an independent, MIT-licensed alternative to [Skydive](https://opena
 
 ## Start in a minute
 
-1. Get the [Mac build](https://github.com/tannerfaust/Bellyflop/releases/tag/v0.1.0) or build locally. Choose `arm64` for Apple silicon or `x86_64` for Intel. The preview ZIP is ad hoc signed and has no Apple notarization. If macOS blocks it, use the source build below.
+1. Get the [Mac build](https://github.com/tannerfaust/Bellyflop/releases/tag/v0.2.0) or build locally. Choose `arm64` for Apple silicon or `x86_64` for Intel. The preview ZIP is ad hoc signed and has no Apple notarization. If macOS blocks it, use the source build below.
 2. Launch Bellyflop and choose **Open command bar**. Type `Open Calculator`, `What is 17 times 19?` or `Note Take a break`. Use `Clear drawings` to remove the note.
 3. Open **Models**. Install the suggested Qwen3.5 2B model, select a model on an existing server or save an API key to Keychain. **Test model** checks a sample reply.
 4. Visit **Practice**. The model chooses a swatch and applies it in a simulated window. Try with and without an image. Your screen and microphone stay off.
-5. Under **Access**, grant only the permissions you want. Choose **Text** for on-device OCR or **Vision** to add a picture. Screen context starts off. Press **⌘D** in the bar for voice.
+5. Under **Access**, grant only the permissions you want. Choose **Text** for on-device OCR or **Vision** to add a picture. Screen context starts off. Press **⌘D** in the bar for regular voice.
+6. For Live, open **Live → On this Mac → Install** (3.4 GB), or set up Gemini Live. The regular planner and speech models are optional for Live. [First session](docs/Guide.md#live).
 
 ## Build on your Mac
 
@@ -62,7 +73,7 @@ For an Apple Speech build without the C++ helper or network dependencies, run `W
 
 The app keeps session context in memory. **New session** clears the transcript, counters, annotations and remote consent. Preferences persist locally. API keys use macOS Keychain. When you choose a remote provider, review what it receives in the [privacy guide](SECURITY.md). Downloads still contact the relevant registries.
 
-Bellyflop uses a local display stream during screen tasks. Models receive selected frames, OCR and transcripts. This differs from Skydive’s continuous audiovisual inference. The assistant never has a shell tool. Desktop automation carries risk, including misleading screen content, focus changes and partially completed operations. There is no automatic rollback or guarantee of accuracy.
+Live uses the entire display under the pointer, even if ordinary screen context is Off. Local Live runs repeated inference on overlapping audio windows and selected frames. Gemini Live uses a persistent network connection. Neither path guarantees every visual change will be seen. The assistant never has a shell tool. Desktop automation carries risk, including misleading screen content, focus changes and partially completed operations. There is no automatic rollback or guarantee of accuracy.
 
 Read the [reference research](docs/Skydive.md), [model measurements](docs/Providers.md), [architecture](docs/Architecture.md), [test record](docs/Testing.md) and [contribution guide](CONTRIBUTING.md).
 

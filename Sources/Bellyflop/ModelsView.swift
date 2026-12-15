@@ -152,7 +152,7 @@ private struct RouteForm: View {
         HStack(spacing: 12) {
             if app.pulling {
                 ProgressView(value: app.pullFraction)
-                Button("Cancel") { app.cancelInstall() }
+                Button("Cancel") { app.cancelModelInstall() }
             } else if testing {
                 ProgressView().controlSize(.small)
                 Button("Cancel") { test?.cancel() }

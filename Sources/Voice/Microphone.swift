@@ -3,11 +3,10 @@ import Speech
 
 /// Session setup, teardown, samples and recognition callbacks share one serial queue.
 /// AVFoundation objects never cross into the controller or its main-actor event stream.
-final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable
-{
-    private let queue = DispatchQueue(label: "Bellyflop.Voice", qos: .userInitiated)
-    private var capture: AVCaptureSession?
-    private var output: AVCaptureAudioDataOutput?
+final class Microphone: VoiceSource, @unchecked Sendable {
+    private let input = MicrophoneInput()
+    private var queue: DispatchQueue { input.queue }
+    private var pcm = MicrophonePCM()
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognition: SFSpeechRecognitionTask?
@@ -15,9 +14,7 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
     private var turn = Utterance(started: 0)
     private var turnID = UUID()
     private var pending: [CMSampleBuffer] = []
-    private var lastSample: TimeInterval = 0
     private var lastMeter: TimeInterval = 0
-    private var watchdog: DispatchSourceTimer?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private let whisper: WhisperCLI?
     private var segmenter = WhisperSegmenter()
@@ -48,42 +45,12 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
     private func open(_ locale: Locale) throws {
         dispatchPrecondition(condition: .onQueue(queue))
         if whisper == nil { recognizer = try VoiceAccess.offlineRecognizer(for: locale) }
-        guard let device = AVCaptureDevice.default(for: .audio), device.isConnected else {
-            throw VoiceError("Connect a microphone and choose it in System Settings → Sound → Input.")
+        try input.start { [weak self] buffer, power in
+            try self?.receive(buffer, power: power)
+        } onFailure: { [weak self] message in
+            self?.close(message)
         }
-        let session = AVCaptureSession()
-        let input = try AVCaptureDeviceInput(device: device)
-        guard session.canAddInput(input) else { throw VoiceError("The selected microphone is unavailable.") }
-        session.addInput(input)
-        let audio = AVCaptureAudioDataOutput()
-        if whisper != nil {
-            audio.audioSettings = [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: Double(WhisperSegmenter.rate),
-                AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: false,
-            ]
-        }
-        guard session.canAddOutput(audio) else { throw VoiceError("This microphone cannot supply audio.") }
-        session.addOutput(audio)
-        capture = session
-        output = audio
-        audio.setSampleBufferDelegate(self, queue: queue)
-        session.startRunning()
-        guard session.isRunning else { throw VoiceError("Couldn’t start the microphone. Check Sound → Input.") }
         if whisper == nil { try nextTurn() }
-        lastSample = now
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 1, repeating: 1)
-        timer.setEventHandler { [weak self] in
-            guard let self, now - lastSample > 3 else { return }
-            close("Microphone input stopped. Check the device, then start listening again.")
-        }
-        watchdog = timer
-        timer.resume()
         sink?.yield(.listening(true))
     }
 
@@ -117,28 +84,15 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
     }
 
     private func appendWhisper(_ buffer: CMSampleBuffer, time: TimeInterval, cli: WhisperCLI) throws {
-        let unsupported = VoiceError("The microphone did not deliver 16 kHz mono PCM. Choose another input.")
-        guard let format = buffer.formatDescription?.audioStreamBasicDescription,
-            format.mFormatID == kAudioFormatLinearPCM, format.mBitsPerChannel == 16,
-            format.mSampleRate == Double(WhisperSegmenter.rate), format.mChannelsPerFrame == 1,
-            format.mFormatFlags & kAudioFormatFlagIsSignedInteger != 0,
-            format.mFormatFlags & kAudioFormatFlagIsBigEndian == 0
-        else { throw unsupported }
-        try buffer.withAudioBufferList { buffers, _ in
-            guard buffers.count == 1, let data = buffers[0].mData else { throw unsupported }
-            let pcm = UnsafeBufferPointer(
-                start: data.assumingMemoryBound(to: Int16.self),
-                count: Int(buffers[0].mDataByteSize) / 2)
-            for event in try segmenter.append(pcm) {
-                switch event {
-                case .speechBegan:
-                    turnID = UUID()
-                    transcription?.cancel()
-                    transcription = nil
-                    sink?.yield(.speechBegan)
-                case .clip(let clip):
-                    transcribe(clip, with: cli, final: true)
-                }
+        for event in try segmenter.append(pcm.samples(buffer)) {
+            switch event {
+            case .speechBegan:
+                turnID = UUID()
+                transcription?.cancel()
+                transcription = nil
+                sink?.yield(.speechBegan)
+            case .clip(let clip):
+                transcribe(clip, with: cli, final: true)
             }
         }
         if previews, transcription == nil, let clip = segmenter.preview() {
@@ -214,18 +168,10 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
         }
     }
 
-    func captureOutput(
-        _ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
-        from connection: AVCaptureConnection
-    ) {
-        dispatchPrecondition(condition: .onQueue(queue))
-        guard output === self.output, sampleBuffer.isValid else { return }
+    private func receive(_ sampleBuffer: CMSampleBuffer, power: Float) throws {
         let time = now
-        lastSample = time
         if let whisper {
-            do { try appendWhisper(sampleBuffer, time: time, cli: whisper) } catch {
-                close(error.localizedDescription)
-            }
+            try appendWhisper(sampleBuffer, time: time, cli: whisper)
             return
         }
         guard let request else { return }
@@ -236,7 +182,6 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
         }
         guard time - lastMeter >= 0.05 else { return }
         lastMeter = time
-        let power = connection.audioChannels.first?.averagePowerLevel ?? -80
         sink?.yield(.level(Utterance.level(decibels: power)))
         switch turn.observe(decibels: power, at: time) {
         case .listen: break
@@ -248,8 +193,7 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
     private func close(_ error: String? = nil) {
         dispatchPrecondition(condition: .onQueue(queue))
         turnID = UUID()
-        watchdog?.cancel()
-        watchdog = nil
+        pcm = MicrophonePCM()
         transcription?.cancel()
         transcription = nil
         segmenter = WhisperSegmenter()
@@ -260,10 +204,7 @@ final class Microphone: NSObject, VoiceSource, AVCaptureAudioDataOutputSampleBuf
         recognizer = nil
         pending.removeAll()
         turn = Utterance(started: 0)
-        output?.setSampleBufferDelegate(nil, queue: nil)
-        output = nil
-        capture?.stopRunning()
-        capture = nil
+        input.stop()
         if let error { sink?.yield(.failure(error)) }
         sink?.finish()
         sink = nil

@@ -15,6 +15,7 @@ import struct Flight.VoiceTarget
 enum Page: String, CaseIterable, Identifiable {
     case start = "Start"
     case practice = "Practice"
+    case live = "Live"
     case models = "Models"
     case control = "Controls"
     case access = "Access"
@@ -24,6 +25,7 @@ enum Page: String, CaseIterable, Identifiable {
         switch self {
         case .start: "water.waves"
         case .practice: "scope"
+        case .live: "waveform.and.mic"
         case .models: "cpu"
         case .control: "slider.horizontal.3"
         case .access: "hand.raised"
@@ -40,6 +42,7 @@ enum Page: String, CaseIterable, Identifiable {
     var preferences: Preferences {
         didSet {
             guard oldValue != preferences, !previewing else { return }
+            if (live != nil || confirmingLive) && oldValue.dock == preferences.dock { stop() }
             if !preferences.canSampleSpeech { guide.finish() }
             if oldValue.planner != preferences.planner || oldValue.classifier != preferences.classifier
                 || oldValue.useClassifier != preferences.useClassifier || oldValue.sight != preferences.sight
@@ -59,6 +62,14 @@ enum Page: String, CaseIterable, Identifiable {
     var page = Page.start
     var draft = ""
     var transcript = ""
+    var live: LiveSession?
+    var confirmingLive = false
+    var liveInstalled = LiveAssets.current.installed
+    var liveDownload: Task<Void, Never>?
+    var liveFraction = 0.0
+    var liveInstallStatus = ""
+    var micCheck: Task<Void, Never>?
+    var checkStatus = ""
     var listening = false
     var sampling = false
     @ObservationIgnored private lazy var guide = VoiceGuide(computer: desktop)
@@ -116,7 +127,7 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     private func refreshMonitor() {
-        let active = phase.active || listening || phase == .paused
+        let active = phase.active || listening || live != nil || phase == .paused
         guard monitoring != active else { return }
         monitoring = active
         desktop.monitor(active)
@@ -124,6 +135,11 @@ enum Page: String, CaseIterable, Identifiable {
 
     private func changed(_ value: Phase) {
         phase = value
+        switch value {
+        case .done: live?.finishStep("Step delivered. Check the next image for its effect.")
+        case .failed, .paused: live?.finishStep("Step did not complete. Do not repeat it.")
+        default: break
+        }
         history = runner.history
         canResume = runner.canResume
         updateBudget(from: calls, to: runner.calls)
@@ -179,6 +195,17 @@ enum Page: String, CaseIterable, Identifiable {
     func submit(_ input: String? = nil, earlier: EarlierLabels? = nil) {
         let goal = (input ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty else { return }
+        guard !confirmingLive else { return }
+        if let live {
+            guard live.listening else { return }
+            guard goal.utf8.count <= 8000 else {
+                voiceIssue = "Shorten your request to 8,000 bytes."
+                return
+            }
+            if input == nil { draft = "" }
+            if LiveSession.stopPhrase(goal) { stop() } else { live.submit(goal) }
+            return
+        }
         guide.finish()
         if input == nil { draft = "" }
         if Command.parse(goal) == .stop {
@@ -203,11 +230,14 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     func stop() {
+        confirmingLive = false
+        live?.end()
+        micCheck?.cancel()
         mute()
         runner.stop()
     }
     func reset() {
-        mute()
+        stop()
         runner.reset()
         lastRequest = ""
         draft = ""
@@ -223,6 +253,14 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
     func toggleVoice() {
+        if let live {
+            live.toggleMicrophone()
+            return
+        }
+        if confirmingLive {
+            stop()
+            return
+        }
         if let pendingBudget { runner.approve(pendingBudget) }
         if listening || starting {
             mute()
@@ -354,7 +392,9 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
 
+    func cancelModelInstall() { installTask?.cancel() }
     func cancelInstall() {
+        liveDownload?.cancel()
         speechDownload?.cancel()
         installTask?.cancel()
     }

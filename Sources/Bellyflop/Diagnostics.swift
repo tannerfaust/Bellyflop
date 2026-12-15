@@ -44,6 +44,8 @@ import SwiftUI
                 let app = AppModel(preview: true)
                 app.page = page
                 app.installed = false
+                app.liveInstalled = true
+                app.preferences.liveEngine = .local
                 try await write(
                     PreferencesView(app: app), width: 816, height: 645,
                     url: directory.appending(path: page.rawValue + ".png"))
@@ -54,6 +56,7 @@ import SwiftUI
                 dark: true)
             for (name, phase) in [
                 ("Bar", Phase.idle), ("BarLight", Phase.idle), ("Draft", Phase.idle),
+                ("LiveConsent", Phase.idle), ("LiveBar", Phase.idle),
                 ("Review", .approval(Approval("Review · Notes", "Type “Lunch with Ada at noon”"))),
                 ("Answer", .done("Choose Format, then select Bold. You can also press ⌘B.")),
                 ("Long", .done(String(repeating: "Go to the next page. ", count: 70))),
@@ -63,6 +66,11 @@ import SwiftUI
                 app.phase = phase
                 if name != "BarLight" { app.preferences.sight = .vision }
                 if name == "Draft" { app.draft = "Highlight the Export button" }
+                if name == "LiveConsent" {
+                    app.preferences.liveEngine = .local
+                    app.confirmingLive = true
+                }
+                if name == "LiveBar" { app.live = LiveSession.sample() }
                 if name == "Listening" {
                     app.volume = 0.72
                     app.listening = true
@@ -154,6 +162,21 @@ extension Host {
             try? await Task.sleep(for: .milliseconds(80))
             check(!panel.isKeyWindow, "released keyboard focus")
             focus()
+            state.liveInstalled = true
+            state.preferences.liveEngine = .local
+            state.toggleLive()
+            try? await Task.sleep(for: .milliseconds(140))
+            check(
+                state.confirmingLive && state.live == nil && panel.frame.height > 150,
+                "Live consent before capture")
+            state.escape()
+            state.escape()
+            check(!state.confirmingLive && state.live == nil, "cancel Live without capture")
+            state.live = LiveSession.sample()
+            try? await Task.sleep(for: .milliseconds(120))
+            check(panel.frame.height > 125, "Live transcript layout")
+            state.live?.end()
+            state.live = nil
             state.submit("Note Hello from Bellyflop")
             try? await Task.sleep(for: .milliseconds(300))
             check(state.phase == .done("Note at 500, 300 Hello from Bellyflop"), "native note")

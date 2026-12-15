@@ -79,6 +79,8 @@ struct WhisperCLI: Sendable {
         let process = Process()
         let input = Pipe()
         let output = Pipe()
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         process.executableURL = executable.resolvingSymlinksInPath()
         process.arguments = arguments
         process.environment = ProcessInfo.processInfo.environment.filter {
@@ -112,7 +114,10 @@ struct WhisperCLI: Sendable {
                             bytes.append(chunk)
                             guard bytes.count <= 32_768 else { throw VoiceError("Unexpected Whisper output.") }
                         }
-                        process.waitUntilExit()
+                        // Do not spin a worker's run loop or wait indefinitely after EOF.
+                        guard exited.wait(timeout: .now() + 3) == .success else {
+                            throw VoiceError("Whisper didn’t finish closing its audio stream.")
+                        }
                         guard process.terminationStatus == 0 else {
                             throw VoiceError("Whisper stopped. Check the model and language, then try again.")
                         }

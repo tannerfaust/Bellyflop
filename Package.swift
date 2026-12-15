@@ -11,7 +11,11 @@ let package = Package(
         .target(name: "Voice"),
         .target(name: "Providers"),
         .executableTarget(name: "Bellyflop", dependencies: ["Flight", "Desktop", "Voice", "Providers"]),
-        .testTarget(name: "BellyflopTests", dependencies: ["Bellyflop", "Flight"]),
+        .target(
+            name: "FieldSupport", dependencies: ["Desktop", "Flight"], path: "Scripts/Field",
+            exclude: ["FieldPad.swift", "FieldMain.swift", "README.md", "run.sh", "build.sh"],
+            sources: ["FieldRoutine.swift"]),
+        .testTarget(name: "BellyflopTests", dependencies: ["Bellyflop", "Flight", "Voice", "FieldSupport"]),
         .testTarget(name: "FlightTests", dependencies: ["Flight"]),
         .testTarget(name: "DesktopTests", dependencies: ["Desktop", "Flight"]),
         .testTarget(name: "VoiceTests", dependencies: ["Voice"]),

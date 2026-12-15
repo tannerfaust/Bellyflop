@@ -93,7 +93,34 @@ enum Shortcut: String, Codable, CaseIterable {
 }
 enum DockPoint: String, CaseIterable, Codable { case left, center, right }
 
+enum LiveEngine: String, Codable, CaseIterable {
+    case local = "On this Mac"
+    case google = "Gemini Live"
+}
+
 struct Preferences: Codable, Equatable {
+    private var savedLiveEngine: LiveEngine?
+    private var savedSpeak: Bool?
+    private var savedWatch: Bool?
+    var liveWatch: Bool {
+        get { mode == .guide && (savedWatch ?? false) }
+        set { savedWatch = newValue }
+    }
+    var liveEngine: LiveEngine {
+        get { savedLiveEngine ?? (LiveAssets.supported ? .local : .google) }
+        set { savedLiveEngine = newValue }
+    }
+    var liveAudioReplies: Bool {
+        get { savedSpeak ?? false }
+        set { savedSpeak = newValue }
+    }
+    var liveSettings: Settings {
+        var s = settings
+        s.sight = .vision
+        s.destination = useClassifier && classifier.remote ? classifier.host : nil
+        if s.mode == .assist { s.mode = .review }
+        return s
+    }
     var planner = Route()
     var classifier = Route()
     var useClassifier = false

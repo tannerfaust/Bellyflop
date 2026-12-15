@@ -178,12 +178,24 @@ struct WhisperTests {
         }
         var detector = WhisperSegmenter()
         let split = 2 * WhisperSegmenter.rate
-        var events = try detector.append(samples.prefix(split))
+        // Simulate a 48 kHz stereo device carrying speech on its second channel. This
+        // traverses the same frame copies, downmix and resampler as live capture.
+        var converter = MicrophonePCM()
+        var converted: [Int16] = []
+        for offset in stride(from: 0, to: samples.count * 3, by: 1024) {
+            let input = try AudioFixture.device(
+                rate: 48_000, frames: min(1024, samples.count * 3 - offset), channels: 2
+            ) { frame, channel in
+                channel == 0 ? 0 : Float(samples[(offset + frame) / 3]) / 32768
+            }
+            converted += try converter.samples(input)
+        }
+        var events = try detector.append(converted.prefix(split))
         let snapshot = detector.preview()
         let preview = try #require(snapshot)
         let hypothesis = try await cli.transcribe(preview)
         #expect(hypothesis?.localizedCaseInsensitiveContains("open") == true)
-        events += try detector.append(samples.dropFirst(split) + frames(40))
+        events += try detector.append(converted.dropFirst(split) + frames(40))
         try #require(events.count == 2)
         #expect(events.first == .speechBegan)
         guard case .clip(let clip) = events[1] else {
