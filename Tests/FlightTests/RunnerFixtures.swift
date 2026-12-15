@@ -15,6 +15,8 @@ final class TestComputer: Computer {
     var endedAt: [Int] = []
     var edits: [MarkEdit] = []
     var pid: Int32 = 42
+    var displayID: UInt32 = 7
+    var imageData = Data([1, 2, 3])
     func endObservation() { endedAt.append(captures.count) }
     func restyleLastMark(color: String?, background: String?) throws {
         edits.append(.style(color: color, background: background))
@@ -28,8 +30,8 @@ final class TestComputer: Computer {
         captures.append(Capture(image: image, ocr: ocr))
         await beforeFrame?()
         return Observation(
-            app: "Editor", pid: pid, displayID: 7,
-            jpeg: image ? Data([1, 2, 3]) : nil,
+            app: "Editor", pid: pid, displayID: displayID,
+            jpeg: image ? imageData : nil,
             text: ocr ? labels : "", secure: secure)
     }
 

@@ -30,13 +30,15 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 | `Read screen` | Return locally recognized text. |
 | `Circle Export` | Mark a visible text match. Descriptive requests can fall back to the planner in Guide mode. |
 | `Point to File` | Place a labeled pointer. |
-| `Watch for Ready` | Check visible text for up to 30 seconds. |
-| `Watch until the download finishes` | Ask a model to check the same display and app repeatedly. Each observation uses a request. The session and step limits apply. |
+| `Watch for Ready` | Look for a whole label locally for up to 30 seconds. “Not ready” won’t match. |
+| `Watch until the download finishes` | Ask a model to check the condition. After a wait, identical text and image inputs cost no extra model call. Every observation counts toward the step limit. |
 | `Click Search` | Find a unique exact match and wait for approval. |
 | `Scroll down` | Scroll at the pointer, or near the center if the pointer is over the bar. |
 | `Press cmd+f` | Propose a shortcut in the target app. Shortcut names use US physical keys. |
 | `Type Привет, мир!` | Propose typing the exact line without replacing the clipboard. |
 | `Clear drawings` | Dismiss all current annotations. |
+
+Both watches stop if a new observation comes from another app or display. Choose `Watch for` when you know the full label. Use `Watch until` for a condition that needs interpretation.
 
 For screen commands, enable Screen Recording and choose **Text** or **Vision**. Text uses Apple Vision OCR locally. Vision sends the selected model a JPEG as well. **Off** still includes the active app name in model prompts. App input needs **Accessibility**. You can open the app’s location in Finder from Access if the system asks you to add it. Relaunch after granting access if macOS requests it.
 

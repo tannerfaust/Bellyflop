@@ -350,13 +350,28 @@ public enum Policy {
         }
         throw FlightError.message("Reached the step limit. Check the result before continuing.")
     }
+
+    /// The first observation fixes the scope for both kinds of watch.
+    private struct WatchScope {
+        private var origin: (Int32, UInt32)?
+
+        mutating func check(_ frame: Observation) throws {
+            let target = (frame.pid, frame.displayID)
+            if let origin, origin != target {
+                throw FlightError.message("The app or display changed. Start watching again if needed.")
+            }
+            origin = target
+        }
+    }
+
     /// Only inspect a bounded number of fresh observations. This path has
     /// no way to post an input event, even if a model returns one.
     private func watchUntil(_ condition: String, settings: Settings) async throws -> String {
         guard settings.sight != .off else {
             throw FlightError.message("Choose Text or Vision to watch the screen.")
         }
-        var origin: (Int32, UInt32)?
+        var scope = WatchScope()
+        var lastWait: Request?
         for step in 0..<min(40, max(1, settings.maxSteps)) {
             if step > 0 {
                 phase = .running("Watching the screen…")
@@ -364,13 +379,18 @@ public enum Policy {
             }
             try await authorize(settings)
             let frame = try await scene(settings.sight)
-            if let origin, origin != (frame.pid, frame.displayID) {
-                throw FlightError.message("The app or display changed. Start watching again if needed.")
-            }
-            origin = (frame.pid, frame.displayID)
+            try scope.check(frame)
             let request = try Planner.watch(condition, scene: frame)
+            // A wait is about the evidence just checked. Sample again, but
+            // spend another prediction only when the model input changes.
+            if let lastWait, lastWait.prompt.utf8.elementsEqual(request.prompt.utf8),
+                lastWait.jpeg == request.jpeg
+            {
+                continue
+            }
             let reply = try await predict(request, settings: settings)
             if let result = try Planner.watchResult(reply) { return result }
+            lastWait = request
         }
         throw FlightError.message("Stopped watching at the step limit without seeing the change.")
     }
@@ -399,9 +419,11 @@ public enum Policy {
             return text.isEmpty ? "No readable text found." : String(text.prefix(8000))
         }
         let deadline = ContinuousClock.now + .seconds(30)
+        var scope = WatchScope()
         repeat {
             let frame = try await scene(.text)
-            let matches = LabelMap(frame.text).matches(query, exact: kind == nil)
+            if watch { try scope.check(frame) }
+            let matches = LabelMap(frame.text).matches(query, exact: watch || kind == nil)
             if matches.count > 1 {
                 throw FlightError.message("Several matches for “\(query)”. Give me a more specific label.")
             }
