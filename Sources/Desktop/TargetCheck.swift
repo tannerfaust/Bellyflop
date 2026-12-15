@@ -66,6 +66,16 @@ extension TargetCheck {
     /// grid. No JPEG from this path ever becomes a raw click reference.
     static func verifyLive(_ points: [Point], live: Data, current: Data) throws {
         guard (1...2).contains(points.count) else { throw DesktopError.changed }
+        try compareLive(points, live: live, current: current)
+    }
+
+    /// At most six marks with up to three reference points each. Decode once for the group.
+    static func verifyLiveDrawing(_ points: [Point], live: Data, current: Data) throws {
+        guard (1...18).contains(points.count) else { throw DesktopError.changed }
+        try compareLive(points, live: live, current: current)
+    }
+
+    private static func compareLive(_ points: [Point], live: Data, current: Data) throws {
         let before = try decode(live, maxBytes: 1_000_000, maxDimension: 900)
         let after = try decode(current, maxBytes: 5_000_000, maxDimension: 1920)
         // Allow integer rounding of the smaller capture's aspect ratio.

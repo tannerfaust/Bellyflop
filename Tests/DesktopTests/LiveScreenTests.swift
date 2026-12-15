@@ -479,6 +479,28 @@ extension LiveScreenTests {
         }
     }
 
+    @Test @MainActor func guideRejectsMarksPointingAtAChangedLabel() throws {
+        let controller = MacDesktop()
+        let live = try scene()
+        let same = try scene(width: 1920, height: 1080, quality: 0.80)
+        let changed = try scene(width: 1920, height: 1080, last: "Erase", quality: 0.80)
+        let before = Observation(app: "Test", pid: 12, displayID: 15, jpeg: same)
+        let after = Observation(app: "Test", pid: 12, displayID: 15, jpeg: changed)
+        let first = Mark(.pointer, at: Point(250, 200))
+        let last = Mark(.pointer, at: Point(750, 800))
+        let box = Mark(.box, at: Point(650, 700), to: Point(850, 900))
+        let line = Mark(.line, at: first.start, to: last.start)
+        try controller.validateLive(.mark(first), against: live, on: after)
+        for action: Action in [
+            .mark(last), .mark(box), .mark(line), .sketch([first, last], caption: "Look here"),
+        ] {
+            try controller.validateLive(action, against: live, on: before)
+            #expect(throws: DesktopError.changed) {
+                try controller.validateLive(action, against: live, on: after)
+            }
+        }
+    }
+
     @Test @MainActor func malformedLiveImagesAndUnsafeObservationsFailClosed() throws {
         let image = try scene()
         let controller = MacDesktop()

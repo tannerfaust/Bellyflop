@@ -90,6 +90,10 @@ public final class MacDesktop: Computer {
             targets = [point]
         case .drag(let from, let to):
             targets = [from, to]
+        case .mark(let mark):
+            targets = Self.markTargets(mark)
+        case .sketch(let marks, _):
+            targets = marks.flatMap { Self.markTargets($0) }
         case .scroll(_, nil):
             guard let observed else { throw DesktopError.changed }
             let rect = observed.screen.quartz
@@ -110,7 +114,19 @@ public final class MacDesktop: Computer {
             else { throw DesktopError.stale }
         }
         guard let current = observation.jpeg else { throw DesktopError.changed }
-        try TargetCheck.verifyLive(targets, live: jpeg, current: current)
+        if action.controlsMac {
+            try TargetCheck.verifyLive(targets, live: jpeg, current: current)
+        } else {
+            try TargetCheck.verifyLiveDrawing(targets, live: jpeg, current: current)
+        }
+    }
+
+    /// A box can surround a changed label even if both corners stayed blank.
+    private static func markTargets(_ mark: Mark) -> [Point] {
+        let start = mark.start
+        guard let end = mark.end else { return [start] }
+        let center = Point((start.x + end.x) / 2, (start.y + end.y) / 2)
+        return [start, center, end]
     }
 
     public func observe(image: Bool, ocr: Bool) async throws -> Observation {
