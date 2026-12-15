@@ -93,17 +93,34 @@ import Foundation
 
     private func enqueue(_ request: LiveWindow) {
         queued = request
-        guard task == nil else { return }
-        onWorking(true)
+        if let task {
+            // Only a preview from this same utterance can still be running.
+            // A final replaces it without starting another speech turn.
+            guard request.stage == .final else { return }
+            task.cancel()
+        } else {
+            onWorking(true)
+        }
         task = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled, let input = queued {
                 queued = nil
+                // A queued preview may reach the front during trailing silence.
+                if input.stage == .preview && !windows.canPreview { continue }
                 do {
                     let output = try await predict(input, history)
                     guard !Task.isCancelled else { return }
                     guard windows.turn == input.turn else { continue }
-                    if input.stage == .preview && !windows.speaking { continue }
+                    if input.stage == .change && latest != input.jpeg {
+                        // Compare the next stable screen to the last one the user saw.
+                        anchor = input.earlier
+                        continue
+                    }
+                    if input.stage == .preview {
+                        guard windows.speaking else { continue }
+                        // A new frame invalidates visual guidance, never a spoken Stop.
+                        if latest != input.jpeg && !LiveSession.stopPhrase(output.heard) { continue }
+                    }
                     if input.stage != .preview && input.stage != .change,
                         case .answer(let message) = output.action
                     {

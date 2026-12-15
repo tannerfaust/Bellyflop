@@ -25,6 +25,7 @@ struct LiveWindows {
     private var audio = Data()
     private var voiced = 0
     private var quiet = 0
+    var canPreview: Bool { speaking && quiet == 0 }
     private var lastPreview = 0
     private var first: Data?
     private var latest: Data?
@@ -89,7 +90,7 @@ struct LiveWindows {
             quiet += 1
         }
         let final = quiet >= 10 || audio.count >= Self.packetSize * Self.limit
-        let preview = packet - lastPreview >= (lastPreview == 0 ? 18 : 25) && quiet < 4
+        let preview = packet - lastPreview >= (lastPreview == 0 ? 18 : 25) && canPreview
         guard final || preview else { return nil }
         defer { if final { reset() } else { lastPreview = packet } }
         guard voiced >= 3 else { return nil }
