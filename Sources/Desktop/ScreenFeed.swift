@@ -16,7 +16,7 @@ final class ScreenFeed: LiveFrameFeed {
     private var display: DisplaySpace?
     private var generation = 0
     private var capture: (filter: SCContentFilter, config: SCStreamConfiguration)?
-    private var verification: (stream: SCStream, frames: FrameCache)?
+    private var verification: FrameCache?
     private var excluded = Set<pid_t>()
     private var reference: CGImage?
 
@@ -54,6 +54,7 @@ final class ScreenFeed: LiveFrameFeed {
             try await start(on: screen)
         }
         guard let source else { throw CancellationError() }
+        try refresh(source, force: true)
         let frame = try await source.read(jpeg: jpeg, ocr: ocr)
         try Task.checkCancellation()
         guard source === self.source else { throw CancellationError() }
@@ -78,7 +79,7 @@ final class ScreenFeed: LiveFrameFeed {
     func latestLive() async throws -> Data? {
         guard live, let source, display != nil else { throw DesktopError.inactive }
         guard excluded == Self.protectedProcesses() else { throw DesktopError.stale }
-        refreshIfIdle(source)
+        try refresh(source)
         let data = try await source.liveJPEG()
         try Task.checkCancellation()
         guard source === self.source else { throw CancellationError() }
@@ -86,56 +87,52 @@ final class ScreenFeed: LiveFrameFeed {
         return data
     }
 
-    /// Queue one asynchronous check without blocking Live polling or Stop.
-    /// The reply passes through the same scope, age and duplicate checks.
-    private func refreshIfIdle(_ source: FrameCache) {
-        guard let capture, let request = source.beginRefresh() else { return }
-        SCScreenshotManager.captureSampleBuffer(
+    /// The stream signals changes and interruptions. Some Mac configurations
+    /// repeat a previously presented buffer with new timestamps. Ask the
+    /// compositor for current pixels through the same pinned content filter.
+    private func refresh(_ frames: FrameCache, force: Bool = false) throws {
+        try Task.checkCancellation()
+        guard let capture, !frames.invalidated else { throw DesktopError.noFrame }
+        guard let request = frames.beginRefresh(force: force) else {
+            if force { throw DesktopError.noFrame }
+            return
+        }
+        SCScreenshotManager.captureImage(
             contentFilter: capture.filter, configuration: capture.config
-        ) { [weak source] sample, error in
-            let valid = error == nil && sample?.isValid == true && sample?.dataReadiness == .ready
+        ) { [weak frames] image, error in
             #if FIELD_DIAGNOSTICS
-                print("Field idle refresh. Received valid sample: \(valid).")
+                if request.idle {
+                    print("Field idle refresh. Received valid sample: \(image != nil && error == nil).")
+                }
             #endif
-            source?.finishRefresh(request, image: valid ? sample?.imageBuffer : nil)
+            frames?.finishRefresh(request, picture: error == nil ? image.map { CIImage(cgImage: $0) } : nil)
         }
     }
 
-    /// A fresh first frame checks a target even when the original stream
-    /// went idle during user review. Use the same rendering and color pipeline
-    /// as the observation. Screenshot and stream resampling can differ.
+    /// Use an independent snapshot for target verification even when the
+    /// display went idle during review. Match the observation's color pipeline.
     func verify(_ points: [Point], on screen: DisplaySpace) async throws {
         try Task.checkCancellation()
-        guard screen == display, let reference, let capture, let source, source.available,
-            CGPreflightScreenCaptureAccess(), excluded == Self.protectedProcesses()
+        guard !live, screen == display, let reference, capture != nil, let source, source.available,
+            verification == nil, CGPreflightScreenCaptureAccess(), excluded == Self.protectedProcesses()
         else { throw DesktopError.changed }
-        guard verification == nil else { throw DesktopError.changed }
         let frames = FrameCache()
-        let verifier = SCStream(filter: capture.filter, configuration: capture.config, delegate: frames)
-        try verifier.addStreamOutput(
-            frames, type: .screen,
-            sampleHandlerQueue: DispatchQueue(label: "Bellyflop.target", qos: .userInitiated))
-        verification = (verifier, frames)
-        defer { if verification?.frames === frames { stopVerification() } }
-        try await verifier.startCapture()
-        guard verification?.frames === frames else {
-            try? await verifier.stopCapture()
-            throw CancellationError()
-        }
+        verification = frames
+        defer { if verification === frames { stopVerification() } }
+        try refresh(frames, force: true)
         guard let fresh = try await frames.read(jpeg: false, ocr: false).pixels else {
             throw DesktopError.changed
         }
         try Task.checkCancellation()
         guard source === self.source, source.available, reference === self.reference,
-            verification?.frames === frames, frames.available,
+            verification === frames, frames.available,
             CGPreflightScreenCaptureAccess(), excluded == Self.protectedProcesses()
         else { throw DesktopError.changed }
         try TargetCheck.verify(points, original: reference, current: fresh)
     }
 
     private func stopVerification() {
-        verification?.frames.invalidate()
-        verification?.stream.stopCapture(completionHandler: nil)
+        verification?.invalidate()
         verification = nil
     }
 
@@ -326,11 +323,14 @@ package struct Frame: Sendable {
     }
 }
 
-/// ScreenCaptureKit owns the writer queue. Readers retain an immutable buffer
-/// under the lock, then do all conversion and Vision work off the main actor.
+/// A stream delivers change notifications. Only filtered, independently
+/// captured images reach the encoders. Retain at most one image under the
+/// lock and do conversion and Vision work off the main actor.
 final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
-    private var latest: CVPixelBuffer?
+    private var latest: CIImage?
+    private var lastSignal = -Double.infinity
+    private var dirty = false
     private var timestamp = -Double.infinity
     private var lastJPEG: SHA256.Digest?
     private var stopped = false
@@ -354,34 +354,41 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     // The session watchdog also checks this while the provider is busy.
     private var timedOut: Bool { refreshing && clock() - lastRefresh > 2.5 }
 
-    /// A lost update on an otherwise still desktop can leave a stream idle
-    /// indefinitely. Permit one filtered refresh only after two quiet seconds.
-    func beginRefresh() -> TimeInterval? {
+    struct Refresh: Equatable {
+        let time: TimeInterval
+        let idle: Bool
+    }
+
+    /// Consume at most one pending update per model poll. An idle refresh
+    /// covers a lost last notification on an otherwise still display.
+    func beginRefresh(force: Bool = false) -> Refresh? {
         lock.withLock {
             let now = clock()
-            guard !stopped, !refreshing, latest == nil, now >= max(timestamp, lastRefresh) + 2 else {
-                return nil
-            }
+            let idle = !dirty && !force
+            guard !stopped, !refreshing, force || latest == nil,
+                !idle || now >= max(timestamp, lastRefresh) + 2
+            else { return nil }
+            latest = nil
+            dirty = false
             refreshing = true
             lastRefresh = now
-            return now
+            return Refresh(time: now, idle: idle)
         }
     }
 
-    func finishRefresh(_ request: TimeInterval, image: CVPixelBuffer?) {
+    func finishRefresh(_ request: Refresh, picture: CIImage?) {
         lock.withLock {
-            guard !stopped, refreshing, request == lastRefresh else { return }
+            guard !stopped, refreshing, request.time == lastRefresh else { return }
             defer { refreshing = false }
-            // A more recent stream frame always wins, even if consumed already.
-            guard timestamp < request else { return }
-            guard !timedOut, let image else {
+            guard timestamp < request.time else { return }
+            guard !timedOut, let picture else {
                 stopped = true
                 latest = nil
                 lastJPEG = nil
                 return
             }
-            latest = image
-            timestamp = request
+            timestamp = request.time
+            latest = picture
         }
     }
 
@@ -411,26 +418,40 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         #endif
         let ticks = info.first?[.displayTime] as? UInt64
         let presented = ticks.flatMap { $0 == 0 ? nil : CMClockMakeHostTimeFromSystemUnits($0).seconds }
-        accept(status, image: sample.imageBuffer, at: presented)
+        guard status != .complete || sample.imageBuffer != nil else { return }
+        signal(status, at: presented)
     }
 
     static var now: TimeInterval { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
 
-    func accept(_ status: SCFrameStatus, image: CVPixelBuffer?, at time: TimeInterval? = nil) {
+    func signal(_ status: SCFrameStatus, at time: TimeInterval? = nil) {
         switch status {
         case .complete:
             let now = clock()
             let presented = time ?? now
             lock.withLock {
-                guard !stopped, presented.isFinite, presented > timestamp, presented <= now + 0.1
+                guard !stopped, presented.isFinite, presented > lastSignal,
+                    presented <= now + 0.1, now - presented <= 2.5
                 else { return }
-                timestamp = presented
-                latest = image
+                lastSignal = presented
+                dirty = true
             }
         case .idle, .started: break
         case .stopped, .suspended, .blank: invalidate()
         @unknown default: invalidate()
         }
+    }
+
+    /// Wait off the capture queue. A late callback cannot outlive stop or
+    /// replace an image in a subsequent session.
+    private func waitForPicture() async throws {
+        while try lock.withLock({
+            guard !stopped, !timedOut else { throw DesktopError.noFrame }
+            return refreshing
+        }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try Task.checkCancellation()
     }
 
     static func liveSize(_ size: CGSize) -> CGSize {
@@ -443,14 +464,14 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     /// Consume the latest complete image once, without a frame queue. Idle
     /// deliveries, replaced frames and previously sent pixels cost no network.
     func liveJPEG() async throws -> Data? {
-        try Task.checkCancellation()
+        try await waitForPicture()
         let (buffer, time) = try lock.withLock {
             guard !stopped, !timedOut else { throw DesktopError.noFrame }
             defer { latest = nil }
             return (latest, timestamp)
         }
         guard let buffer, clock() - time <= 2.5 else { return nil }
-        var image = CIImage(cvPixelBuffer: buffer)
+        var image = buffer
         let size = Self.liveSize(image.extent.size)
         if image.extent.size != size {
             image = image.transformed(
@@ -480,26 +501,17 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     }
 
     func read(jpeg: Bool, ocr: Bool) async throws -> Frame {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while ContinuousClock.now < deadline {
-            try Task.checkCancellation()
-            let buffer = try lock.withLock {
-                if stopped { throw DesktopError.noFrame }
-                return latest
-            }
-            if let buffer {
-                let image = CIImage(cvPixelBuffer: buffer)
-                guard let cg = context.createCGImage(image, from: image.extent) else {
-                    throw DesktopError.noFrame
-                }
-                var frame = Frame(pixels: cg)
-                if jpeg { frame.jpeg = try encode(image, quality: 0.8) }
-                if ocr { frame.text = try await Frame.recognize(cg) }
-                guard !lock.withLock({ stopped }) else { throw DesktopError.noFrame }
-                return frame
-            }
-            try await Task.sleep(for: .milliseconds(16))
+        try await waitForPicture()
+        guard let image = lock.withLock({ latest }),
+            let cg = context.createCGImage(image, from: image.extent)
+        else {
+            throw DesktopError.noFrame
         }
-        throw DesktopError.noFrame
+        var frame = Frame(pixels: cg)
+        if jpeg { frame.jpeg = try encode(image, quality: 0.8) }
+        if ocr { frame.text = try await Frame.recognize(cg) }
+        try Task.checkCancellation()
+        guard !invalidated else { throw DesktopError.noFrame }
+        return frame
     }
 }

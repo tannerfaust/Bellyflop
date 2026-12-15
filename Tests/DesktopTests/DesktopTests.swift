@@ -124,17 +124,18 @@ struct DesktopTests {
         }
         let cache = FrameCache()
         let latest = try pixels(240)
-        cache.accept(.complete, image: try pixels(180))
-        cache.accept(.complete, image: latest)
-        cache.accept(.idle, image: nil)
+        try cache.supply(pixels(180))
+        try cache.supply(latest)
+        cache.signal(.idle)
         let frame = try await cache.read(jpeg: true, ocr: false)
         let bytes = try #require(frame.jpeg)
         let source = try #require(CGImageSourceCreateWithData(bytes as CFData, nil))
         let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
         #expect(image.width == 240 && image.height == 120)
         #expect(frame.text.isEmpty)
-        cache.accept(.blank, image: nil)
-        cache.accept(.complete, image: latest)
+        cache.signal(.blank)
+        cache.signal(.complete)
+        #expect(cache.beginRefresh(force: true) == nil)
         await #expect(throws: DesktopError.noFrame) { try await cache.read(jpeg: true, ocr: false) }
     }
 

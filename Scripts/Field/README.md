@@ -22,6 +22,8 @@ The standalone runner can have a different permission identity from Bellyflop. A
 
 To test recovery from a stalled screen stream, run `BELLYFLOP_FIELD=1 BELLYFLOP_FIELD_FREEZE=1 Scripts/Field/run.sh`. The standalone test build discards complete stream frames after the first Live JPEG. The green marker must then arrive through the production idle refresh. The app build has no freeze switch.
 
+Run `BELLYFLOP_FIELD=1 BELLYFLOP_FIELD_CYCLES=1 Scripts/Field/run.sh` to display 18 alternating blue and red cards. This check requires every color in sequence from a single Live session. It skips typing, clicking and microphone capture.
+
 ## Complete Live check
 
 After installing local Gemma on Apple silicon, run this in a quiet room with speakers and an already authorized microphone. The command posts real input and plays two short questions. It uses a disposable window for each pass. Keep the display free of private material.
