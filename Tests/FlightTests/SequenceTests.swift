@@ -32,13 +32,26 @@ struct SequenceTests {
         #expect(f.mac.actions.isEmpty)
     }
 
-    @Test func aLaterNamedTargetCannotJumpTheQueue() async throws {
-        let f = FlightFixture([save])
+    @Test(arguments: ["click", "doubleClick", "rightClick"])
+    func aLaterNamedTargetCannotJumpTheQueue(_ gesture: String) async throws {
+        let f = FlightFixture([#"{"action":"\#(gesture)","x":500,"y":800}"#, #"{"verdict":"allow"}"#])
+        f.settings.classifier = true
         f.settings.sight = .text
         f.mac.labels = "[120,320] PDF\n[500,800] Save"
         defer { f.runner.stop() }
         #expect(try await f.failure("Select PDF, then click Save").contains("order"))
+        #expect(f.model.requests.map(\.review) == [false])
         #expect(f.mac.actions.isEmpty && f.yielded == 0)
+    }
+
+    @Test func onlyASingleLeftClickCompletesTheNamedClick() {
+        var plan = Instructions("Click PDF, then click Save")
+        let point = Point(120, 320)
+        plan.didPerform(.click(point, count: 2, right: false), near: "PDF")
+        plan.didPerform(.click(point, count: 1, right: true), near: "PDF")
+        #expect(plan.remaining.count == 2)
+        plan.didPerform(.click(point, count: 1, right: false), near: "PDF")
+        #expect(plan.remaining == ["click Save"])
     }
 
     @Test func fullStopsInLabelsAndAdditionalSteps() {

@@ -60,8 +60,8 @@ struct Instructions {
             }
             // Allow navigation to reveal a control, but reject an identified
             // later step before it can reach the classifier or a review card.
-            if !matches(next, action, label),
-                remaining.dropFirst().contains(where: { matches($0, action, label) })
+            if !targets(next, action, label),
+                remaining.dropFirst().contains(where: { targets($0, action, label) })
             {
                 throw FlightError.message("The model proposed a step out of order. Check the current screen.")
             }
@@ -69,12 +69,14 @@ struct Instructions {
     }
 
     mutating func didPerform(_ action: Action, near label: String) {
-        if ordered, let clause = remaining.first, matches(clause, action, label) {
+        // Any click can hit a later target, but only a single left click completes a click step.
+        if case .click(_, let count, let right) = action, count != 1 || right { return }
+        if ordered, let clause = remaining.first, targets(clause, action, label) {
             remaining.removeFirst()
         }
     }
 
-    private func matches(_ clause: String, _ action: Action, _ label: String) -> Bool {
+    private func targets(_ clause: String, _ action: Action, _ label: String) -> Bool {
         // A reporting condition such as Practice’s “Once …, answer Done”
         // stays in the prompt but is outside the name of the control.
         let step = clause.replacingOccurrences(
@@ -85,7 +87,7 @@ struct Instructions {
         let subject = String(words[1]).folded
         let verb = String(words[0]).folded
         switch action {
-        case .click(_, 1, false) where ["click", "choose", "select"].contains(verb):
+        case .click where ["click", "choose", "select"].contains(verb):
             let value = label.folded
             return !value.isEmpty
                 && [value, "the " + value, value + " button", "the " + value + " button"].contains(subject)
