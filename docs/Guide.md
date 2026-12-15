@@ -4,7 +4,7 @@
 
 From a blank document, click where you want text to go. Press **⌃⌥Space**. In **Review**, choose **Type text**, add `hello` after `Type ` and press Return. Check the app and text, then click **Allow once**. Continue typing directly in the document. If you change fields during review, select the right field and use **Edit request** for a fresh review.
 
-**Open Safari** and **Find in app** also prepare editable drafts. Press Return to run a draft. Find opens the active app’s Find bar with **⌘F**. In Review, check the shortcut first, then the search text. Bellyflop only offers the text when a new Find field appears in the same window. It never presses Return to submit a search. If Find is already open, click its field and use `Type` instead.
+**Open Safari** and **Find in app** also prepare editable drafts. For example, select **Find in app** and enter `Terms and conditions` after `Find: `. Press Return to run the draft. Find opens the active app’s Find bar with **⌘F**. In Review, check the shortcut first, then the search text. Bellyflop only offers the text when a new Find field appears in the same window. It never presses Return to submit a search. If Find is already open, click its field and use `Type` instead.
 
 These built-ins work with **Screen off**. App input requires Accessibility. **Guide** only explains and annotates. Pick **Review** to control apps. **Settings → Start** shows the selected planner, speech engine, Live engine and any action reviewer. The microphone button listens for ordinary commands. **Live** asks separately to share the entire display and processes voice and screen together.
 
@@ -19,12 +19,16 @@ Type `Move down a bit` in Review. The bar shows which model Return would ask. If
   <img src="images/OfferLight.png" width="508" alt="The editable Scroll down suggestion and the model that will receive the original request">
 </picture>
 
+If the app knows your planner needs setup, pressing Return on an unfamiliar request keeps it in the bar. Choose a built-in command to edit or use **Set up AI**. For example, after `Search for terms and conditions`, choose **Find in app** to keep the whole phrase. **Undo** restores the original. A request in quotation marks alone needs an instruction before it can run.
+
 **Set up AI** opens Models and keeps your draft. Built-in commands such as `Open Safari` and `Scroll down` work without a planner. If you turned on a separate classifier, controls still need that model. Guide can suggest a pointer or screen reading. Switch to Review to control apps.
 
 | Shortcut | Result |
 | --- | --- |
 | ⌃⌥Space | Open or refocus the bar. Press again while focused to hide it. Change the shortcut in Controls. |
-| Return | Submit the draft. At the halfway budget pause, continue without losing the draft. App actions and sharing still require their own buttons. |
+| Return | Submit the draft. While an ordinary task waits or retries, Bellyflop stops if the app or display changes. After a navigation step, a hosted planner needs permission to share a different app or a different display with screen data. Check the destination before choosing **Share here**.
+
+At the halfway budget pause, continue without losing the draft. App actions and sharing still require their own buttons. |
 | ⌘Return | Replace the draft with the visible suggestion for editing. |
 | ⇧⌘D | Start or stop Live in the bar. Each new session asks before sharing. |
 | ⌘D | Toggle the microphone while the bar has focus. In Live, screen sharing continues. |
@@ -53,8 +57,9 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 | `Watch until the download finishes` | Ask a model to check the condition. After a wait, identical text and image inputs cost no extra model call. Every observation counts toward the step limit. |
 | `Click Search` | Find a unique exact match and wait for approval. |
 | `Scroll down` | Scroll at the pointer, or near the center if the pointer is over the bar. |
+| `Find: Terms and conditions` | Use the entire phrase as search text. Words such as “and” and “then” stay in the query. |
 | `Search for Coral` | Open Find in this app and propose typing `Coral` in the new search field. |
-| `Press cmd+f` | Propose a shortcut in the target app. Shortcut names use US physical keys. |
+| `Press ⌘F` or `Press cmd+f` | Propose a shortcut in the target app. Key names like `Page Down` and `Shift Tab` also work. Shortcuts use US physical keys. |
 | `Type Привет, мир!` | Propose typing the exact line without replacing the clipboard. |
 | `Clear drawings` | Dismiss all current annotations. |
 
@@ -88,6 +93,8 @@ With **Speak replies aloud** enabled, **Voice paused · Screen on** appears duri
 **Step interrupted · Screen still on** means the current step paused. **Dismiss** clears that step and leaves Live running. To end Live, click **Stop**, press **Esc twice**, or type `Stop` and press Return. Typed Stop also works at the sharing prompt and during startup.
 
 ## Take over
+
+While an ordinary task waits or retries, Bellyflop stops if the app or display changes. After a navigation step, a hosted planner needs permission to share a different app or a different display with screen data. Check the destination before choosing **Share here**.
 
 At the halfway budget pause, typing **Stop** and pressing Return cancels work. Other drafts stay in the bar while the task continues. During a Live classifier pause, sharing continues. Press Return to continue review or use **Stop** to end Live.
 

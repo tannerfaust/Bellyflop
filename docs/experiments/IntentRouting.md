@@ -1,11 +1,11 @@
 # When should the bar offer a command?
 
-Type “Bring up Safari” in Review. The bar can suggest **Open Safari**. Choose the suggestion to edit the draft, or press Return on the original to ask the selected planner. Changing the draft never runs an action. This distinction matters when a model or API key is missing.
+Type “Bring up Safari” in Review. The bar can suggest **Open Safari**. Choose the suggestion to edit the draft, or press Return on the original to ask the selected planner. Changing the draft never runs an action. When the bar knows the planner needs setup, Return preserves the original and offers an editable command or a choice of built-ins.
 
 ## Design
 
 1. [Parse explicit commands](../../Sources/Flight/Command.swift) first. Arithmetic, Stop and literal typing bypass the planner. Typed content keeps its original case, punctuation and internal spacing.
-2. [Rank draft suggestions](../../Sources/Flight/CommandSuggestion.swift) only for short, ordinary typed requests. Identify the app, direction, label or local search span. Compare word and adjacent-word sets with labeled examples using the Sørensen–Dice coefficient. Each class takes its best match. Require a score of at least 0.78 and a lead of at least 0.12 over the runner-up. These are heuristic similarity cutoffs, not probabilities. An unrelated example can win. Reject uncertain spans and reparse the candidate to verify the intended action and argument.
+2. [Rank draft suggestions](../../Sources/Flight/CommandSuggestion.swift) only for short, ordinary typed requests. Identify the app, direction, label or local search span. Match explicit local search scopes and control captions before scoring. For similarity matches, compare word and adjacent-word sets with labeled examples using the Sørensen–Dice coefficient. Each class takes its best match. Require a score of at least 0.78 and a lead of at least 0.12 over the runner-up. These are heuristic similarity cutoffs, not probabilities. An unrelated example can win. Reject uncertain spans and reparse the candidate to verify the intended action and argument.
 3. [Show one editable choice](../../Sources/Bellyflop/CommandBar.swift). Guide suppresses controls. Partial speech, Live replies, OCR and model output cannot fill the bar through this path. No examples are collected from the user.
 4. [Run the usual checks](../../Sources/Flight/Runner.swift) on submission. The optional action classifier can block or ask for review. Its permission is separate from the planner's. A label miss in Guide can still need a model.
 
@@ -25,3 +25,11 @@ Two independent sets were frozen before testing [f1b30f1](https://github.com/tan
 The wrong draft retained “the word” in a search. A separate existing launch rule treated a condition as part of an app name. Both cases prompted fixes. The [290 rows](intents.json) now serve as regression data, including 12 direct controls. Keep future evaluation families separate.
 
 A separate development comparison kept argument handling fixed. Exact normalized examples matched 33 of 68 paraphrases. Similarity matched 36. Both declined all 112 unrelated requests. The three gains came from two patterns. Similarity also misread repeated words and page amounts in later probes, so the bar rejects those cases. Keep this classifier advisory. Compare verified outcomes on unfamiliar tasks before expanding its role.
+
+## How often did unfamiliar requests work?
+
+At [0555f73](https://github.com/tannerfaust/Bellyflop/tree/0555f73a547639ebfe1b478520ac7940ec98a043), the development replay matched 103 of 106 paraphrases, declined 172 unrelated requests and kept 12 direct controls. These examples had informed implementation.
+
+A separate evaluator froze 84 synthetic prompts before trying the integrated bar in Review with Text enabled, a simulated desktop and no planner. All 12 explicit commands completed. Of 40 new paraphrases without a planner, one completed directly and eight more completed after accepting an exact edit. Fourteen required selecting a generic command or entering arguments by hand. These manual recoveries are excluded from the nine successes. Two of 28 rejection cases caused an unintended launch attempt. The four remaining prompts required a planner. With Screen Off, the default, 11 of the 52 local tasks completed directly, six more with exact edits and eight more with manual recovery.
+
+The second evaluation measures end results and actual arguments, including failures. It uses simulated effects and one author. Neither evaluation estimates success rates on real desktops.
