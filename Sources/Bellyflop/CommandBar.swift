@@ -63,7 +63,41 @@ struct BarHint: Equatable {
     var recovery: Recovery?
 }
 
+/// Count operations, not consent prompts. Assist may open Find directly,
+/// and a classifier can insert its own sharing or budget prompt.
+struct FindReview: Identifiable {
+    let id: UUID
+    enum Step: Int {
+        case shortcut = 1
+        case text
+    }
+    let step: Step
+
+    var position: String { "Find · \(step.rawValue) of 2" }
+    var button: String { step == .shortcut ? "Allow Find shortcut" : "Allow typing in Find" }
+    var announcement: String {
+        let action = step == .shortcut ? "Review the shortcut." : "Review the search text."
+        return "Find, step \(step.rawValue) of 2. " + action
+    }
+}
+
 extension AppModel {
+    var registeredShortcut: String? { hotkeyIssue.isEmpty ? preferences.shortcut.rawValue : nil }
+
+    var findReview: FindReview? {
+        guard case .approval(let request) = phase, request.kind == .action,
+            live == nil, !confirmingLive, preferences.mode != .guide,
+            case .find(let query) = Command.parse(lastRequest)
+        else { return nil }
+        if request.detail == Action.key("cmd+f").summary {
+            return FindReview(id: request.id, step: .shortcut)
+        }
+        if request.detail == Action.type(query).summary {
+            return FindReview(id: request.id, step: .text)
+        }
+        return nil
+    }
+
     var ordinaryBar: Bool {
         !phase.active && phase != .paused && live == nil && !confirmingLive
             && !listening && !starting && transcript.isEmpty && voiceIssue.isEmpty && !composing
@@ -163,7 +197,8 @@ extension AppModel {
             if classifier { return BarHint(text: "Action checks need a model.", recovery: .classifier) }
             return BarHint(
                 text: offeredEdit == nil
-                    ? "Set up AI below or type Help for built-in commands." : "Return needs AI setup.",
+                    ? "Set up AI below or type Help for built-in commands."
+                    : "Choose Edit, then Return. The original needs AI.",
                 recovery: .models)
         }
         let name = route.connection == .managed ? route.barName : route.host
@@ -188,9 +223,10 @@ extension AppModel {
         guard let command = preview?.command else { return nil }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if text == "type" || text == "type:" {
-            return BarHint(
-                text: "Add text. Select its destination first, then return with "
-                    + preferences.shortcut.rawValue + ".")
+            guard let shortcut = registeredShortcut else {
+                return BarHint(text: "Select the destination field, then click in this bar to add text.")
+            }
+            return BarHint(text: "Select the field, then return with " + shortcut + " to add text.")
         }
         if text == "search for" { return BarHint(text: "Add the words to find in the current app.") }
         if let hint = requirement(for: command) { return hint }
@@ -207,7 +243,8 @@ extension AppModel {
             }
             if text.hasPrefix("search for ") {
                 return BarHint(
-                    text: hint.text + " · For a literal search, use Open Find, then Type.",
+                    text: hint.text
+                        + " · For a literal search, press ⌘F in the app, then use Type with your text.",
                     recovery: hint.recovery)
             }
             return hint
@@ -217,7 +254,11 @@ extension AppModel {
         case .locate(_, nil): return BarHint(text: "Return looks for the label, then asks before clicking.")
         case .read, .watch: return BarHint(text: "Reads visible text on this Mac.")
         case .stop: return BarHint(text: "Return stops the task.")
-        case .act(.type): return BarHint(text: "Select the field first. Return opens a typing review.")
+        case .act(.type):
+            if registeredShortcut == nil {
+                return BarHint(text: "Select the field, click back in this bar, then press Return to review.")
+            }
+            return BarHint(text: "Select the field first. Return opens a typing review.")
         case .find:
             return BarHint(
                 text: preferences.mode == .review

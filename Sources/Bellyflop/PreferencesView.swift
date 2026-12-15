@@ -66,7 +66,7 @@ struct PreferencesView: View {
                             Text("Keyboard shortcuts").font(.headline)
                             ForEach(
                                 [
-                                    ("Show or hide", app.preferences.shortcut.rawValue),
+                                    ("Show or hide", app.registeredShortcut ?? "Click the wave"),
                                     ("Send request", "Return"), ("Edit suggestion", "⌘Return"),
                                     ("Toggle voice", "⌘D"), ("Live in bar", "⇧⌘D"), ("Open settings", "⌘,"),
                                     ("Stop task", "Esc  Esc"),
@@ -87,8 +87,9 @@ struct PreferencesView: View {
                         HStack {
                             Text("Open bar").font(.system(size: 12, weight: .medium))
                             Spacer()
-                            Text(app.preferences.shortcut.rawValue).font(.system(size: 11)).foregroundStyle(
-                                .secondary)
+                            if let shortcut = app.registeredShortcut {
+                                Text(shortcut).font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
                         }.padding(10).background(
                             .primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
                     }.buttonStyle(.plain)
@@ -130,7 +131,7 @@ struct PreferencesView: View {
             } label: {
                 HStack(spacing: 12) {
                     Text("Open command bar")
-                    Text(app.preferences.shortcut.rawValue).opacity(0.82)
+                    if let shortcut = app.registeredShortcut { Text(shortcut).opacity(0.82) }
                 }
             }.buttonStyle(Primary())
             Button("Check permissions") { app.page = .access }.buttonStyle(InlineAction())

@@ -190,6 +190,11 @@ struct PanelView: View {
                 "Command Return to edit “\(edit.text)”. Return submits your original request."
             ).post()
         }
+        .onChange(of: app.findReview?.id) { _, _ in
+            guard !app.previewing, let review = app.findReview, NSWorkspace.shared.isVoiceOverEnabled
+            else { return }
+            AccessibilityNotification.Announcement(review.announcement).post()
+        }
         .onChange(of: app.live != nil && app.phase == .paused) { _, interrupted in
             if interrupted {
                 AccessibilityNotification.Announcement("Step interrupted. Screen still on. Stop ends Live.")
@@ -228,7 +233,7 @@ struct PanelView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Button(app.hotkeyIssue.isEmpty ? app.preferences.shortcut.rawValue : "Fix shortcut") {
+                Button(app.registeredShortcut ?? "Fix shortcut") {
                     app.openSettings(.control)
                 }.font(.system(size: 11)).buttonStyle(.plain).help("Change the command bar shortcut")
             }
@@ -279,9 +284,16 @@ struct PanelView: View {
         switch app.phase {
         case .idle: EmptyView()
         case .approval(let request):
+            let find = app.findReview
             VStack(alignment: .leading, spacing: 10) {
-                Label(request.title, systemImage: "hand.raised.fill").foregroundStyle(scheme.notice)
-                    .font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Label(request.title, systemImage: "hand.raised.fill").foregroundStyle(scheme.notice)
+                        .font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                    if let find {
+                        Spacer()
+                        Text(find.position).font(.callout).foregroundStyle(scheme.detail).fixedSize()
+                    }
+                }
                 result(request.detail)
                 if request.kind == .budget {
                     Text(
@@ -293,8 +305,9 @@ struct PanelView: View {
                 HStack {
                     Button(app.live == nil ? "Cancel" : "Stop Live") { app.stop() }.buttonStyle(.plain)
                     Spacer()
-                    Button(request.button) { app.runner.approve(request) }.id(request.id).buttonStyle(
-                        Primary(compact: true))
+                    Button(find?.button ?? request.button) { app.runner.approve(request) }.id(request.id)
+                        .buttonStyle(Primary(compact: true))
+                        .accessibilityHint(find == nil ? "" : "Allows only this step.")
                 }
             }.padding(12).background(scheme.strong.opacity(0.049), in: RoundedRectangle(cornerRadius: 13))
                 .padding(.horizontal, 12).padding(.bottom, 11)
