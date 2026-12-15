@@ -13,12 +13,62 @@ struct RedirectTests {
     }
 
     // Drive the actual command handlers without installing a global monitor.
-    private func makeApp() -> AppModel {
+    private func makeApp(computer: Practice = Practice()) -> AppModel {
         let app = AppModel(preview: true)
-        app.runner = Runner(computer: Practice(), model: Model())
+        app.runner = Runner(computer: computer, model: Model())
         app.runner.onPhase = { [weak app] in app?.phase = $0 }
         app.currentTarget = { VoiceTarget(pid: 7, displayID: 9) }
         return app
+    }
+
+    @Test func redirectBetweenGuidanceAndApprovalChangesOnlyTheRevisedColor() async throws {
+        let palette = Practice()
+        let app = makeApp(computer: palette)
+        defer { app.stop() }
+        app.preferences.sight = .text
+        app.preferences.mode = .review
+        let decisions = AsyncStream.makeStream(of: Phase.self)
+        app.runner.onPhase = { [weak app] phase in
+            app?.phase = phase
+            if case .running = phase { return }
+            decisions.continuation.yield(phase)
+        }
+        var results = decisions.stream.makeAsyncIterator()
+        var actions: [Action] = []
+        app.runner.onAction = { if $0.controlsMac { actions.append($0) } }
+        app.submit("Point to Coral")
+        try #require(await results.next() == .done("Found “Coral”."))
+        #expect(palette.pointer == Point(500, 435) && palette.selection == nil)
+        app.draft = "Click Coral"
+        app.submitDraft()
+        guard case .approval(let old) = await results.next() else {
+            Issue.record("Expected review of Coral")
+            return
+        }
+        app.onVoice(.speechBegan)
+        try #require(await results.next() == .paused)
+        app.onVoice(.final("Click Sky"))
+        guard case .approval(let revised) = await results.next() else {
+            Issue.record("Expected review of Sky")
+            return
+        }
+        app.runner.approve(old)
+        #expect(app.phase == .approval(revised) && palette.selection == nil)
+        app.runner.approve(revised)
+        try #require(await results.next() == .done("Clicked “Sky”."))
+        app.submit("Click Apply")
+        guard case .approval(let apply) = await results.next() else {
+            Issue.record("Expected review of Apply")
+            return
+        }
+        app.runner.approve(apply)
+        try #require(await results.next() == .done("Clicked “Apply”."))
+        #expect(palette.applied?.name == "Sky" && app.runner.calls == 0)
+        #expect(
+            actions == [
+                .click(Point(805, 435), count: 1, right: false),
+                .click(Point(500, 805), count: 1, right: false),
+            ])
     }
 
     @Test func typedStopAtTheBudgetPromptNeverContinues() async throws {

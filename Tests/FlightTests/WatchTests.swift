@@ -61,6 +61,20 @@ struct WatchTests {
         #expect(f.mac.actions.isEmpty)
     }
 
+    @Test func returningToAnOlderScreenNeedsAnotherPrediction() async throws {
+        let f = FlightFixture([waiting, waiting, finished])
+        f.settings.sight = .text
+        f.settings.maxSteps = 4
+        f.mac.beforeFrame = { [weak mac = f.mac] in
+            guard let mac else { return }
+            mac.labels = mac.captures.count == 3 ? "[1,1] B" : "[1,1] A"
+        }
+        #expect(try await f.next("Watch until it opens") == .done("Finished"))
+        #expect(f.mac.captures.count == 4 && f.runner.calls == 3)
+        #expect(f.model.requests.first?.prompt == f.model.requests.last?.prompt)
+        #expect(f.mac.actions.isEmpty)
+    }
+
     @Test func newWatchReusesSessionConsentButChecksEvidenceAgain() async throws {
         let f = FlightFixture([waiting, finished])
         f.settings.sight = .vision

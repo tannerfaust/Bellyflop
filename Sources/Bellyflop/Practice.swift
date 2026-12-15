@@ -117,11 +117,11 @@ import SwiftUI
     }
     // Practice knows the whole tappable area. OCR centers are only estimates.
     private enum Target {
-        case swatch(Swatch), apply
+        case swatch(Swatch)
+        case apply
     }
     private func hit(_ point: Point) -> Target? {
-        if abs(point.y - 435) <= 125, let choice = Self.choices.first(where: { abs(point.x - $0.x) <= 126 })
-        {
+        if abs(point.y - 435) <= 125, let choice = Self.choices.first(where: { abs(point.x - $0.x) <= 126 }) {
             return .swatch(choice)
         }
         if abs(point.y - 805) <= 95 && abs(point.x - 500) <= 145 { return .apply }
