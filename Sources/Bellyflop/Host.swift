@@ -202,7 +202,11 @@ enum BarShortcut: Equatable {
         lastScreen = nil
         position()
     }
-    @objc func toggle() { panel.isVisible ? dismiss() : showPanel() }
+    @objc func toggle() {
+        // A field click can leave the bar visible but no longer accepting keys.
+        // Bring it back in one shortcut without resetting an unfinished draft.
+        if panel.isVisible && panel.isKeyWindow { dismiss() } else { showPanel() }
+    }
     @objc func controls() { showSettings(.control) }
     @objc func showLive() {
         if !panel.isVisible { showPanel() }

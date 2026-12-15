@@ -12,6 +12,7 @@ public final class MacDesktop: Computer {
     private let overlay = Overlay()
     private var eventMonitor: Any?
     private var observed: (screen: DisplaySpace, focus: Focus, pointer: CGPoint, screenBacked: Bool)?
+    private var submittedFocus: Focus?
     private var active = false
     private var generation = 0
 
@@ -29,6 +30,7 @@ public final class MacDesktop: Computer {
     public func endObservation() {
         generation &+= 1
         observed = nil
+        submittedFocus = nil
         feed.stop()
         overlay.hideCursor()
     }
@@ -129,6 +131,15 @@ public final class MacDesktop: Computer {
         return [start, center, end]
     }
 
+    public func pinKeyboardTarget() throws -> VoiceTarget? {
+        let display = try DisplaySpace.underPointer()
+        let focus = try Focus()
+        guard !focus.secure else { throw DesktopError.secure }
+        guard focus.app.processIdentifier != getpid() else { throw DesktopError.noEditor }
+        submittedFocus = focus
+        return VoiceTarget(pid: focus.app.processIdentifier, displayID: display.id)
+    }
+
     public func observe(image: Bool, ocr: Bool) async throws -> Observation {
         try Task.checkCancellation()
         guard active else { throw DesktopError.inactive }
@@ -136,6 +147,12 @@ public final class MacDesktop: Computer {
         let display = try DisplaySpace.underPointer()
         let focus = try Focus()
         let pid = focus.app.processIdentifier
+        if let pinned = submittedFocus {
+            submittedFocus = nil
+            guard pinned.app.processIdentifier == pid, pinned.window == focus.window,
+                pinned.element == focus.element
+            else { throw DesktopError.stale }
+        }
         let name = focus.app.localizedName ?? "Unknown app"
         var pointer = CGEvent(source: nil)?.location ?? .zero
         let windowPoint = display.windowPoint(pointer)
@@ -176,6 +193,38 @@ public final class MacDesktop: Computer {
         return Observation(
             app: name, pid: pid, displayID: display.id, jpeg: frame.jpeg, text: frame.text,
             secure: focus.secure)
+    }
+
+    public func checkTypingTarget(on scene: Observation) throws {
+        guard active, let observed, observed.screen.id == scene.displayID,
+            observed.focus.app.processIdentifier == scene.pid
+        else { throw DesktopError.stale }
+        let target = observed.focus
+        guard scene.pid != getpid(),
+            !AppTarget.protected(name: target.app.localizedName, bundleID: target.app.bundleIdentifier)
+        else { throw DesktopError.protectedApp }
+        guard AXIsProcessTrusted() else { throw DesktopError.inaccessible }
+        guard !scene.secure, !target.secure else { throw DesktopError.secure }
+        guard target.acceptsText else { throw DesktopError.noEditor }
+    }
+
+    public func observeFindField(after scene: Observation) async throws -> Observation {
+        guard let original = observed, original.screen.id == scene.displayID,
+            original.focus.app.processIdentifier == scene.pid, original.focus.window != nil
+        else { throw DesktopError.stale }
+        let token = generation
+        let deadline = ContinuousClock.now + .milliseconds(1400)
+        repeat {
+            try await Task.sleep(for: .milliseconds(65))
+            guard active, generation == token else { throw CancellationError() }
+            let next = try await observe(image: false, ocr: false)
+            guard let current = observed, next.pid == scene.pid, current.screen == original.screen,
+                current.focus.window == original.focus.window
+            else { throw DesktopError.stale }
+            guard !next.secure else { throw DesktopError.secure }
+            if current.focus.isFindField { return next }
+        } while .now < deadline
+        throw DesktopError.noFindField
     }
 
     public func perform(_ action: Action, on scene: Observation, pace: Pace) async throws {
@@ -241,8 +290,16 @@ public final class MacDesktop: Computer {
             }
         }
 
-        // Let the nonactivating panel return keyboard focus to the target app.
-        try await Task.sleep(for: .milliseconds(35))
+        // Only wait for our own panel to yield. Never wait for another app or
+        // a different editor to become the original target again.
+        let deadline = ContinuousClock.now + .milliseconds(240)
+        repeat {
+            try await Task.sleep(for: .milliseconds(16))
+            guard active, generation == token else { throw CancellationError() }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == scene.pid else {
+                throw DesktopError.stale
+            }
+        } while NSApp?.keyWindow != nil && .now < deadline
         try preflight()
         switch action {
         case .move(let p):

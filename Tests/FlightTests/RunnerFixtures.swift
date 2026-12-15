@@ -35,6 +35,15 @@ final class TestComputer: Computer {
             text: ocr ? labels : "", secure: secure)
     }
 
+    func pinKeyboardTarget() throws -> VoiceTarget? { VoiceTarget(pid: pid, displayID: displayID) }
+    var noField = false
+    var findField: Observation?
+    func checkTypingTarget(on scene: Observation) throws {
+        if noField { throw FlightError.message("Click a text field first.") }
+    }
+    func observeFindField(after scene: Observation) async throws -> Observation {
+        findField ?? scene
+    }
     func perform(_ action: Action, on scene: Observation, pace: Pace) async throws {
         if let failure { throw failure }
         actions.append(action)

@@ -27,6 +27,19 @@ enum AppTarget {
         guard !protected(name: basename, bundleID: nil) else { throw DesktopError.protectedApp }
 
         let manager = FileManager.default
+        // Safari can be a hidden symlink into the system Cryptex. Enumerating
+        // visible applications misses it. Resolve only Apple's exact bundle.
+        if basename.caseInsensitiveCompare("Safari") == .orderedSame {
+            for path in [
+                "/System/Cryptexes/App/System/Applications/Safari.app",
+                "/System/Applications/Safari.app", "/Applications/Safari.app",
+            ] {
+                let url = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
+                guard Bundle(url: url)?.bundleIdentifier == "com.apple.Safari" else { continue }
+                return url
+            }
+            throw DesktopError.unknownApp
+        }
         let folders = [
             URL(fileURLWithPath: "/System/Applications"),
             URL(fileURLWithPath: "/System/Applications/Utilities"),
@@ -91,6 +104,46 @@ struct Focus {
         return (subrole as? String) == kAXSecureTextFieldSubrole
     }
 
+    /// Inspect the editor's capabilities, never the contents of the field.
+    private func attribute(_ key: String) -> CFTypeRef? {
+        guard let element else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    var acceptsText: Bool {
+        guard let element, !secure, window != nil,
+            attribute(kAXEnabledAttribute) as? Bool != false,
+            attribute("AXEditable") as? Bool != false
+        else { return false }
+        if let role = attribute(kAXRoleAttribute) as? String,
+            [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole, "AXSearchField"].contains(role)
+        {
+            return true
+        }
+        // Some web editors expose a writable selection instead of a text field role.
+        var editable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &editable)
+            == .success
+            && editable.boolValue
+    }
+
+    var isFindField: Bool {
+        guard acceptsText else { return false }
+        let role = attribute(kAXRoleAttribute) as? String
+        let subrole = attribute(kAXSubroleAttribute) as? String
+        if role == "AXSearchField" || subrole == "AXSearchField" { return true }
+        // Custom Find bars can use an ordinary text field. Never read its value.
+        guard role == kAXTextFieldRole else { return false }
+        for key in [kAXPlaceholderValueAttribute, kAXDescriptionAttribute, kAXTitleAttribute] {
+            guard let label = attribute(key) as? String else { continue }
+            let words = label.lowercased().split { !$0.isLetter }
+            if words.contains(where: { ["find", "search", "поиск", "найти"].contains($0) }) { return true }
+        }
+        return false
+    }
+
     private static func frame(of target: AXUIElement?) -> CGRect? {
         guard let target else { return nil }
         AXUIElementSetMessagingTimeout(target, 0.06)
@@ -126,6 +179,7 @@ struct Focus {
         else {
             throw DesktopError.stale
         }
+        if typing && !now.acceptsText { throw DesktopError.noEditor }
         try keyboardDisplay?.verifyKeyboardFocus(
             element: Self.frame(of: now.element), window: Self.frame(of: now.window))
     }

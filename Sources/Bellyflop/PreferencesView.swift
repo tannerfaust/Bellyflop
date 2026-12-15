@@ -170,7 +170,7 @@ struct PreferencesView: View {
                 ForEach(DockPoint.allCases, id: \.self) { Text($0.rawValue.capitalized) }
             }.labelsHidden().pickerStyle(.segmented).frame(width: 248)
         }
-        Toggle("Return focus to the bar after each task", isOn: $app.preferences.keepFocus)
+        Toggle("Return focus to the bar after answers", isOn: $app.preferences.keepFocus)
         Divider()
         Row("Control mode") {
             Picker("", selection: $app.preferences.mode) {

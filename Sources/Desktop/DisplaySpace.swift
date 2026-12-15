@@ -78,6 +78,7 @@ enum DesktopError: LocalizedError {
     case display, coordinate, recording, noFrame, unavailable, inaccessible, stale, secure, protectedApp
     case unknownApp, invalidKey, badEvent, obstruction, inactive, changed, keyboardDisplay
     case recognitionBusy, missingMark, invalidColor, missingLabel, markLimit
+    case noEditor, noFindField
 
     var errorDescription: String? {
         switch self {
@@ -90,7 +91,9 @@ enum DesktopError: LocalizedError {
         case .noFrame: "The screen stream stopped. Check Screen Recording access and try again."
         case .unavailable: "Bellyflop could not isolate its own windows from the screen stream."
         case .inaccessible: "Allow Accessibility for Bellyflop to control other apps."
-        case .stale: "The active app or keyboard focus changed. Check the target and retry."
+        case .stale: "The app or field changed. Check the destination and review the request again."
+        case .noEditor: "Click an editable text field in the other app, then come back and resend your request."
+        case .noFindField: "No Find field appeared in this window. No search text was entered."
         case .secure: "A protected field has focus. Finish that step yourself."
         case .protectedApp: "Bellyflop cannot read or control this app. Complete the step manually."
         case .changed: "The target changed. Check the screen and try again."

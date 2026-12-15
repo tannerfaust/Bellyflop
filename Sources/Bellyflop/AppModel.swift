@@ -161,7 +161,8 @@ enum Page: String, CaseIterable, Identifiable {
                     monitoring = false
                     refreshMonitor()
                 }
-                if preferences.keepFocus, value != .paused, value != .idle { focus() }
+                // After an edit, the user should be able to continue typing in the same field.
+                if preferences.keepFocus, case .done = value, !runner.inputStarted { focus() }
             }
         }
         priorActive = value.active
@@ -189,13 +190,48 @@ enum Page: String, CaseIterable, Identifiable {
         Command.parse(text) == .stop || ((confirmingLive || live != nil) && LiveSession.stopPhrase(text))
     }
 
+    enum Starter: String, CaseIterable {
+        case safari = "Open Safari"
+        case type = "Type text"
+        case find = "Find in app"
+
+        var draft: String {
+            switch self {
+            case .safari: "Open Safari"
+            case .type: "Type "
+            case .find: "Search for "
+            }
+        }
+        var icon: String {
+            switch self {
+            case .safari: "safari"
+            case .type: "keyboard"
+            case .find: "magnifyingglass"
+            }
+        }
+    }
+
+    func prepare(_ example: Starter) {
+        guard draft.isEmpty, live == nil, !confirmingLive, !phase.active, !listening,
+            preferences.mode != .guide
+        else { return }
+        runner.stop()
+        draft = example.draft
+        focus()
+    }
+
     var canSubmitDraft: Bool {
-        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        if live == nil && ["type", "type:", "search for"].contains(text.lowercased()) { return false }
         return (!confirmingLive && live?.listening != false) || isStop(draft)
     }
 
     func submitDraft() {
-        guard let pendingBudget else { return submit() }
+        guard let pendingBudget else {
+            if canSubmitDraft { submit() }
+            return
+        }
         if isStop(draft) {
             draft = ""
             stop()
@@ -243,8 +279,19 @@ enum Page: String, CaseIterable, Identifiable {
         }
         lastRequest = goal
         inference.config = preferences
+        var target: VoiceTarget?
+        if Command.parse(goal).needsKeyboardTarget && preferences.mode != .guide {
+            target = currentTarget()
+            guard target != nil else {
+                runner.stop()
+                if draft.isEmpty { draft = goal }
+                voiceIssue = "Select the destination field, then resend the request."
+                return
+            }
+        }
         runner.submit(
-            goal, settings: preferences.settings, earlier: preferences.canSampleSpeech ? earlier : nil)
+            goal, settings: preferences.settings, earlier: preferences.canSampleSpeech ? earlier : nil,
+            expectedTarget: target)
     }
 
     func restoreDraft() {
@@ -399,10 +446,25 @@ enum Page: String, CaseIterable, Identifiable {
 
     static func finalInstruction(_ text: String, prefix: String, phase: Phase) -> String {
         // Never drop an early app launch unless the desktop confirmed completion.
-        guard case .done = phase, !prefix.isEmpty,
-            text.lowercased().hasPrefix(prefix.lowercased() + " and ")
-        else { return text }
-        return String(text.dropFirst(prefix.count + 5))
+        var request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .done = phase, !prefix.isEmpty,
+            request.lowercased().hasPrefix(prefix.lowercased() + " and ")
+        {
+            request = String(request.dropFirst(prefix.count + 5))
+        }
+        // Whisper can hear "type" as "typed". This is still only a proposal,
+        // subject to the normal target check, classifier and explicit review.
+        if request.lowercased().hasPrefix("typed ") { request = "Type " + request.dropFirst(6) }
+        switch Command.parse(request) {
+        case .act(.type(let body)) where body.lowercased().hasPrefix("the word "):
+            let word = body.dropFirst(9).trimmingCharacters(in: CharacterSet(charactersIn: "“”\".?!"))
+            if !word.isEmpty && word.allSatisfy({ $0.isLetter || $0.isNumber }) {
+                return "Type " + word
+            }
+        case .find where request.hasSuffix("."): request.removeLast()
+        default: break
+        }
+        return request
     }
 
     /// Never click, type or approve from a recognition hypothesis.

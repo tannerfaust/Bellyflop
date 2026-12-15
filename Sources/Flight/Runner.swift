@@ -98,7 +98,7 @@ public enum Policy {
     public private(set) var calls = 0
     public private(set) var tokens = 0
     public private(set) var lastGoal = ""
-    private var inputStarted = false
+    public private(set) var inputStarted = false
     public var canResume: Bool { phase == .paused && !inputStarted && !lastGoal.isEmpty }
     private var allowedDestination: String?
     private var halfwayAcknowledged = false
@@ -163,7 +163,9 @@ public enum Policy {
         halfwayAcknowledged = false
     }
 
-    public func submit(_ input: String, settings: Settings, earlier: EarlierLabels? = nil) {
+    public func submit(
+        _ input: String, settings: Settings, earlier: EarlierLabels? = nil, expectedTarget: VoiceTarget? = nil
+    ) {
         let goal = input.trimmed
         guard !goal.isEmpty else { return }
         let command = Command.parse(goal)
@@ -179,6 +181,22 @@ public enum Policy {
         let current = generation
         inputStarted = false
         lastGoal = goal
+        // Capture the destination in this actor turn. The first observation
+        // can run after the user has already moved to a different app.
+        let target: VoiceTarget?
+        do {
+            let pinned =
+                command.needsKeyboardTarget && settings.mode != .guide
+                ? try computer.pinKeyboardTarget() : nil
+            if let expectedTarget, let pinned, expectedTarget != pinned {
+                throw FlightError.message("The destination changed. Select the field and try again.")
+            }
+            target = expectedTarget ?? pinned
+        } catch {
+            computer.endObservation()
+            phase = .failed(error.localizedDescription)
+            return
+        }
         task = Task {
             guard current == generation else { return }
             do {
@@ -186,7 +204,8 @@ public enum Policy {
                 let mayUseLabels =
                     settings.mode == .guide && settings.sight != .off && settings.destination == nil
                 let result = try await execute(
-                    command, goal: goal, settings: settings, earlier: mayUseLabels ? earlier : nil)
+                    command, goal: goal, settings: settings, earlier: mayUseLabels ? earlier : nil,
+                    target: target)
                 try Task.checkCancellation()
                 guard current == generation else { return }
                 remember("\(resultKind.rawValue): \(result)")
@@ -321,23 +340,44 @@ public enum Policy {
         return frame
     }
 
-    private func execute(_ command: Command, goal: String, settings: Settings, earlier: EarlierLabels?)
-        async throws -> String
-    {
+    private func execute(
+        _ command: Command, goal: String, settings: Settings, earlier: EarlierLabels?, target: VoiceTarget?
+    ) async throws -> String {
+        func directScene() async throws -> Observation {
+            let frame = try await scene(.off)
+            if let target, !target.matches(frame) {
+                throw FlightError.message("The destination changed. Select the field and try again.")
+            }
+            return frame
+        }
         let prior = history
-        if case .act(.type) = command {
-            // Do not retain raw dictation as conversation history.
-        } else {
-            remember("You: \(goal)")
+        switch command {
+        case .act(.type), .find: break  // Keep typed content and searches out of future prompts.
+        default: remember("You: \(goal)")
         }
         switch command {
         case .stop: throw CancellationError()
         case .act(.answer(let answer)): return answer
         case .act(let a):
-            let frame = try await scene(.off)
+            let frame = try await directScene()
             try await perform(a, goal, frame, settings, direct: true)
             if case .type = a { return "Typed the requested text." }
             return a.summary
+        case .find(let query):
+            guard settings.maxSteps >= 2 else {
+                throw FlightError.message("Find needs two steps. Increase the step limit in Controls.")
+            }
+            try Action.type(query).validate()
+            let origin = try await directScene()
+            try await perform(.key("cmd+f"), goal, origin, settings, direct: true)
+            phase = .running("Looking for the Find field…")
+            let field = try await computer.observeFindField(after: origin)
+            try Task.checkCancellation()
+            guard VoiceTarget(pid: origin.pid, displayID: origin.displayID).matches(field) else {
+                throw FlightError.message("The search target changed. No search text was entered.")
+            }
+            try await perform(.type(query), goal, field, settings, direct: true)
+            return "Entered the search text."
         case .watchUntil(let condition):
             return try await watchUntil(condition, settings: settings)
         case .read, .watch, .locate:
@@ -543,6 +583,7 @@ public enum Policy {
             throw FlightError.message(
                 "Guide mode only shows you where. Choose Review or Assist to control apps.")
         }
+        if case .type = action { try computer.checkTypingTarget(on: frame) }
         if action.controlsMac && settings.classifier {
             let review = Planner.classification(
                 goal: goal, action: action, app: frame.app, rules: settings.rules)

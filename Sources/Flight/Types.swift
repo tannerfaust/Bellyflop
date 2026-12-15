@@ -68,6 +68,9 @@ public struct Observation: Sendable {
 
 @MainActor public protocol Computer: AnyObject {
     func observe(image: Bool, ocr: Bool) async throws -> Observation
+    func pinKeyboardTarget() throws -> VoiceTarget?
+    func checkTypingTarget(on scene: Observation) throws
+    func observeFindField(after scene: Observation) async throws -> Observation
     func label(at point: Point, in scene: Observation) -> String
     func perform(_ action: Action, on scene: Observation, pace: Pace) async throws
     func clear()
@@ -78,6 +81,11 @@ public struct Observation: Sendable {
 }
 
 extension Computer {
+    public func pinKeyboardTarget() throws -> VoiceTarget? { nil }
+    public func checkTypingTarget(on scene: Observation) throws {}
+    public func observeFindField(after scene: Observation) async throws -> Observation {
+        throw FlightError.message("This app does not expose a Find field.")
+    }
     public func label(at point: Point, in scene: Observation) -> String {
         LabelMap(scene.text).nearest(point)
     }

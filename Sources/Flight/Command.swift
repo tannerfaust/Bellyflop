@@ -105,10 +105,18 @@ extension Action {
 public enum Command: Equatable, Sendable {
     case act(Action)
     case locate(String, Mark.Kind?)
+    case find(String)
     case watch(String)
     case watchUntil(String)
     case edit(MarkEdit)
     case read, model, stop
+
+    public var needsKeyboardTarget: Bool {
+        switch self {
+        case .act(.type), .act(.key), .find: true
+        default: false
+        }
+    }
 
     static func instruction(_ input: String) -> String {
         let trimmed = input.trimmed
@@ -116,7 +124,20 @@ public enum Command: Equatable, Sendable {
     }
 
     public static func parse(_ input: String) -> Command {
-        let raw = instruction(input)
+        var raw = instruction(input)
+        // A question mark belongs to the request only for a polite wrapper.
+        // Explicit "Type …" preserves the payload, including punctuation.
+        if let prefix = ["can you ", "could you ", "would you "].first(where: {
+            raw.lowercased().hasPrefix($0)
+        }) {
+            var request = instruction(String(raw.dropFirst(prefix.count)))
+            if request.last == "?" { request.removeLast() }
+            if ["open ", "launch ", "type ", "type: ", "search ", "scroll "].contains(where: {
+                request.lowercased().hasPrefix($0)
+            }) {
+                raw = request.trimmed
+            }
+        }
         let s = raw.folded
         if ["stop", "stop now", "cancel", "bellyflop stop", "стоп"].contains(s) { return .stop }
         if ["clear", "clear marks", "clear drawings", "clear annotations", "clear the screen", "clear notes"]
@@ -131,7 +152,9 @@ public enum Command: Equatable, Sendable {
         if s == "scroll down" || s == "scroll up" {
             return .act(.scroll(s == "scroll down" ? 540 : -540, at: nil))
         }
-        if s.contains(" then "), !s.hasPrefix("type "), !s.hasPrefix("note ") { return .model }
+        if s.contains(" then "), !s.hasPrefix("type "), !s.hasPrefix("type: "), !s.hasPrefix("note ") {
+            return .model
+        }
         for (prefix, kind) in [
             ("point to ", Mark.Kind.pointer), ("show me where ", .pointer), ("circle ", .circle),
             ("box ", .box),
@@ -145,10 +168,16 @@ public enum Command: Equatable, Sendable {
             let value = String(raw.dropFirst(prefix.count)).trimmed
             return value.isEmpty ? nil : value
         }
+        if ["open find", "find on page", "open search"].contains(s) { return .act(.key("cmd+f")) }
+        for prefix in ["search this page for ", "search this app for ", "search for ", "find on page "] {
+            if let query = tail(prefix), !query.lowercased().contains(" and ") {
+                return .find(query)
+            }
+        }
         if let t = tail("watch until ") ?? tail("tell me when ") { return .watchUntil(t) }
         if let t = tail("watch for ") { return .watch(t) }
         if let t = tail("click ") { return .locate(t, nil) }
-        if let t = tail("type ") { return .act(.type(t)) }
+        if let t = tail("type ") ?? tail("type: ") { return .act(.type(t)) }
         if let t = tail("press ") {
             let key = t.folded.replacingOccurrences(of: "command", with: "cmd")
                 .replacingOccurrences(of: " ", with: "+")
@@ -156,8 +185,13 @@ public enum Command: Equatable, Sendable {
         }
         if let t = tail("open ") ?? tail("launch "), t.count <= 75, !t.folded.contains(" and ") {
             var name = t.trimmingCharacters(in: CharacterSet(charactersIn: ".?!"))
-            if name.lowercased().hasSuffix(" on my computer") { name.removeLast(" on my computer".count) }
-            if name.lowercased().hasPrefix("the ") { name = String(name.dropFirst(4)) }
+            for suffix in [", please", " please", " on my computer", " on my mac"] {
+                if name.lowercased().hasSuffix(suffix) { name = String(name.dropLast(suffix.count)).trimmed }
+            }
+            if name.lowercased().hasPrefix("the ") { name = String(name.dropFirst(4)).trimmed }
+            if ["safari browser", "safari app", "apple safari"].contains(name.lowercased()) {
+                name = "Safari"
+            }
             if !name.isEmpty, !name.contains("."), !name.contains("/"), !name.contains(","), !name.contains(":")
             {
                 return .act(.open(name))
@@ -171,7 +205,7 @@ public enum Command: Equatable, Sendable {
     }
 
     public static let help = """
-        Try “Open Calculator”, “Scroll down”, “Press cmd+f” or “Type hello”.
+        Try “Open Safari”, “Scroll down”, “Search this page for Coral” or “Type hello”.
         Find labels with “Point to File”, “Circle Edit”, “Click Search”, “Watch for Ready” or “Read screen”. Ask a model to “Watch until the progress bar is full”.
         Try “Note hello”, “Make the text larger”, “Make the background red”, “Remove last drawing” or “Clear drawings”.
         """

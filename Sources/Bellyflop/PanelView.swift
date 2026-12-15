@@ -32,7 +32,18 @@ struct PanelView: View {
                     .focused($editing).onSubmit { app.submitDraft() }
                     .accessibilityLabel("Command")
                 if app.live == nil && !app.confirmingLive {
-                    PanelButton(icon: "waveform", hint: "Start Live (⇧⌘D)") { app.toggleLive() }
+                    if !app.listening && !app.starting && !busy {
+                        Button {
+                            app.toggleLive()
+                        } label: {
+                            Label("Live", systemImage: "waveform")
+                                .font(.system(size: 12, weight: .semibold))
+                                .padding(.horizontal, 9).frame(height: 28)
+                                .background(scheme.strong.opacity(0.065), in: Capsule())
+                        }.buttonStyle(.plain).fixedSize()
+                            .accessibilityLabel("Start Live (⇧⌘D)")
+                            .help("Share your display and talk about it (⇧⌘D)")
+                    }
                     PanelButton(
                         icon: app.listening ? "mic.fill" : app.starting ? "ellipsis" : "mic",
                         hint: app.listening ? "Mute (⌘D)" : "Start voice (⌘D)",
@@ -63,6 +74,9 @@ struct PanelView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 12)
+            if !busy && !app.listening && !app.starting && !app.confirmingLive && app.voiceIssue.isEmpty {
+                suggestions
+            }
             if let live = app.live { LiveStrip(session: live) }
             if app.confirmingLive { LiveConsent(app: app) }
             if app.listening {
@@ -110,7 +124,14 @@ struct PanelView: View {
                 } else {
                     panelMenu(app.preferences.mode.rawValue.capitalized, symbol: "cursorarrow") {
                         ForEach(Mode.allCases, id: \.self) { mode in
-                            Button(mode.rawValue.capitalized) { app.preferences.mode = mode }
+                            Button(
+                                mode == .guide
+                                    ? "Guide · Explain only"
+                                    : mode == .review
+                                        ? "Review · Ask before edits" : "Assist · Faster navigation"
+                            ) {
+                                app.preferences.mode = mode
+                            }
                         }
                     }
                     panelMenu(
@@ -136,14 +157,14 @@ struct PanelView: View {
                             )
                             Text(
                                 app.preferences.destinations.isEmpty
-                                    ? app.preferences.planner.title
+                                    ? "On Mac · " + app.preferences.planner.title
                                     : app.preferences.destinations.joined(separator: " + ")
                             )
                             .lineLimit(1).truncationMode(.middle)
                         }.foregroundStyle(app.preferences.destinations.isEmpty ? scheme.detail : scheme.notice)
                     }.buttonStyle(.plain).help("Models and routing")
                 }
-                PanelButton(icon: "gearshape", hint: "Settings (⌘,)") { app.openSettings(.control) }
+                PanelButton(icon: "gearshape", hint: "Settings (⌘,)") { app.openSettings(.start) }
                 PanelButton(icon: "xmark", hint: "Close and stop") { app.hidePanel() }
             }
             .font(.system(size: 11.5, weight: .medium)).foregroundStyle(scheme.detail)
@@ -165,6 +186,46 @@ struct PanelView: View {
                     .post()
             }
         }
+    }
+
+    @ViewBuilder private var suggestions: some View {
+        if app.phase == .idle {
+            if app.preferences.mode == .guide {
+                HStack(spacing: 7) {
+                    Text("Guide only explains.")
+                    Button("Switch to Review to control apps") { app.preferences.mode = .review }
+                        .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(scheme.strong)
+                }.font(.callout).foregroundStyle(scheme.detail).padding(.leading, 18).padding(.bottom, 11)
+            } else if app.draft.isEmpty {
+                HStack(spacing: 16) {
+                    ForEach(AppModel.Starter.allCases, id: \.self) { starter in
+                        Button {
+                            app.prepare(starter)
+                        } label: {
+                            Label(starter.rawValue, systemImage: starter.icon)
+                        }.buttonStyle(.plain).help("Prepare a command for you to review")
+                    }
+                }.font(.system(size: 12, weight: .medium)).foregroundStyle(scheme.detail)
+                    .padding(.leading, 18).padding(.bottom, 12)
+            } else if let hint = draftHint {
+                Text(hint).font(.system(size: 12)).foregroundStyle(scheme.detail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 18).padding(.bottom, 11)
+            }
+        }
+    }
+
+    private var draftHint: String? {
+        let draft = app.draft.lowercased()
+        if draft.hasPrefix("type ") || draft.hasPrefix("type:") {
+            return "Click the destination field first. Return here with " + app.preferences.shortcut.rawValue
+                + " and review the text before typing."
+        }
+        if draft.hasPrefix("search for ") {
+            return "Enter a phrase. Bellyflop opens Find in this app and asks before typing."
+        }
+        if draft == "open safari" { return "Press Return to open Safari." }
+        return nil
     }
 
     private func panelMenu<Content: View>(_ name: String, symbol: String, @ViewBuilder content: () -> Content)
@@ -244,7 +305,8 @@ struct PanelView: View {
                 if app.live != nil {
                     PanelButton(icon: "xmark", hint: "Dismiss") { app.runner.stop() }
                 } else {
-                    PanelButton(icon: "arrow.clockwise", hint: "Edit request") { app.restoreDraft() }
+                    Button("Edit request") { app.restoreDraft() }
+                        .buttonStyle(.plain).font(.callout.weight(.medium)).fixedSize()
                 }
             }.padding(.leading, 19).padding(.trailing, 11).padding(.bottom, 10)
         }
