@@ -98,11 +98,11 @@ struct Transport: Sendable {
             let limit = progress == nil ? 2 * 1024 * 1024 : 64 * 1024
             if progress == nil, response.expectedContentLength > limit { throw ProviderError.tooLarge }
             return try await withTaskCancellationHandler {
-                // Bound decoded bytes, including chunked and compressed responses. A model pull
-                // carries per-layer progress in NDJSON, never the weights themselves.
+                guard let progress else { return try await Self.readReply(bytes, limit: limit) }
+                // A model pull carries per-layer progress in NDJSON, never the weights themselves.
                 var buffer = Data()
                 for try await byte in bytes {
-                    if let progress, byte == 10 {
+                    if byte == 10 {
                         if !buffer.isEmpty {
                             try Task.checkCancellation()
                             if try PullProgress.emit(buffer, to: progress) { return Data() }
@@ -114,12 +114,9 @@ struct Transport: Sendable {
                     }
                 }
                 try Task.checkCancellation()
-                if let progress {
-                    guard !buffer.isEmpty, try PullProgress.emit(buffer, to: progress)
-                    else { throw ProviderError.pullFailed }
-                    return Data()
-                }
-                return buffer
+                guard !buffer.isEmpty, try PullProgress.emit(buffer, to: progress)
+                else { throw ProviderError.pullFailed }
+                return Data()
             } onCancel: {
                 task.cancel()
             }
@@ -129,6 +126,27 @@ struct Transport: Sendable {
             if (error as? URLError)?.code == .timedOut { throw ProviderError.timedOut }
             throw ProviderError.unavailable
         }
+    }
+
+    // Batch Data writes and check Stop even when AsyncBytes can drain without suspending.
+    // Count decoded bytes independently of Content-Length for chunked and compressed replies.
+    static func readReply(_ bytes: URLSession.AsyncBytes, limit: Int) async throws -> Data {
+        let blockSize = 4096
+        var block = [UInt8]()
+        block.reserveCapacity(blockSize)
+        var reply = Data()
+        for try await byte in bytes {
+            guard reply.count + block.count < limit else { throw ProviderError.tooLarge }
+            block.append(byte)
+            if block.count == blockSize {
+                try Task.checkCancellation()
+                reply.append(contentsOf: block)
+                block.removeAll(keepingCapacity: true)
+            }
+        }
+        try Task.checkCancellation()
+        reply.append(contentsOf: block)
+        return reply
     }
 }
 
