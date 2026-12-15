@@ -114,3 +114,26 @@ extension CommandSuggestionTests {
         #expect(Command.parse("Open QuickTime Player") == .act(.open("QuickTime Player")))
     }
 }
+
+extension CommandSuggestionTests {
+    @Test func paraphrasesNeedOneCompleteIntentAndAnUnambiguousTarget() {
+        for (phrase, command) in [
+            ("Can you run Notes?", "Open Notes"),
+            ("Nudge up", "Scroll up"),
+            ("Read the screen contents", "Read screen"),
+            ("Look for One in this app", "Search for One"),
+            ("Look for Index in this document", "Search for Index"),
+            ("Move the view down a bit", "Scroll down"),
+        ] {
+            #expect(Command.suggestion(for: phrase) == command, "\(phrase)")
+        }
+        for phrase in [
+            "Move the page down a page", "Move the page down a bit a bit",
+            "Read the the text on my screen", "Nudge up five lines", "Run my work project",
+            "Switch to a different tab", "Read the screen to me", "Show me how to run Notes",
+            "Find the label for Save on this page", "Where can I find the label for Save button",
+        ] {
+            #expect(Command.suggestion(for: phrase) == nil, "\(phrase)")
+        }
+    }
+}

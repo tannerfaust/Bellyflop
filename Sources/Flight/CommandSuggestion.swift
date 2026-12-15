@@ -49,6 +49,8 @@ private enum Intent: Sendable {
                 "go to @app", "show me @app", "start up @app", "bring @app to the front",
                 "bring @app up", "bring @app to front", "focus @app", "focus on @app",
                 "jump to @app", "switch back to @app", "launch @app", "open @app",
+                "run @app", "load @app", "let me use @app", "switch over to @app", "switch me to @app",
+                "i need to use @app", "get @app running", "take me to @app", "pull @app up",
             ]
         ),
         (
@@ -60,6 +62,8 @@ private enum Intent: Sendable {
                 "move the page @way a little", "scroll @way the page", "go a little @way",
                 "slide @way", "slide the page @way", "scroll a bit @way", "move a bit @way",
                 "go @way some more", "move the page @way a bit", "scroll the page @way a bit",
+                "nudge @way", "nudge the page @way", "nudge @way a bit", "page @way a bit",
+                "move @way some more", "move a little @way", "a bit further @way",
             ]
         ),
         (
@@ -69,9 +73,16 @@ private enum Intent: Sendable {
                 "point out @label", "where do i find @label", "help me find @label", "highlight @label",
                 "where on the screen is @label", "point me to @label", "point me at @label",
                 "show me where to find @label", "where can i see @label", "locate @label",
+                "indicate @label", "help me spot @label", "which one is @label", "whereabouts is @label",
             ]
         ),
-        (.find, ["find @query on this page", "look for @query on this page", "find @query in this app"]),
+        (
+            .find,
+            [
+                "find @query on this page", "look for @query on this page", "find @query in this app",
+                "look for @query in this app",
+            ]
+        ),
         (
             .read,
             [
@@ -79,6 +90,9 @@ private enum Intent: Sendable {
                 "what text is on the screen", "what does my screen say", "what text is on my screen",
                 "read everything on my screen", "read what is on my screen", "read the visible text",
                 "read the words on the screen", "what is written on my screen", "read the screen text",
+                "read the screen contents", "transcribe this screen", "what text is visible",
+                "extract visible text", "list all visible text", "what words are on screen",
+                "what is the text on my screen", "read what is shown on the screen",
             ]
         ),
         (
@@ -103,7 +117,11 @@ private enum Intent: Sendable {
     }
 
     private static func classify(_ words: [String]) -> Self? {
+        // Sets discard repetitions. Refuse repeated fragments before scoring.
         let query = features(words)
+        guard !zip(words, words.dropFirst()).contains(where: { $0 == $1 }),
+            query.count == Set(words).count + words.count - 1
+        else { return nil }
         var best = 0.0
         var runnerUp = 0.0
         var label = Self.other
@@ -159,8 +177,9 @@ private enum Intent: Sendable {
         guard exclusions.isDisjoint(with: words) else { return nil }
         if words.first == "find" || words.starts(with: ["look", "for"]) {
             let start = words[0] == "find" ? 1 : 2
-            let ending = words.suffix(3)
-            guard words.count > start + 3,
+            var ending = words.suffix(3)
+            if ending == ["in", "this", "document"] { ending = ["in", "this", "app"] }
+            guard words.count > start + 3, !words.dropFirst(start).starts(with: ["the", "label", "for"]),
                 ending == ["on", "this", "page"] || ending == ["in", "this", "app"],
                 classify(words.prefix(start) + ["@query"] + ending) == .find
             else { return nil }
@@ -176,12 +195,16 @@ private enum Intent: Sendable {
         if let pointer = pointerDraft(words, original) { return pointer }
         let directions = words.indices.filter { words[$0] == "up" || words[$0] == "down" }
         if directions.count == 1, let position = directions.first {
+            guard !zip(words, words.dropFirst()).contains(where: { $0 == "a" && $1 == "page" }) else {
+                return nil
+            }
             var masked = words
             masked[position] = "@way"
             var move = masked.joined(separator: " ")
             for (phrase, normalized) in [
                 (" on this page", ""), ("this page", "the page"), ("a touch", "a bit"),
                 ("slightly", "a bit"), ("a little bit", "a bit"), ("a tad", "a bit"),
+                ("the view", "the page"), ("a little way", "a little"),
             ] { move = move.replacingOccurrences(of: phrase, with: normalized) }
             if classify(move.split(separator: " ").map(String.init)) == .scroll {
                 let direction = words[position]
@@ -197,7 +220,7 @@ private enum Intent: Sendable {
             ending = 3
         } else if words.suffix(2) == ["to", "front"] {
             ending = 2
-        } else if words.last == "up" {
+        } else if words.last == "up" || words.last == "running" {
             ending = 1
         } else {
             ending = 0
@@ -218,20 +241,24 @@ private enum Intent: Sendable {
     }
 
     private static func pointerDraft(_ words: [String], _ original: [Substring]) -> Candidate? {
-        let onScreen = ["on this screen", "on the screen", "on my screen"].contains(
-            words.suffix(3).joined(separator: " "))
-        let visible = words.dropLast(onScreen ? 3 : 0)
-        let descriptor = ["button", "menu", "tab", "field", "link", "control"].contains(visible.last ?? "")
+        let scope =
+            words.suffix(2) == ["on", "screen"]
+            ? 2
+            : ["on this screen", "on the screen", "on my screen"].contains(
+                words.suffix(3).joined(separator: " ")) ? 3 : 0
+        let visible = words.dropLast(scope)
+        let descriptor = ["button", "menu", "tab", "field", "link", "control", "arrow"].contains(
+            visible.last ?? "")
         // "New Tab" can itself be a title. Don't silently shorten it to "New".
         let known = (1...3).contains { controls.contains(visible.suffix($0).joined(separator: " ")) }
         let end = visible.count - (descriptor && !known ? 1 : 0)
         for length in [1, 2, 3] where end > length {
             let span = (end - length)..<end
             let slot = words[span]
-            guard slot.first != "the" else { continue }
+            guard slot.first != "the", !slot.starts(with: ["label", "for"]) else { continue }
             let stem = words.prefix(span.lowerBound)
             let prefix = stem.last == "the" ? stem.dropLast() : stem
-            let hasContext = onScreen || descriptor || prefix.first == "point"
+            let hasContext = scope > 0 || descriptor || prefix.first == "point"
             let title = slot.joined(separator: " ")
             let menuItem =
                 slot.count > 1 && controls.contains(slot.first ?? "")
