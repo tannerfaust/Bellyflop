@@ -274,7 +274,9 @@ public enum Command: Equatable, Sendable {
         var value = instruction(input)
         if let last = value.last, ".!?".contains(last) { value.removeLast() }
         guard value.count >= 2, let first = value.first, let last = value.last else { return false }
-        return titleQuotes[first] == last || (first == "'" && last == "'")
+        // Unsupported delimiters must not send a standalone example to a planner.
+        return first.unicodeScalars.first?.properties.isQuotationMark == true
+            && last.unicodeScalars.first?.properties.isQuotationMark == true
     }
 
     public static func parse(_ input: String) -> Command {

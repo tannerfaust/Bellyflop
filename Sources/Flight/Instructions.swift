@@ -52,12 +52,22 @@ struct Instructions {
         return next + ". This is one step in a sequence. Perform only this step."
     }
 
-    /// Assist can skip review only for a named step that matches the
-    /// requested app. An incidental model suggestion isn't permission.
+    /// A hidden later clause may qualify or retract the first step. Only
+    /// skip launch review when the remaining inputs also parse exactly.
     func needsLaunchReview(_ action: Action) -> Bool {
-        guard case .open = action else { return false }
-        guard ordered, let next = remaining.first else { return true }
-        return !targets(next, action, "")
+        switch action {
+        case .open: break
+        default:
+            // A shortcut or scroll isn't a substitute for opening the app.
+            guard action.controlsMac, original.contains(/(?i)\b(?:open|launch)\b/) else { return false }
+        }
+        guard ordered, let next = remaining.first, targets(next, action, "") else { return true }
+        return remaining.dropFirst().contains { clause in
+            switch Command.parse(clause) {
+            case .act(.open), .act(.key): false
+            default: true
+            }
+        }
     }
 
     /// A clarification is valid at any stage. An annotation would end the
