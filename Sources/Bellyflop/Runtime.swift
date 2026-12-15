@@ -13,8 +13,27 @@ final class Runtime {
     static let bin = directory.appending(path: "ollama-\(version)")
     static let executable = bin.appending(path: "ollama")
     static var installed: Bool { FileManager.default.isExecutableFile(atPath: executable.path) }
-    private var server: Process?
-    private var starting: Task<Void, Error>?
+
+    struct Server {
+        let isRunning: @MainActor () -> Bool
+        let check: @MainActor () async throws -> Void
+        let terminate: @MainActor () -> Void
+    }
+
+    private let startupLimit: Duration
+    private let launch: @MainActor () throws -> Server
+    private var server: Server?
+    private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private var poll: Task<Void, Never>?
+    private var timeout: Task<Void, Never>?
+
+    init(
+        startupLimit: Duration = .seconds(8),
+        launch: @escaping @MainActor () throws -> Server = Runtime.launchServer
+    ) {
+        self.startupLimit = startupLimit
+        self.launch = launch
+    }
 
     func install() async throws {
         guard !Self.installed else { return }
@@ -70,55 +89,101 @@ final class Runtime {
         ]
     }
 
-    func start() async throws {
-        if let starting { return try await starting.value }
-        if server?.isRunning == true { return }
+    private static func launchServer() throws -> Server {
         guard Self.installed else {
             throw FlightError.message(
                 "Open Models to install a local model or connect a provider. Type “help” for built-in commands."
             )
         }
-        let task = Task {
-            let home = Self.directory.appending(path: "home")
-            let models = Self.directory.appending(path: "models")
-            for path in [home, models] {
-                try FileManager.default.createDirectory(
-                    at: path, withIntermediateDirectories: true,
-                    attributes: [.posixPermissions: 0o700])
-            }
-            let process = Process()
-            process.executableURL = Self.executable
-            process.currentDirectoryURL = Self.bin
-            process.arguments = ["serve"]
-            process.environment = Self.serverEnvironment(home: home, models: models)
-            process.standardError = FileHandle.nullDevice
-            process.standardOutput = FileHandle.nullDevice
-            try process.run()
-            self.server = process
-            let client = try ModelClient(kind: .ollama, baseURL: Self.base)
-            for _ in 0..<50 {
-                try await Task.sleep(for: .milliseconds(160))
-                guard process.isRunning else { break }
-                if (try? await client.models()) != nil {
-                    try await Task.sleep(for: .milliseconds(100))
-                    if process.isRunning { return }
-                }
-            }
-            self.stopServer()
-            throw FlightError.message(
-                "Ollama couldn’t start. Check that port 21438 is free or use an existing server.")
+        let client = try ModelClient(kind: .ollama, baseURL: Self.base)
+        let home = Self.directory.appending(path: "home")
+        let models = Self.directory.appending(path: "models")
+        for path in [home, models] {
+            try FileManager.default.createDirectory(
+                at: path, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
         }
-        starting = task
-        defer { starting = nil }
-        try await task.value
+        let process = Process()
+        process.executableURL = Self.executable
+        process.currentDirectoryURL = Self.bin
+        process.arguments = ["serve"]
+        process.environment = Self.serverEnvironment(home: home, models: models)
+        process.standardError = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        return Server(
+            isRunning: { process.isRunning },
+            check: { _ = try await client.models() },
+            terminate: { process.terminate() })
     }
 
-    private func stopServer() {
-        if let server, server.isRunning { server.terminate() }
-        server = nil
+    func start() async throws {
+        try Task.checkCancellation()
+        if waiters.isEmpty, server?.isRunning() == true { return }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, Error>) in
+                do {
+                    try Task.checkCancellation()
+                    if waiters.isEmpty { try beginStartup() }
+                    waiters[id] = waiter
+                } catch {
+                    waiter.resume(throwing: error)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                guard let waiter = self.waiters.removeValue(forKey: id) else { return }
+                if self.waiters.isEmpty { self.stop() }
+                waiter.resume(throwing: CancellationError())
+            }
+        }
+        try Task.checkCancellation()
     }
+
+    private func beginStartup() throws {
+        let deadline = ContinuousClock.now + startupLimit
+        let child = try launch()
+        server = child
+        let failure = FlightError.message(
+            "Ollama couldn’t start. Check that port 21438 is free or use an existing server.")
+
+        // A single deadline also covers a stalled model listing. Release callers
+        // without waiting for the transport to acknowledge cancellation.
+        timeout = Task { [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            if !Task.isCancelled { self?.finish(.failure(failure)) }
+        }
+        poll = Task { [weak self] in
+            while !Task.isCancelled && .now < deadline {
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !Task.isCancelled, .now < deadline, child.isRunning() else { break }
+                do { try await child.check() } catch { continue }
+                // Give a child that lost the port race time to exit.
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, .now < deadline, child.isRunning() else { break }
+                self?.finish(.success(()))
+                return
+            }
+            if !Task.isCancelled { self?.finish(.failure(failure)) }
+        }
+    }
+
+    private func finish(_ result: Result<Void, Error>) {
+        poll?.cancel()
+        timeout?.cancel()
+        poll = nil
+        timeout = nil
+        if case .failure = result {
+            if let server, server.isRunning() { server.terminate() }
+            server = nil
+        }
+        let waiting = waiters
+        waiters.removeAll()
+        for waiter in waiting.values { waiter.resume(with: result) }
+    }
+
     func stop() {
-        starting?.cancel()
-        stopServer()
+        finish(.failure(CancellationError()))
     }
 }
