@@ -1,0 +1,408 @@
+import AppKit
+import Carbon.HIToolbox
+import Flight
+import SwiftUI
+import Testing
+
+@testable import Bellyflop
+
+/// No workspace queries, event monitors, live input or network connections.
+@MainActor @Suite(.timeLimit(.minutes(1))) final class CommandBarTests {
+    private final class Pad: Computer, Reasoner {
+        var steps: [Action] = []
+        var requests: [Request] = []
+        var observations = 0
+        func clear() {}
+        func observe(image: Bool, ocr: Bool) async throws -> Observation {
+            observations += 1
+            return Observation(app: "Pad", pid: 43, displayID: 1)
+        }
+        func perform(_ action: Action, on scene: Observation, pace: Pace) async throws {
+            steps.append(action)
+        }
+        func predict(_ request: Request) async throws -> Reply {
+            requests.append(request)
+            return Reply(request.review ? #"{"verdict":"review"}"# : #"{"action":"answer","text":"Ready"}"#)
+        }
+    }
+
+    private let app = AppModel(preview: true)
+    private let pad = Pad()
+    private let events = AsyncStream.makeStream(of: Phase.self)
+
+    init() {
+        app.installed = true
+        app.currentTarget = { VoiceTarget(pid: 43, displayID: 1) }
+        app.runner = Runner(computer: pad, model: pad)
+        app.runner.onPhase = { [weak app, events] phase in
+            app?.phase = phase
+            if case .running = phase { return }
+            events.continuation.yield(phase)
+        }
+    }
+
+    private func next() async throws -> Phase {
+        var iterator = events.stream.makeAsyncIterator()
+        return try #require(await iterator.next())
+    }
+
+    private func offer(_ input: String = "Move down a bit") async throws -> DraftEdit {
+        app.editDraft(input)
+        await app.previewTask?.value
+        return try #require(app.offeredEdit)
+    }
+
+    @Test func shortcutLeavesPlainReturnAndTabAlone() {
+        for key in [UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter)] {
+            #expect(BarShortcut.resolve(key, nil, .command) == .editSuggestion)
+            #expect(BarShortcut.resolve(key, nil, []) == nil)
+            #expect(BarShortcut.resolve(key, nil, [.command, .option]) == nil)
+            #expect(BarShortcut.resolve(key, nil, [.command, .shift]) == nil)
+        }
+        #expect(BarShortcut.resolve(UInt16(kVK_Tab), nil, []) == nil)
+        #expect(BarShortcut.resolve(UInt16(kVK_Tab), nil, [.shift]) == nil)
+    }
+
+    @Test func returnSendsOriginalWhileOfferIsVisible() async throws {
+        let change = try await offer()
+        #expect(change.text == "Scroll down")
+        #expect(app.draftHint?.text == "Return asks Qwen 3.5 2B")
+        app.submitDraft()
+        #expect(app.offeredEdit == nil)
+        app.applyEdit(change)
+        #expect(try await next() == .done("Ready"))
+        #expect(pad.steps.isEmpty && pad.requests.count == 1)
+        #expect(pad.requests.first?.prompt.contains("Move down a bit") == true)
+        #expect(app.draft.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func returnAlwaysUsesTheSameParser(waitForHint: Bool) async throws {
+        let text = "Type:Hello"
+        app.editDraft(text)
+        if waitForHint { await app.previewTask?.value }
+        app.submitDraft()
+        let result = try await next()
+        switch Command.parse(text) {
+        case .act(.type(let payload)):
+            guard case .approval(let approval) = result else {
+                Issue.record("Typing must wait for approval")
+                return
+            }
+            #expect(payload == "Hello" && approval.detail == Action.type(payload).summary)
+            #expect(pad.steps.isEmpty && pad.requests.isEmpty)
+            app.runner.approve(approval)
+            _ = try await next()
+            #expect(pad.steps == [.type("Hello")] && pad.requests.isEmpty)
+        case .model:
+            #expect(result == .done("Ready") && pad.steps.isEmpty)
+            #expect(pad.requests.count == 1 && pad.requests.first?.prompt.contains(text) == true)
+        default:
+            Issue.record("Unexpected dispatch for literal typing")
+        }
+        #expect(app.offeredEdit == nil && app.draft.isEmpty)
+    }
+
+    @Test func editIsReversibleAfterAnAnswerAndRunsOnlyAfterReturn() async throws {
+        app.phase = .done("323")
+        var focused = 0
+        app.focus = { focused += 1 }
+        let change = try await offer()
+        app.applyEdit(change)
+        #expect(app.draft == "Scroll down" && focused == 1)
+        #expect(pad.observations == 0 && pad.steps.isEmpty && pad.requests.isEmpty)
+        let undo = try #require(app.offeredEdit)
+        #expect(undo.undo)
+        app.applyEdit(undo)
+        #expect(app.draft == "Move down a bit" && focused == 2)
+        app.applyEdit(change)
+        #expect(app.draft == "Move down a bit")
+        app.editDraft("Move down a little")
+        let again = try await offer()
+        app.applyEdit(again)
+        app.submitDraft()
+        guard case .done = try await next() else {
+            Issue.record("No scroll")
+            return
+        }
+        #expect(pad.steps == [.scroll(540, at: nil)] && pad.requests.isEmpty)
+    }
+
+    @Test func quickActionStillPassesThroughClassifierAndApproval() async throws {
+        app.preferences.useClassifier = true
+        app.applyEdit(try await offer("Bring up Safari"))
+        #expect(app.draft == "Open Safari")
+        #expect(app.draftHint?.text.contains("checks") == true)
+        #expect(pad.observations == 0 && pad.requests.isEmpty)
+        app.submitDraft()
+        guard case .approval(let request) = try await next() else {
+            Issue.record("Missing approval")
+            return
+        }
+        #expect(request.kind == .action && request.detail == "Open Safari")
+        #expect(pad.steps.isEmpty && pad.requests.count == 1 && pad.requests[0].review)
+        app.runner.approve(request)
+        guard case .done = try await next() else {
+            Issue.record("Missed approval")
+            return
+        }
+        #expect(pad.steps == [.open("Safari")])
+    }
+
+    @Test func manualEditsInvalidateBothOfferAndUndo() async throws {
+        let previous = try await offer()
+        app.editDraft("Type stop")
+        app.applyEdit(previous)
+        #expect(app.draft == "Type stop" && app.offeredEdit == nil)
+        app.applyEdit(try await offer())
+        let undo = try #require(app.offeredEdit)
+        app.editDraft("Type literal")
+        app.applyEdit(undo)
+        #expect(app.draft == "Type literal" && app.offeredEdit == nil)
+        #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test func switchingSessionsInvalidatesTheOfferEvenIfTheTextStaysTheSame() async throws {
+        for setting in [\AppModel.confirmingLive, \.starting, \.listening] {
+            app.editDraft("")
+            let stale = try await offer()
+            app[keyPath: setting] = true
+            app[keyPath: setting] = false
+            app.applyEdit(stale)
+            #expect(app.draft == "Move down a bit" && app.offeredEdit == nil)
+        }
+        #expect(pad.requests.isEmpty && pad.observations == 0)
+    }
+
+    @Test func guideAllowsPointersButCannotOfferControl() async throws {
+        let old = try await offer()
+        app.preferences.mode = .guide
+        app.applyEdit(old)
+        #expect(app.offeredEdit == nil)
+        for input in ["Bring up Safari", "Find Café 42 on this page", "Move down a bit"] {
+            #expect(DraftPreview.read(input, mode: .guide, suggest: true)?.edit == nil)
+        }
+        let pointer = try await offer("Where is Save?")
+        app.applyEdit(pointer)
+        #expect(app.draft == "Point to Save")
+        #expect(app.draftHint?.recovery == .access)
+        #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test func inactiveOffersCannotReappearAfterStopOrInterruption() async throws {
+        for phase in [
+            Phase.running("Thinking"), .paused, .approval(Approval("Review", "Step")),
+            .approval(Approval("Budget", "Limit", kind: .budget)),
+            .approval(Approval("Share", "Prompt", kind: .sharing)),
+        ] {
+            app.editDraft("")
+            let edit = try await offer()
+            app.phase = phase
+            app.applyEdit(edit)
+            #expect(app.offeredEdit == nil && app.draft == "Move down a bit")
+            app.phase = .idle
+            #expect(app.offeredEdit == nil)
+        }
+        app.editDraft("")
+        let edit = try await offer()
+        app.escape()
+        app.escape()
+        app.applyEdit(edit)
+        #expect(app.draft == "Move down a bit" && app.offeredEdit == nil)
+        app.editDraft("Bring up Safari")
+        let pending = app.previewTask
+        app.stop()
+        await pending?.value
+        #expect(app.offeredEdit == nil && app.draft == "Bring up Safari")
+        #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test func callbacksCompositionAndLiveNeverOfferOrChangeText() async throws {
+        let edit = try await offer()
+        app.hasMarkedText = { true }
+        app.applyEdit(edit)
+        #expect(app.draft == "Move down a bit")
+        app.composing = true
+        app.editDraft("Bring up Safari")
+        #expect(app.previewTask == nil && app.offeredEdit == nil)
+        app.composing = false
+        app.hasMarkedText = { false }
+        app.requestPreview()
+        await app.previewTask?.value
+        #expect(app.offeredEdit?.text == "Open Safari")
+        app.confirmingLive = true
+        app.editDraft("Move down a bit")
+        #expect(app.offeredEdit == nil && app.previewTask == nil)
+        app.confirmingLive = false
+        app.live = LiveSession.sample()
+        app.editDraft("Bring up Safari")
+        #expect(app.offeredEdit == nil && app.previewTask == nil)
+        app.live = nil
+        let prior = try await offer()
+        app.onVoice(.partial("Move down a bit"))
+        app.applyEdit(prior)
+        #expect(app.offeredEdit == nil && app.draft == "Move down a bit")
+        #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test func rapidEditsAndLongPastesDoNotLeaveStaleSuggestions() async throws {
+        let start = ContinuousClock.now
+        for _ in 0..<30 {
+            app.editDraft("Bring up Safari")
+            app.editDraft("Move down a bit")
+        }
+        app.editDraft("Where is Save?")
+        await app.previewTask?.value
+        #expect(app.offeredEdit?.text == "Point to Save")
+        print("Bar · 61 changes to final visible candidate in \(start.duration(to: .now))")
+        app.editDraft(String(repeating: "x", count: 100_000))
+        #expect(app.previewTask == nil && app.offeredEdit == nil)
+        #expect(app.draftHint?.text.contains("8,000") == true)
+        let spaced = "Move down a bit" + String(repeating: " ", count: 160)
+        #expect(DraftPreview.read(spaced, mode: .review, suggest: true)?.edit == nil)
+    }
+
+    @Test func routingFeedbackMatchesParserAndKeepsLiteralsPrivate() async {
+        app.preferences.planner = Route(.openAI)
+        for input in [
+            "Type:Hello", "Type:Stop", "Search for terms and conditions", "Search for now then later",
+            "Type Hello", "Type: Stop", "Search for Coral", "Open Safari", "17 times 19?", "Stop",
+        ] {
+            app.editDraft(input)
+            await app.previewTask?.value
+            #expect(app.preview?.command == Command.parse(input))
+            #expect(app.offeredEdit == nil)
+            let planner = Command.parse(input) == .model
+            #expect(app.draftHint?.text.contains("api.openai.com") == planner)
+            #expect(app.draftHint?.text.contains("Hello") == false)
+        }
+        #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test func setupAndFailureRecoveryKeepTheDraftAndNeverResend() async throws {
+        var opened: [Page] = []
+        app.openSettings = { opened.append($0) }
+        app.installed = false
+        app.editDraft("Explain this paragraph")
+        await app.previewTask?.value
+        #expect(app.draftHint?.recovery == .models)
+        app.recover(.models)
+        #expect(opened == [.models] && app.draft == "Explain this paragraph")
+        app.installed = true
+        app.modelsRoute = app.preferences.planner
+        #expect(app.needsSetup(app.preferences.planner))
+        app.modelList = [app.preferences.planner.model]
+        #expect(!app.needsSetup(app.preferences.planner))
+        app.phase = .failed("Choose Text or Vision")
+        app.draft = ""
+        app.lastRequest = "Point to Save"
+        #expect(app.failureRecovery == .access)
+        app.recover(.access)
+        #expect(opened == [.models, .access] && app.draft == "Point to Save")
+        app.preferences.mode = .guide
+        app.editDraft("Open Safari")
+        await app.previewTask?.value
+        #expect(app.draftHint?.recovery == .review)
+        app.recover(.review)
+        #expect(app.preferences.mode == .review && app.draft == "Open Safari")
+        #expect(pad.observations == 0 && pad.steps.isEmpty && pad.requests.isEmpty)
+    }
+
+    @Test func reviewerSetupTargetsTheClassifierAndFieldFailuresStayInTheBar() async throws {
+        var page: Page?
+        app.openSettings = { page = $0 }
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.studio)
+        app.editDraft("Type hello")
+        await app.previewTask?.value
+        #expect(app.draftHint?.recovery == .classifier)
+        app.recover(.classifier)
+        #expect(page == .models && app.showActionChecks)
+        #expect(app.draft == "Type hello" && pad.requests.isEmpty)
+        app.draft = ""
+        app.lastRequest = "Type hello"
+        app.phase = .failed("Select an editable field.")
+        #expect(app.failureRecovery == nil && app.showsPreviousResult)
+        app.editDraft("Move down a bit")
+        #expect(!app.showsPreviousResult)
+        app.editDraft("")
+        #expect(app.showsPreviousResult)
+        app.showModels()
+        #expect(!app.showActionChecks && app.draft == "Type hello")
+    }
+
+    @Test func knownMissingSetupStillPermitsBuiltIns() async throws {
+        app.installed = false
+        let edit = try await offer()
+        #expect(app.draftHint?.text == "Return needs AI setup.")
+        app.applyEdit(edit)
+        #expect(app.draftHint?.recovery == nil)
+        app.submitDraft()
+        guard case .done = try await next() else {
+            Issue.record("Expected direct scroll")
+            return
+        }
+        #expect(pad.steps == [.scroll(540, at: nil)] && pad.requests.isEmpty)
+    }
+
+    @Test func returningFromSettingsRestoresOnlyTheRoute() async {
+        app.editDraft("Move down a bit")
+        app.stop()
+        app.refreshBarHint()
+        await app.previewTask?.value
+        #expect(app.draftHint?.text == "Return asks Qwen 3.5 2B")
+        #expect(app.offeredEdit == nil && app.draft == "Move down a bit")
+        #expect(app.barModelLabel([]) == "On Mac · Qwen 3.5 2B")
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.studio)
+        #expect(app.barModelLabel([]) == "Qwen 3.5 2B · LM Studio checks")
+        app.preferences.classifier = Route(.openAI)
+        #expect(app.barModelLabel(app.preferences.destinations) == "Checks · api.openai.com")
+        #expect(app.draftHint?.text == "Return asks Qwen 3.5 2B")
+        #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"))
+    func offscreenFieldAppendsToStarterAndAcceptedSuggestion() async throws {
+        // A private window that is never ordered on screen. Edit the field
+        // editor itself, without sending an event to the keyboard or workspace.
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 508, height: 150),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = NSHostingView(rootView: PanelView(app: app))
+        view.sizingOptions = []
+        window.contentView = view
+        app.focus = { [weak app] in app?.focusID += 1 }
+        func settle() async throws {
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(75))
+            view.layoutSubtreeIfNeeded()
+            try #require(!window.isVisible && !window.isKeyWindow)
+        }
+        try await settle()
+        let editor = try #require(window.firstResponder as? NSTextView)
+        app.prepare(.type)
+        try await settle()
+        print("Offscreen Type caret", editor.selectedRange())
+        #expect(editor.string == "Type ")
+        editor.insertText("Hello", replacementRange: editor.selectedRange())
+        try await settle()
+        #expect(app.draft == "Type Hello")
+        editor.insertText(
+            "Move down a bit", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try await settle()
+        await app.previewTask?.value
+        let proposal = try #require(app.offeredEdit)
+        app.applyEdit(proposal)
+        try await settle()
+        print("Offscreen accepted caret", editor.selectedRange())
+        #expect(editor.string == "Scroll down")
+        editor.insertText(" now", replacementRange: editor.selectedRange())
+        try await settle()
+        #expect(app.draft == "Scroll down now" && app.offeredEdit == nil)
+        #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+}

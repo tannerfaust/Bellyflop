@@ -84,12 +84,15 @@ final class Deck: NSPanel {
 /// Use the layout's letter on Latin keyboards. When the input source
 /// supplies a non-Latin character, preserve the familiar physical shortcut.
 enum BarShortcut: Equatable {
-    case escape, live, voice, settings, close
+    case escape, live, voice, settings, close, editSuggestion
 
     static func resolve(_ code: UInt16, _ characters: String?, _ flags: NSEvent.ModifierFlags) -> Self? {
         if code == kVK_Escape { return .escape }
         let modifiers = flags.intersection([.command, .control, .option, .shift, .function])
         guard modifiers == .command || modifiers == [.command, .shift] else { return nil }
+        if modifiers == .command && (code == kVK_Return || code == kVK_ANSI_KeypadEnter) {
+            return .editSuggestion
+        }
         var key = characters?.lowercased() ?? ""
         if key.isEmpty || !key.utf8.allSatisfy({ $0 < 128 }) {
             switch Int(code) {
@@ -126,6 +129,9 @@ enum BarShortcut: Equatable {
         state.bindHotkey = { [weak self] in self?.register() }
         state.position = { [weak self] in self?.position() }
         state.focus = { [weak self] in self?.focus() }
+        state.hasMarkedText = { [weak self] in
+            (self?.panel.firstResponder as? NSTextView)?.hasMarkedText() == true
+        }
         state.activityChanged = { [weak self] in self?.updateStatus() }
         state.resize = { [weak self] height in self?.resize(height) }
         state.runner.yieldFocus = { [weak self] in self?.releaseFocus() }
@@ -134,6 +140,10 @@ enum BarShortcut: Equatable {
         panel.contentView = view
         panel.didDrop = { [weak self] in self?.snap() }
         hotkey.action = { [weak self] in self?.toggle() }
+        for name in [NSControl.textDidChangeNotification, NSControl.textDidEndEditingNotification] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(commandTextChanged), name: name, object: nil)
+        }
         register()
         localEvents = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isVisible else { return event }
@@ -143,6 +153,14 @@ enum BarShortcut: Equatable {
             else { return event }
             guard !event.isARepeat else { return nil }
             switch action {
+            case .editSuggestion:
+                // A stale shortcut must never fall through to the field's Return action.
+                guard self.panel.isKeyWindow, event.window === self.panel,
+                    self.state.live == nil, !self.state.confirmingLive
+                else { return event }
+                if let edit = self.state.offeredEdit, !edit.undo {
+                    self.state.applyEdit(edit)
+                }
             case .escape: self.state.escape()
             case .live: self.state.toggleLive()
             case .voice: self.state.toggleVoice()
@@ -166,11 +184,19 @@ enum BarShortcut: Equatable {
         }
         if CommandLine.arguments.contains("--access") {
             showSettings(.access)
-        } else if !UserDefaults.standard.bool(forKey: "hasOpened") || !state.hotkeyIssue.isEmpty {
+        } else if !state.hotkeyIssue.isEmpty {
             showSettings(.start)
         } else {
             showPanel()
         }
+    }
+
+    @objc private func commandTextChanged(_ note: Notification) {
+        guard let field = note.object as? NSTextField, field.window === panel else { return }
+        let marked = note.name != NSControl.textDidEndEditingNotification && state.hasMarkedText()
+        guard state.composing != marked else { return }
+        state.composing = marked
+        if !marked && note.name == NSControl.textDidChangeNotification { state.requestPreview() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -314,9 +340,6 @@ enum BarShortcut: Equatable {
             state.runner.stop()
         }
         settings?.orderOut(nil)
-        if !CommandLine.arguments.contains("--smoke-test") {
-            UserDefaults.standard.set(true, forKey: "hasOpened")
-        }
         if NSApp.isActive { NSApp.deactivate() }
         lastScreen = mouseScreen
         position()

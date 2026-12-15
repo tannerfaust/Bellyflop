@@ -10,12 +10,22 @@ These built-ins work with **Screen off**. App input requires Accessibility. **Gu
 
 ## The command bar
 
-Open it from the Dock, the wave in the menu bar or **⌃⌥Space**. Drag the diver to either top corner or the middle of your current display. Right-click the menu bar icon for Settings, Stop, New session and Quit. Closing the bar stops listening and clears drawings. It preserves the draft and recent conversation until you reset or quit.
+The bar opens on launch. If the shortcut is unavailable, Settings opens instead. You can always use the wave in the menu bar or the Dock. Drag the diver to a top corner or the middle of your display. Right-click the wave for Settings, Stop, New session and Quit. Closing the bar stops listening and clears drawings. It preserves the draft and recent conversation until you reset or quit.
+
+Type `Move down a bit` in Review. The bar shows which model Return would ask. If you see **Edit “Scroll down”**, click it or press **⌘Return** to change the draft. Check the new text, edit it or choose **Undo** to restore your original words. Press **Return** to submit what's now in the field. Suggestions run locally as you type. They never submit a command or approve a step.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/Offer.png">
+  <img src="images/OfferLight.png" width="508" alt="The editable Scroll down suggestion and the model that will receive the original request">
+</picture>
+
+**Set up AI** opens Models and keeps your draft. Built-in commands such as `Open Safari` and `Scroll down` work without a planner. If you turned on a separate classifier, controls still need that model. Guide can suggest a pointer or screen reading. Switch to Review to control apps.
 
 | Shortcut | Result |
 | --- | --- |
 | ⌃⌥Space | Open or refocus the bar. Press again while focused to hide it. Change the shortcut in Controls. |
 | Return | Submit the draft. At the halfway budget pause, continue without losing the draft. App actions and sharing still require their own buttons. |
+| ⌘Return | Replace the draft with the visible suggestion for editing. |
 | ⇧⌘D | Start or stop Live in the bar. Each new session asks before sharing. |
 | ⌘D | Toggle the microphone while the bar has focus. In Live, screen sharing continues. |
 | ⌘, | Open Settings at Start. |

@@ -76,6 +76,11 @@ import SwiftUI
                 url: directory.appending(path: "StartGuide.png"))
             for (name, phase) in [
                 ("Bar", Phase.idle), ("BarLight", Phase.idle), ("Draft", Phase.idle),
+                ("Offer", .idle), ("OfferLight", .idle), ("OfferSetupLight", .idle),
+                ("SafariLight", .idle), ("Classifier", .idle), ("ShortcutLight", .idle),
+                ("Accepted", .idle), ("TypeLight", .idle), ("GuideLight", .idle),
+                ("PlannerLight", .idle), ("Hosted", .idle), ("AccessLight", .idle),
+                ("NextLight", .done("323")), ("FailedLight", .failed("Choose a model in Settings → Models.")),
                 ("LiveConsent", Phase.idle), ("LiveBar", Phase.idle),
                 ("LivePlayback", Phase.idle), ("LivePlaybackLight", Phase.idle),
                 ("LivePaused", Phase.paused), ("LivePausedLight", Phase.paused),
@@ -87,8 +92,32 @@ import SwiftUI
             ] {
                 let app = AppModel(preview: true)
                 app.phase = phase
-                if name != "BarLight" { app.preferences.sight = .vision }
-                if name == "Draft" { app.draft = "Highlight the Export button" }
+                app.installed = !["OfferSetupLight", "FailedLight"].contains(name)
+                if !name.hasSuffix("Light") { app.preferences.sight = .vision }
+                switch name {
+                case "SafariLight": app.editDraft("Bring up Safari")
+                case "ShortcutLight": app.hotkeyIssue = "Shortcut unavailable."
+                case "Classifier":
+                    app.preferences.useClassifier = true
+                    app.preferences.classifier = Route(.studio)
+                    app.editDraft("Type hello")
+                case "Draft": app.editDraft("Highlight the Export button")
+                case "GuideLight":
+                    app.preferences.mode = .guide
+                    app.editDraft("Open Safari")
+                case "TypeLight": app.prepare(.type)
+                case "AccessLight": app.editDraft("Point to Save")
+                case "PlannerLight": app.editDraft("Search for terms and conditions")
+                case "FailedLight": app.lastRequest = "Explain this paragraph"
+                case "Hosted":
+                    app.preferences.planner = Route(.openAI)
+                    app.editDraft("Move down a bit")
+                case "Offer", "OfferLight", "OfferSetupLight", "NextLight", "Accepted":
+                    app.editDraft("Move down a bit")
+                default: break
+                }
+                await app.previewTask?.value
+                if name == "Accepted", let edit = app.offeredEdit { app.applyEdit(edit) }
                 if name == "LiveConsent" {
                     app.preferences.liveEngine = .local
                     app.confirmingLive = true
