@@ -130,7 +130,6 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     private func refreshMonitor() {
-        guard !previewing else { return }
         let active = phase.active || listening || live != nil || phase == .paused
         guard monitoring != active else { return }
         monitoring = active
