@@ -200,19 +200,30 @@ public enum Command: Equatable, Sendable {
         let words = name.lowercased().split(whereSeparator: { $0.isWhitespace })
         guard let first = words.first, let last = words.last,
             !name.contains(where: { ".,:/\\;?!\"“”".contains($0) }),
-            !["a", "an", "that", "this", "these", "those", "it", "them", "another"].contains(first),
+            ![
+                "a", "an", "that", "this", "these", "those", "it", "them", "another",
+                "no", "none", "nothing", "neither", "all", "both", "every", "any",
+            ].contains(first),
             !["again", "tomorrow", "later", "tonight", "instead"].contains(last),
             !words.contains(where: {
-                ["and", "or", "if", "then", "when", "unless", "after", "before", "until", "once"].contains($0)
+                [
+                    "and", "or", "if", "then", "when", "unless", "after", "before", "until", "once",
+                    "not", "never", "except", "but", "without", "instead", "don't", "don’t",
+                ].contains($0)
             })
         else { return nil }
         let phrase = words.joined(separator: " ")
         if phrase.hasPrefix("one of ") || phrase.contains(" in ") || phrase.contains(" at ") { return nil }
-        if ["my", "the", "your", "new", "last", "previous", "current", "selected"].contains(first),
+        // A selection, a set of files or a relative reference is not an app title.
+        let object = last.hasSuffix("s") ? last.dropLast() : last
+        if [
+            "my", "the", "your", "new", "last", "previous", "current", "selected", "recent",
+            "highlighted", "remaining", "other", "next",
+        ].contains(first),
             [
                 "one", "app", "application", "link", "file", "folder", "document", "tab", "window",
-                "page", "browser", "website", "item",
-            ].contains(last),
+                "page", "browser", "website", "item", "selection", "attachment", "bookmark",
+            ].contains(object),
             phrase != "the safari browser", phrase != "the safari app"
         {
             return nil
