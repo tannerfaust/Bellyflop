@@ -12,7 +12,14 @@ public struct Settings: Sendable {
     public var rules = ""
     public var maxSteps = 12
     public var maxCalls = 40
+    // Practice has one synthetic task and grants both roles together.
+    // Ordinary requests grant each role separately, even on the same host.
+    public enum ClassifierSharing: Sendable {
+        case withPlanner, local
+        case remote(String)
+    }
     public var destination: String?
+    public var classifierSharing = ClassifierSharing.withPlanner
     public init() {}
 }
 
@@ -102,6 +109,7 @@ public enum Policy {
     public var canResume: Bool { phase == .paused && !inputStarted && !lastGoal.isEmpty }
     private var pendingHistoryGoal: String?
     private var allowedDestination: String?
+    private var allowedClassifier: String?
     private var halfwayAcknowledged = false
     private let computer: any Computer
     private let model: any Reasoner
@@ -160,6 +168,7 @@ public enum Policy {
         lastGoal = ""
         computer.clear()
         allowedDestination = nil
+        allowedClassifier = nil
         calls = 0
         tokens = 0
         halfwayAcknowledged = false
@@ -312,24 +321,42 @@ public enum Policy {
         guard accepted else { throw CancellationError() }
     }
 
-    private func authorize(_ settings: Settings, liveReview: Bool = false) async throws {
+    private enum Purpose { case planning, check, liveCheck }
+
+    private func authorize(_ settings: Settings, for purpose: Purpose = .planning) async throws {
         try Task.checkCancellation()
         guard calls < settings.maxCalls else {
             throw FlightError.message("Session request limit reached. Start a new session to continue.")
         }
-        if let destination = settings.destination, liveReview {
-            try await requestApproval(
-                Approval(
-                    "Check this step with \(destination)?",
-                    "Share this request’s transcript, app name, classifier rules and proposed step with the classifier. No screen or audio is sent to it.",
-                    button: "Share once", kind: .sharing))
-        } else if let destination = settings.destination, allowedDestination != destination {
-            try await requestApproval(
-                Approval(
-                    "Share with \(destination)?",
-                    "This session can send requests, preferences, recent turns, proposed actions and selected screen context to these servers. Check every visible window for private content. Audio stays on this Mac.",
-                    button: "Allow session", kind: .sharing))
-            allowedDestination = destination
+        switch (purpose, settings.classifierSharing) {
+        case (.liveCheck, _):
+            if let destination = settings.destination {
+                try await requestApproval(
+                    Approval(
+                        "Check this step with \(destination)?",
+                        "Share this request’s transcript, app name, classifier rules and proposed step with the classifier. No screen or audio is sent to it.",
+                        button: "Share once", kind: .sharing))
+            }
+        case (.check, .local):
+            break
+        case (.check, .remote(let host)):
+            if allowedClassifier != host {
+                try await requestApproval(
+                    Approval(
+                        "Check actions with \(host)?",
+                        "The classifier receives your request, app name, rules and proposed action, including text to type. It receives no screen images or audio.",
+                        button: "Allow session", kind: .sharing))
+                allowedClassifier = host
+            }
+        case (.planning, _), (.check, .withPlanner):
+            if let destination = settings.destination, allowedDestination != destination {
+                try await requestApproval(
+                    Approval(
+                        "Share with \(destination)?",
+                        "The planner can receive requests, preferences, recent turns and selected screen context. Check visible windows for private content. Audio stays on this Mac.",
+                        button: "Allow session", kind: .sharing))
+                allowedDestination = destination
+            }
         }
         if calls >= settings.maxCalls / 2 + settings.maxCalls % 2 && !halfwayAcknowledged {
             try await requestApproval(
@@ -344,7 +371,8 @@ public enum Policy {
     private func predict(_ request: Request, settings: Settings, liveReview: Bool = false) async throws
         -> String
     {
-        try await authorize(settings, liveReview: liveReview)
+        let purpose: Purpose = liveReview ? .liveCheck : request.review ? .check : .planning
+        try await authorize(settings, for: purpose)
         calls += 1
         phase = .running(request.review ? "Checking the next step…" : "Thinking…")
         try Task.checkCancellation()

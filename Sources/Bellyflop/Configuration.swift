@@ -192,7 +192,8 @@ struct Preferences: Codable, Equatable {
         s.preferences = instructions
         s.maxSteps = maxSteps
         s.maxCalls = maxCalls
-        if !destinations.isEmpty { s.destination = Array(Set(destinations)).sorted().joined(separator: " + ") }
+        s.destination = planner.remote ? planner.host : nil
+        s.classifierSharing = useClassifier && classifier.remote ? .remote(classifier.host) : .local
         return s
     }
 }

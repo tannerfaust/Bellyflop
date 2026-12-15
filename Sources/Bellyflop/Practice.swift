@@ -55,6 +55,9 @@ import SwiftUI
             }
         }
         var settings = config.settings
+        let recipients = Set(config.destinations)
+        settings.destination = recipients.isEmpty ? nil : recipients.sorted().joined(separator: " + ")
+        settings.classifierSharing = .withPlanner
         settings.mode = .review
         settings.sight = vision ? .vision : .text
         settings.preferences = ""
