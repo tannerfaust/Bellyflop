@@ -43,14 +43,12 @@ import struct Flight.VoiceTarget
     @ObservationIgnored private var proposalCount = 0
     @ObservationIgnored private var sentJPEG: Data?
     @ObservationIgnored private var proposalWait: Task<Void, Never>?
-    @ObservationIgnored private var waitingID: String?
-    @ObservationIgnored private var historyInput = ""
+    @ObservationIgnored private var request = LiveRequest()
     @ObservationIgnored private var newReply = true
     @ObservationIgnored private var voiceCooldown: ContinuousClock.Instant?
     @ObservationIgnored private var lastPacket: ContinuousClock.Instant?
     @ObservationIgnored private var lastFrame: ContinuousClock.Instant?
     @ObservationIgnored private var began: ContinuousClock.Instant?
-    @ObservationIgnored private var turnHasInput = false
 
     enum Packet: Sendable {
         case audio(Data)
@@ -202,10 +200,10 @@ import struct Flight.VoiceTarget
             heard = text
         } else {
             withdraw("User redirected the session.")
+            guard !stopped else { return }
             reply = ""
             heard = text
-            historyInput = text
-            turnHasInput = true
+            request.enqueue(text)
             working = true
             send(.text(text))
         }
@@ -330,7 +328,9 @@ import struct Flight.VoiceTarget
                 case .frame(let data):
                     try await connection.sendJPEG(data)
                     if !stopped { sentJPEG = data }
-                case .text(let value): try await connection.sendText(value)
+                case .text(let value):
+                    try await connection.sendText(value)
+                    if !stopped { request.sent() }
                 case .result(let id, let result): try await connection.respond(id: id, result: result)
                 }
             }
@@ -357,21 +357,27 @@ import struct Flight.VoiceTarget
         switch event {
         case .audio(let data):
             if playReplies { try speaker.play(data) }
+        case .closingTranscript(let fragment):
+            // Do not let an async waiter pick this up before the boundary event.
+            withdraw("The spoken request changed. Check the new instruction.")
+            guard !stopped else { return }
+            heard = request.caption(adding: fragment)
+            if Self.stopPhrase(heard) { end("") }
         case .inputTranscript(let fragment):
-            if !turnHasInput {
-                historyInput = ""
-                reply = ""
-            }
-            turnHasInput = true
-            historyInput = String((historyInput + fragment).suffix(2000))
-            heard = historyInput
+            if pending != nil { withdraw("The spoken request changed. Check the new instruction.") }
+            guard !stopped else { return }
+            if request.evidence == .awaitingTranscript { reply = "" }
+            heard = request.appendSpeech(fragment)
             if Self.stopPhrase(heard) { end("") }
         case .outputTranscript(let fragment):
             reply = String(((newReply ? "" : reply) + fragment).suffix(4000))
             newReply = false
             working = false
         case .turnComplete:
-            turnHasInput = false
+            if let id = request.finishTurn() {
+                cancelWait()
+                send(.result(id, "The turn ended before review. Ask for clarification."))
+            }
             newReply = true
             working = false
         case .interrupted:
@@ -379,38 +385,38 @@ import struct Flight.VoiceTarget
             cancelWait()
             pending = nil
             reply = ""
-            turnHasInput = false
+            _ = request.finishTurn()
             newReply = true
             working = false
             onInterrupt()
         case .cancelled(let ids):
-            if let waitingID, ids.contains(waitingID) { cancelWait() }
+            if let id = request.waitingID, ids.contains(id) { cancelWait() }
             if let pending, ids.contains(pending) {
                 self.pending = nil
                 onInterrupt()
             }
         case .proposal(let id, let raw):
-            guard let jpeg = sentJPEG, pending == nil, waitingID == nil, let action = try? Planner.decode(raw)
+            guard let jpeg = sentJPEG, pending == nil, let action = try? Planner.decode(raw),
+                request.beginWait(id)
             else {
                 send(.result(id, "Cannot perform this step. Ask the user to repeat the request."))
                 return
             }
             // Transcription and tool events can arrive out of order. Freeze
             // the last successfully sent image, never a newer queued one.
-            waitingID = id
             proposalWait = Task { [weak self] in
                 for _ in 0..<15 {
-                    if self?.turnHasInput == true { break }
+                    if self?.request.evidence != .awaitingTranscript { break }
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                 }
-                guard let self, !stopped, waitingID == id, !Task.isCancelled else { return }
-                waitingID = nil
+                guard let self, !stopped, request.waitingID == id, !Task.isCancelled else { return }
+                request.clearWait()
                 proposalWait = nil
-                guard turnHasInput, !historyInput.isEmpty else {
-                    send(.result(id, "Missing user request. Ask for clarification."))
+                guard case .goal(let goal) = request.evidence else {
+                    send(.result(id, "Missing or ambiguous user request. Ask for clarification."))
                     return
                 }
-                propose(action, id: id, heard: historyInput, jpeg: jpeg)
+                propose(action, id: id, heard: goal, jpeg: jpeg)
             }
         }
     }
@@ -437,11 +443,11 @@ import struct Flight.VoiceTarget
     private func cancelWait() {
         proposalWait?.cancel()
         proposalWait = nil
-        waitingID = nil
+        request.clearWait()
     }
 
     private func withdraw(_ reason: String) {
-        if let waitingID {
+        if let waitingID = request.waitingID {
             cancelWait()
             send(.result(waitingID, reason))
         }
@@ -476,7 +482,7 @@ import struct Flight.VoiceTarget
         current = nil
         sentJPEG = nil
         pending = nil
-        historyInput = ""
+        request = LiveRequest()
         listening = false
         onEnd(reason)
     }

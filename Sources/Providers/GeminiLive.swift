@@ -14,6 +14,8 @@ public actor GeminiLive {
         case audio(Data)
         /// Transcript fragments, including any whitespace. Input can arrive out of turn order.
         case inputTranscript(String)
+        /// Caption in a frame that also closes or interrupts the turn. Never release a waiting tool.
+        case closingTranscript(String)
         case outputTranscript(String)
         /// Flush audio playback and discard the pending proposal.
         case interrupted

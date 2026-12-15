@@ -11,6 +11,18 @@ struct GeminiLiveTests {
     private static let proposal =
         #"{"toolCall":{"functionCalls":[{"id":"one","name":"propose_step","args":{"actionJSON":"{\"type\":\"scroll\"}"}}]}}"#
 
+    @Test func closingSpeechCannotReleaseAPendingProposal() throws {
+        let boundary = try LiveFrame.decode(
+            .string(
+                #"{"serverContent":{"inputTranscription":{"text":"A"},"turnComplete":true}}"#))
+        let interrupted = try LiveFrame.decode(
+            .string(
+                #"{"serverContent":{"inputTranscription":{"text":"B"},"interrupted":true,"turnComplete":true}}"#
+            ))
+        #expect(try boundary.events() == [.closingTranscript("A"), .turnComplete])
+        #expect(try interrupted.events() == [.closingTranscript("B"), .interrupted, .turnComplete])
+    }
+
     private func object(_ string: String) throws -> [String: Any] {
         try #require(JSONSerialization.jsonObject(with: Data(string.utf8)) as? [String: Any])
     }

@@ -139,7 +139,10 @@ struct LiveFrame: Decodable {
         }
         guard let content = serverContent else { return [] }  // Usage or voice activity metadata.
         var events: [GeminiLive.Event] = []
-        if let text = content.inputTranscription?.text, !text.isEmpty { events.append(.inputTranscript(text)) }
+        if let text = content.inputTranscription?.text, !text.isEmpty {
+            let closing = content.interrupted == true || content.turnComplete == true
+            events.append(closing ? .closingTranscript(text) : .inputTranscript(text))
+        }
         if let text = content.outputTranscription?.text, !text.isEmpty {
             events.append(.outputTranscript(text))
         }
