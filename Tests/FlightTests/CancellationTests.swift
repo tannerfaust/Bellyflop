@@ -103,7 +103,9 @@ struct CancellationTests {
     }
 
     @Test func cancelledRemoteConsentDoesNotAuthorizeLaterRequests() async throws {
-        let f = FlightFixture()
+        let f = FlightFixture([#"{"action":"answer","text":"OK"}"#])
+        try #require(try await f.next("2 + 3") == .done("5"))
+        let earlier = f.runner.history
         f.settings.destination = "example.invalid"
         let consent = try await f.approval("Describe this")
         f.runner.stop()
@@ -112,7 +114,27 @@ struct CancellationTests {
         let fresh = try await f.approval("Another question")
         #expect(fresh.title == consent.title && fresh.id != consent.id)
         #expect(f.model.requests.isEmpty && f.runner.calls == 0)
-        f.runner.stop()
+        #expect(f.runner.history == earlier)
+        f.runner.approve(fresh)
+        try #require(try await f.next() == .done("OK"))
+        let prompt = try #require(f.model.requests.first?.prompt)
+        #expect(prompt.contains("2 + 3") && !prompt.contains("Describe this"))
+        #expect(f.runner.history == earlier + ["You: Another question", "Bellyflop: OK"])
+    }
+
+    @Test func replacingAnUnsharedGoalKeepsFullHistoryIntact() async throws {
+        let f = FlightFixture()
+        for n in 1...16 { _ = try await f.next("2 + \(n)") }
+        let earlier = f.runner.history
+        try #require(earlier.count == 32)
+        f.settings.destination = "example.invalid"
+        let old = try await f.approval("Describe this")
+        let replacement = try await f.approval("What is highlighted?")
+        f.runner.approve(old)
+        #expect(f.runner.phase == .approval(replacement))
+        f.runner.pause(forSpeech: true)
+        #expect(try await f.next() == .paused)
+        #expect(f.runner.history == earlier && f.model.requests.isEmpty)
     }
 }
 

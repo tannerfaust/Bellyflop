@@ -100,6 +100,7 @@ public enum Policy {
     public private(set) var lastGoal = ""
     public private(set) var inputStarted = false
     public var canResume: Bool { phase == .paused && !inputStarted && !lastGoal.isEmpty }
+    private var pendingHistoryGoal: String?
     private var allowedDestination: String?
     private var halfwayAcknowledged = false
     private let computer: any Computer
@@ -114,6 +115,7 @@ public enum Policy {
     }
     private func cancel() {
         generation &+= 1
+        pendingHistoryGoal = nil
         resultKind = .reply
         computer.endObservation()
         task?.cancel()
@@ -212,6 +214,7 @@ public enum Policy {
                 phase = .done(result)
             } catch {
                 guard current == generation else { return }
+                pendingHistoryGoal = nil
                 phase = .failed(error.localizedDescription)
             }
             if current == generation { task = nil }
@@ -290,6 +293,12 @@ public enum Policy {
     }
 
     private func remember(_ line: String) {
+        // Commit the goal with the first completed step or reply. A cancelled
+        // sharing prompt must neither enter future requests nor evict an older turn.
+        if let pendingHistoryGoal {
+            history.append(String("You: \(pendingHistoryGoal)".prefix(2000)))
+            self.pendingHistoryGoal = nil
+        }
         history.append(String(line.prefix(2000)))
         if history.count > 32 { history.removeFirst(history.count - 32) }
     }
@@ -368,7 +377,7 @@ public enum Policy {
         let prior = history
         switch command {
         case .act(.type), .find: break  // Keep typed content and searches out of future prompts.
-        default: remember("You: \(goal)")
+        default: pendingHistoryGoal = goal
         }
         switch command {
         case .stop: throw CancellationError()
@@ -383,6 +392,10 @@ public enum Policy {
                 throw FlightError.message("Find needs two steps. Increase the step limit in Controls.")
             }
             try Action.type(query).validate()
+            if settings.mode != .guide, settings.classifier, settings.maxCalls < calls + 2 {
+                throw FlightError.message(
+                    "Find needs two classifier requests. Start a new session to continue.")
+            }
             let origin = try await directScene()
             try await perform(.key("cmd+f"), goal, origin, settings, direct: true)
             phase = .running("Looking for the Find field…")

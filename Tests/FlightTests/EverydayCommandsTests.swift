@@ -13,6 +13,20 @@ import Testing
         #expect(f.mac.actions.isEmpty && f.model.requests.isEmpty)
     }
 
+    @Test(arguments: [Mode.review, Mode.assist])
+    func insufficientClassifierBudgetStopsBeforeOpeningFind(_ mode: Mode) async throws {
+        let f = FlightFixture([#"{"action":"answer","text":"OK"}"#, #"{"verdict":"allow"}"#])
+        defer { f.runner.stop() }
+        f.settings.mode = mode
+        f.settings.maxCalls = 2
+        f.settings.classifier = true
+        try #require(try await f.next("First question") == .done("OK"))
+        let failure = try await f.failure("Search for Coral")
+        #expect(failure.contains("two classifier requests"))
+        #expect(f.runner.calls == 1 && f.model.requests.map(\.review) == [false])
+        #expect(f.mac.actions.isEmpty && f.yielded == 0)
+    }
+
     @Test func searchRequiresASeparateReviewOfEachStep() async throws {
         let f = FlightFixture()
         let find = try await f.approval("Search this page for Coral")
