@@ -55,7 +55,16 @@ For screen commands, grant Screen Recording and separately choose **Text** or **
 
 Live shares the whole display under your pointer, even with regular screen context Off. It lasts up to 30 minutes locally or 9 minutes on Google. **Review** and **Assist** both ask for approval before each control step. A remote classifier can receive text with separate consent. Check the target and action carefully. Say or type a new instruction to redirect the session.
 
-For commentary during silence, choose **Guide** and turn on **Live → Notice changes**. This option uses additional inference and may use paid tokens on Google. The local model compares two images at most once every four seconds. Brief changes can be missed. **Speak replies aloud** is optional. Microphone input is suppressed during playback to reduce echoes.
+For commentary during silence, choose **Guide** and turn on **Live → Notice changes**. This option uses additional inference and may use paid tokens on Google. The local model compares two images at most once every four seconds. Brief changes can be missed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/LivePlayback.png">
+  <img src="images/LivePlaybackLight.png" width="508" alt="The Live bar during a spoken reply. Voice is paused, screen sharing continues, and the text field and Stop button remain available.">
+</picture>
+
+With **Speak replies aloud** enabled, **Voice paused · Screen on** appears during spoken replies and briefly afterward. The microphone stays open, but Bellyflop ignores speech to reduce echoes. Type a correction or press **Stop**. After you unmute with **⌘D**, wait for **Listening** before speaking.
+
+**Step interrupted · Screen still on** means the current step paused. **Dismiss** clears that step and leaves Live running. To end Live, click **Stop**, press **Esc twice**, or type `Stop` and press Return. Typed Stop also works at the sharing prompt and during startup.
 
 ## Take over
 

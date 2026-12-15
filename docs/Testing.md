@@ -33,6 +33,14 @@ For local Live tests, install the model on Apple silicon via **Live → Install*
 
 For additional installer coverage, set `BELLYFLOP_RUNTIME_FIXTURE` to a local copy of the pinned [llama.cpp macOS arm64 archive](https://github.com/ggml-org/llama.cpp/releases/download/b13327/llama-b13327-bin-macos-arm64.tar.gz) when running `swift test`. The test verifies the archive, extracts it in a temporary directory and checks the runtime manifest.
 
+## Live reliability checks · 15 December 2026
+
+[LiveProofTests](../Tests/BellyflopTests/LiveProofTests.swift) ran offline with Gemma 4 E2B on Apple silicon. The test uses synthesized English speech and generated JPEGs. No microphone, display capture or paid API was involved.
+
+- **Question and current image.** Starting from gray 52, identical audio in each pair asked for the latest number, color or word. One blue 27 image appeared under two different questions. All six answers matched (64, OX, blue, UP, red, 27) with empty history. This small check borrows the [paired image idea from VQA v2](https://arxiv.org/abs/1612.00837). It does not measure general accuracy.
+- **Speech in progress.** The original replay started a preview after the supplied speech ended. With [the scheduling fix](../Sources/Bellyflop/LocalStream.swift), one rerun produced two callbacks during speech, one with no answer and one naming 83. The final answer was 83. The test checks early delivery separately from final content.
+- **Interruptions.** Synthetic tests exercise [late predictions](../Tests/BellyflopTests/LiveCorrectionTests.swift), [Google turn boundaries](../Tests/BellyflopTests/LiveRequestTests.swift) and [microphone readiness](../Tests/BellyflopTests/LiveStatusTests.swift). The last installed-app edit attempt lost focus before a verified approval. The [desktop batch](../Tests/BellyflopTests/FieldBatchTests.swift) now stops after an interruption. A fresh physical run remains outstanding.
+
 ## 0.2.0 · Live
 
 The 15 December 2026 run used an M2 Pro Mac with 16 GB, macOS 27.0.1, Xcode 27.2 and Swift 6.4.2. Results are observations on this hardware. Speech came from synthesized English prompts. Accuracy and timing vary with the model, room, display and device.

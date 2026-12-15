@@ -34,7 +34,7 @@ From another app, press **⌃⌥Space**, then **⇧⌘D**. Read the sharing prom
 
 ## Start in a minute
 
-1. Get the [Mac build](https://github.com/tannerfaust/Bellyflop/releases/tag/v0.2.0) or build locally. Choose `arm64` for Apple silicon or `x86_64` for Intel. The preview ZIP is ad hoc signed and has no Apple notarization. If macOS blocks it, use the source build below.
+1. [Build from source](#build-on-your-mac) for Live. For a packaged version, check [Mac releases](https://github.com/tannerfaust/Bellyflop/releases) for supported features. Choose `arm64` for Apple silicon or `x86_64` for Intel. Preview ZIPs are ad hoc signed and lack Apple notarization.
 2. Launch Bellyflop and choose **Open command bar**. Type `Open Calculator`, `What is 17 times 19?` or `Note Take a break`. Use `Clear drawings` to remove the note.
 3. Open **Models**. Install the suggested Qwen3.5 2B model, select a model on an existing server or save an API key to Keychain. **Test model** checks a sample reply.
 4. Visit **Practice**. The model chooses a swatch and applies it in a simulated window. Try with and without an image. Your screen and microphone stay off.

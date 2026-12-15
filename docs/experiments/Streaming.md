@@ -22,6 +22,10 @@ Run `python3 -IBS streaming_replay.py` beside [the fixture](streaming_replay.py)
 
 The queued redirect is a baseline case. [The new Swift checks](../../Tests/BellyflopTests/LiveRequestTests.swift) reject calls during a pending text send, expire a waiting call at a turn boundary and separate typed goals from late speech. Sending text does not prove that a subsequent provider call belongs to it. Check the proposed step and target before approval.
 
+## Changes since the baseline
+
+[LocalStream](../../Sources/Bellyflop/LocalStream.swift) skips queued previews once speech goes quiet. A final cancels the pending preview without starting another turn. [Correction tests](../../Tests/BellyflopTests/LiveCorrectionTests.swift) hold a prediction open, change the screen or goal and release the old result. [Freshness tests](../../Tests/BellyflopTests/LiveFreshnessTests.swift) check the same race for silent commentary. The local client can cancel a request before the [server notices the disconnect](https://github.com/ggml-org/llama.cpp/blob/b13327/tools/server/server-queue.cpp#L521-L531). Measure answer latency separately from client cancellation.
+
 ## Proposed experiment
 
 1. **Interrupt locally.** Enable [AVAudioEngine voice processing](https://developer.apple.com/videos/play/wwdc2019/510/) before starting shared input and playback, including [synthesized buffers](https://developer.apple.com/documentation/avfaudio/avspeechsynthesizer/write%28_%3Atobuffercallback%3A%29). Compare [WebRTC APM](https://webrtc.googlesource.com/src/+/refs/heads/main/api/audio/audio_processing.h) ([BSD](https://webrtc.googlesource.com/src/+/refs/heads/main/LICENSE)) with paired 10 ms render and capture blocks. Before packetization, feed echo-cancelled audio to [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) in [512 samples at 16 kHz](https://github.com/snakers4/silero-vad/blob/v6.2/src/silero_vad/utils_vad.py#L55). Test cancelling playback after three consecutive positives (96 ms). Keep pre-roll. At silence run [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn) (BSD-2-Clause) on the last eight seconds, left-padded. Discard the verdict if speech resumes.
