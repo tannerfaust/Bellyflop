@@ -195,8 +195,10 @@ struct InteractionTests {
         let retry = try #require(f.model.requests.last)
         #expect(retry.prompt.contains(f.mac.labels) && !retry.prompt.contains("[120,320] Save"))
         #expect(f.mac.performedOn.map(\.text) == [f.mac.labels])
-        _ = try await f.failure("Click Save")
+        #expect(f.mac.captures.count == 2)
+        #expect(try await f.failure("Click Save").contains("Guide"))
         #expect(f.mac.actions == [.mark(Mark(.pointer, at: Point(500, 800), text: "Save"))])
-        #expect(f.mac.captures.count == 3 && f.yielded == 0 && f.runner.calls == 2)
+        #expect(f.mac.captures.count == 2)
+        #expect(f.yielded == 0 && f.runner.calls == 2)
     }
 }
