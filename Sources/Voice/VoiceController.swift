@@ -51,9 +51,14 @@ public final class VoiceController {
     }
 
     /// Whisper submits each complete utterance after a pause. Only microphone access is needed.
-    public func startWhisper(executable: URL, model: URL, language: String = "auto", previews: Bool = true) {
+    /// Supply the host's Stop predicate to let a new utterance interrupt a pending command.
+    public func startWhisper(
+        executable: URL, model: URL, language: String = "auto", previews: Bool = true,
+        isStopPhrase: (@Sendable (String) -> Bool)? = nil
+    ) {
         let cli = WhisperCLI(executable: executable, model: model, language: language)
-        begin(source: Microphone(whisper: cli, previews: previews), locale: .current) { _ in
+        let source = Microphone(whisper: cli, previews: previews, isStopPhrase: isStopPhrase)
+        begin(source: source, locale: .current) { _ in
             try cli.validate()
             try await VoiceAccess.microphone()
         }

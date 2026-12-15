@@ -20,9 +20,13 @@ final class Microphone: VoiceSource, @unchecked Sendable {
     private var segmenter = WhisperSegmenter()
     private var transcription: Task<Void, Never>?
 
+    private let delivery: WhisperDelivery
     private let previews: Bool
 
-    init(whisper: WhisperCLI? = nil, previews: Bool = true) {
+    init(
+        whisper: WhisperCLI? = nil, previews: Bool = true, isStopPhrase: (@Sendable (String) -> Bool)? = nil
+    ) {
+        delivery = WhisperDelivery(queue: input.queue, isStopPhrase: isStopPhrase)
         self.whisper = whisper
         self.previews = previews
     }
@@ -47,10 +51,8 @@ final class Microphone: VoiceSource, @unchecked Sendable {
             guard let sink else { return }
             // Invalidate callbacks before cancelling recognition. Capture
             // continues on this queue and the next buffer starts a fresh turn.
-            turnID = UUID()
+            invalidateTurn()
             if whisper != nil {
-                transcription?.cancel()
-                transcription = nil
                 segmenter = WhisperSegmenter()
             } else {
                 pending.removeAll()
@@ -78,11 +80,17 @@ final class Microphone: VoiceSource, @unchecked Sendable {
         sink?.yield(.listening(true))
     }
 
+    private func invalidateTurn() {
+        turnID = UUID()
+        delivery.cancel()
+        transcription?.cancel()
+        transcription = nil
+    }
+
     private func transcribe(_ wav: Data, with cli: WhisperCLI, final: Bool) {
         // A completed utterance supersedes any preview, even one whose
         // result has already been enqueued on the capture queue.
-        transcription?.cancel()
-        turnID = UUID()
+        invalidateTurn()
         let id = turnID
         transcription = Task { [weak self] in
             let event: VoiceEvent?
@@ -102,7 +110,9 @@ final class Microphone: VoiceSource, @unchecked Sendable {
             self?.queue.async { [weak self] in
                 guard let self, turnID == id else { return }
                 transcription = nil
-                if let event { sink?.yield(event) }
+                if let event, let sink {
+                    delivery.send(event, possibleOnset: segmenter.possibleOnset, to: sink)
+                }
             }
         }
     }
@@ -111,14 +121,13 @@ final class Microphone: VoiceSource, @unchecked Sendable {
         for event in try segmenter.append(pcm.samples(buffer)) {
             switch event {
             case .speechBegan:
-                turnID = UUID()
-                transcription?.cancel()
-                transcription = nil
+                invalidateTurn()
                 sink?.yield(.speechBegan)
             case .clip(let clip):
                 transcribe(clip, with: cli, final: true)
             }
         }
+        if !segmenter.possibleOnset { delivery.release() }
         if previews, transcription == nil, let clip = segmenter.preview() {
             transcribe(clip, with: cli, final: false)
         }
@@ -216,10 +225,8 @@ final class Microphone: VoiceSource, @unchecked Sendable {
 
     private func close(_ error: String? = nil) {
         dispatchPrecondition(condition: .onQueue(queue))
-        turnID = UUID()
+        invalidateTurn()
         pcm = MicrophonePCM()
-        transcription?.cancel()
-        transcription = nil
         segmenter = WhisperSegmenter()
         if turn.finishingSince == nil { request?.endAudio() }
         recognition?.cancel()

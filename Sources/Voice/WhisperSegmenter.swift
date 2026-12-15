@@ -18,6 +18,9 @@ struct WhisperSegmenter {
     private var previewLength = 0
     private(set) var level = 0.0
 
+    /// The next turn has evidence of speech but has not yet reached six voiced frames in eight.
+    var possibleOnset: Bool { !speaking && recentVoice != 0 }
+
     mutating func append(_ input: some Sequence<Int16>) throws -> [Event] {
         var events: [Event] = []
         for sample in input {

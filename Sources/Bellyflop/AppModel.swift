@@ -386,7 +386,9 @@ enum Page: String, CaseIterable, Identifiable {
                 voiceIssue = Self.missingWhisper
                 return
             }
-            voice.startWhisper(executable: executable, model: model, previews: preferences.whisperPreviews)
+            voice.startWhisper(
+                executable: executable, model: model, previews: preferences.whisperPreviews,
+                isStopPhrase: Command.isStopPhrase)
         }
     }
     private func discardSpeech() {
