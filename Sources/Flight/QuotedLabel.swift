@@ -37,13 +37,15 @@ extension Command {
             if tail == "is" { tail = "" } else if tail.hasSuffix(" is") { tail.removeLast(3) }
         }
         let roles = ["button", "tab", "menu", "menu item", "field", "link", "control"]
-        if head.isEmpty || head == "the" {
+        if head.isEmpty || head == "the" || head == "a" {
             guard roles.contains(tail) || (tail.isEmpty && verb != "show me ") else { return nil }
         } else {
-            let cue = head.hasPrefix("the ") ? String(head.dropFirst(4)) : head
+            let article = head.hasPrefix("the ") ? 4 : (head.hasPrefix("a ") ? 2 : 0)
+            let cue = head.dropFirst(article)
+            let words = ["labeled", "labelled", "called", "named", "that says", "reading", "marked"]
             guard tail.isEmpty,
-                roles.contains(where: {
-                    cue == $0 + " labeled" || cue == $0 + " labelled" || cue == $0 + " called"
+                roles.contains(where: { role in
+                    words.contains { cue == role + " " + $0 }
                 })
             else { return nil }
         }

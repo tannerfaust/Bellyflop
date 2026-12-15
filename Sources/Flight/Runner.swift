@@ -687,6 +687,9 @@ public enum Policy {
         let deadline = ContinuousClock.now + .seconds(30)
         var scope = WatchScope()
         let literal = watch ? nil : Command.quotedTitle(query)
+        if !watch, literal == nil, query.contains(where: { Command.titleQuotes[$0] != nil }) {
+            throw FlightError.message("Quote just one complete label, such as “Save As”.")
+        }
         let title = literal ?? query
         repeat {
             let frame = try await scene(.text)
