@@ -1,0 +1,236 @@
+import AppKit
+import Flight
+
+/// One desktop per runner. The shell owns task lifetime and local key handling.
+/// Nothing is captured or monitored until a task starts.
+@MainActor
+public final class MacDesktop: Computer {
+    public var onTakeover: (() -> Void)?
+    public var onEscape: (() -> Void)?
+
+    private let feed = ScreenFeed()
+    private let overlay = Overlay()
+    private var eventMonitor: Any?
+    private var observed: (screen: DisplaySpace, focus: Focus, pointer: CGPoint)?
+    private var active = false
+    private var generation = 0
+
+    public init() {}
+
+    public func monitor(_ enabled: Bool) {
+        if !enabled {
+            active = false
+            generation &+= 1
+            observed = nil
+            feed.stop()
+            overlay.hideCursor()
+            if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
+            eventMonitor = nil
+            return
+        }
+        guard !active else { return }
+        active = true
+        let mask: NSEvent.EventTypeMask = [
+            .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+            .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown,
+        ]
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            guard let self, self.active, !Input.isOurs(event.cgEvent) else { return }
+            if event.type == .keyDown && event.keyCode == 53 {
+                if !event.isARepeat { self.onEscape?() }
+            } else {
+                self.onTakeover?()
+            }
+        }
+    }
+
+    /// The review cursor is visual only. Moving the real pointer requires perform().
+    public func preview(_ point: Point?, displayID: UInt32) {
+        guard let point, let display = try? DisplaySpace.resolve(displayID),
+            let p = try? display.position(point)
+        else {
+            overlay.hideCursor()
+            return
+        }
+        overlay.showCursor(at: p, on: display, preview: true)
+    }
+
+    public func clear() { overlay.clear() }
+
+    public func observe(image: Bool, ocr: Bool) async throws -> Observation {
+        try Task.checkCancellation()
+        guard active else { throw DesktopError.inactive }
+        let token = generation
+        let display = try DisplaySpace.underPointer()
+        let focus = try Focus()
+        let pid = focus.app.processIdentifier
+        let name = focus.app.localizedName ?? "Unknown app"
+        var pointer = CGEvent(source: nil)?.location ?? .zero
+        let windowPoint = display.windowPoint(pointer)
+        if !display.quartz.contains(pointer)
+            || (NSApp?.windows ?? []).contains(where: {
+                $0.isVisible && !$0.ignoresMouseEvents && $0.frame.contains(windowPoint)
+            })
+        {
+            pointer = CGPoint(x: display.quartz.midX, y: display.quartz.midY)
+        }
+        observed = (display, focus, pointer)
+        var frame = Frame()
+        if image || ocr {
+            guard pid != getpid(), !AppTarget.protected(name: name, bundleID: focus.app.bundleIdentifier) else {
+                feed.stop()
+                throw DesktopError.protectedApp
+            }
+            guard !focus.secure else {
+                feed.stop()
+                return Observation(app: name, pid: pid, displayID: display.id, secure: true)
+            }
+            frame = try await feed.read(display, jpeg: image, ocr: ocr)
+            try Task.checkCancellation()
+            guard token == generation else { throw CancellationError() }
+            let current = try Focus()
+            guard current.app.processIdentifier == pid else {
+                feed.stop()
+                throw DesktopError.stale
+            }
+            if current.secure {
+                feed.stop()
+                return Observation(app: name, pid: pid, displayID: display.id, secure: true)
+            }
+        } else {
+            feed.stop()
+        }
+        return Observation(
+            app: name, pid: pid, displayID: display.id, jpeg: frame.jpeg, text: frame.text,
+            secure: focus.secure)
+    }
+
+    public func perform(_ action: Action, on scene: Observation, pace: Pace) async throws {
+        try Task.checkCancellation()
+        try action.validate()
+        switch action {
+        case .clear: clear()
+        case .mark(let mark): try overlay.add(mark, on: DisplaySpace.resolve(scene.displayID))
+        case .wait(let ms): try await Task.sleep(for: .milliseconds(ms))
+        case .answer, .ask: return
+        case .open(let name):
+            guard active else { throw DesktopError.inactive }
+            let url = try AppTarget.application(named: name)
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            configuration.createsNewApplicationInstance = false
+            try Task.checkCancellation()
+            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        default: try await control(action, scene, pace)
+        }
+    }
+
+    private func control(_ action: Action, _ scene: Observation, _ pace: Pace) async throws {
+        guard active, eventMonitor != nil, let observed else { throw DesktopError.inactive }
+        let token = generation
+        let display = observed.screen
+        let focus = observed.focus
+        guard scene.displayID == display.id else { throw DesktopError.stale }
+        let input = try Input()
+
+        func check() throws {
+            try Task.checkCancellation()
+            guard generation == token, active else { throw CancellationError() }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == scene.pid,
+                NSApp?.keyWindow == nil
+            else { throw DesktopError.stale }
+        }
+
+        func preflight(at position: CGPoint? = nil, typing: Bool = false, secondClick: Bool = false) throws {
+            try check()
+            guard try DisplaySpace.resolve(scene.displayID) == display else { throw DesktopError.display }
+            try focus.validate(scene, typing: typing, selectionMayChange: secondClick)
+            if let position { try Focus.validateDestination(position, on: display) }
+            try check()
+        }
+
+        func move(to point: CGPoint, virtualOnly: Bool = false) async throws {
+            let start = CGEvent(source: nil)?.location ?? point
+            for next in Input.path(from: start, to: point, pace: pace) {
+                try check()
+                overlay.showCursor(at: next, on: display)
+                if !virtualOnly { try input.mouse(.mouseMoved, at: next).post(tap: .cghidEventTap) }
+                try await Task.sleep(for: .milliseconds(14))
+            }
+        }
+
+        // Let the nonactivating panel return keyboard focus to the target app.
+        try await Task.sleep(for: .milliseconds(35))
+        try preflight()
+        switch action {
+        case .move(let p):
+            try await move(to: display.position(p))
+
+        case .click(let p, let count, let right):
+            let target = try display.position(p)
+            // Animate the agent, avoiding hover effects until after comparison.
+            try await move(to: target, virtualOnly: true)
+            try preflight()
+            try await feed.verify([p], on: display)
+            for index in 1...count {
+                if index > 1 { try await Task.sleep(for: .milliseconds(50)) }
+                // The first click can legitimately change the selection.
+                try preflight(at: target, secondClick: index > 1)
+                let down = try input.mouse(
+                    right ? .rightMouseDown : .leftMouseDown, at: target,
+                    right: right, count: index)
+                let up = try input.mouse(
+                    right ? .rightMouseUp : .leftMouseUp, at: target,
+                    right: right, count: index)
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+            }
+
+        case .drag(let a, let b):
+            let start = try display.position(a)
+            let end = try display.position(b)
+            try await move(to: start, virtualOnly: true)
+            try preflight()
+            try await feed.verify([a, b], on: display)
+            try preflight(at: start)
+            try Focus.validateDestination(end, on: display)
+            try check()
+            let release = try input.mouse(.leftMouseUp, at: start)
+            try input.mouse(.leftMouseDown, at: start).post(tap: .cghidEventTap)
+            // Release at the last reached point on cancellation or loss of focus.
+            defer { release.post(tap: .cghidEventTap) }
+            try await Task.sleep(for: .milliseconds(60))
+            for next in Input.path(from: start, to: end, pace: pace) {
+                try check()
+                overlay.showCursor(at: next, on: display)
+                try input.mouse(.leftMouseDragged, at: next).post(tap: .cghidEventTap)
+                release.location = next
+                try await Task.sleep(for: .milliseconds(16))
+            }
+
+        case .scroll(let delta, let p):
+            let target = try p.map(display.position) ?? observed.pointer
+            try await move(to: target)
+            try preflight(at: target)
+            try input.scroll(delta, at: target).post(tap: .cghidEventTap)
+
+        case .type(let string):
+            let delay: Int =
+                switch pace {
+                case .deliberate: 75
+                case .balanced: 24
+                case .fast: 5
+                }
+            for units in KeyPress.chunks(string) {
+                try preflight(typing: true)
+                for event in try input.keys(text: units) { event.post(tap: .cghidEventTap) }
+                try await Task.sleep(for: .milliseconds(delay))
+            }
+
+        case .key(let chord):
+            for event in try input.keys(KeyPress(chord)) { event.post(tap: .cghidEventTap) }
+
+        default: throw DesktopError.badEvent
+        }
+    }
+}

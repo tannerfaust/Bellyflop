@@ -1,0 +1,325 @@
+import AppKit
+import Carbon.HIToolbox
+import Flight
+import SwiftUI
+
+final class Deck: NSPanel {
+    var didDrop: () -> Void = {}
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    init() {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 508, height: 100),
+            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView], backing: .buffered,
+            defer: false)
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isMovable = true
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        title = "Bellyflop Command Bar"
+        animationBehavior = .none
+    }
+}
+
+@MainActor final class Hotkey {
+    private var current: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    var action: () -> Void = {}
+
+    init() {
+        var type = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, _, data in
+                guard let data else { return OSStatus(eventNotHandledErr) }
+                let owner = Unmanaged<Hotkey>.fromOpaque(data).takeUnretainedValue()
+                MainActor.assumeIsolated { owner.action() }
+                return noErr
+            }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+    func bind(_ choice: Shortcut) -> Bool {
+        if let current {
+            UnregisterEventHotKey(current)
+            self.current = nil
+        }
+        let code: Int
+        let modifiers: Int
+        switch choice {
+        case .controlOption:
+            code = kVK_Space
+            modifiers = controlKey | optionKey
+        case .commandShift:
+            code = kVK_Space
+            modifiers = cmdKey | shiftKey
+        case .controlShift:
+            code = kVK_Space
+            modifiers = controlKey | shiftKey
+        case .control:
+            code = kVK_Space
+            modifiers = controlKey
+        case .optionB:
+            code = kVK_ANSI_B
+            modifiers = optionKey
+        case .controlOptionB:
+            code = kVK_ANSI_B
+            modifiers = controlKey | optionKey
+        }
+        let id = EventHotKeyID(signature: 0x4246_4C50, id: 1)
+        return handler != nil
+            && RegisterEventHotKey(
+                UInt32(code), UInt32(modifiers), id, GetApplicationEventTarget(), 0, &current) == noErr
+    }
+    func remove() {
+        if let current { UnregisterEventHotKey(current) }
+        if let handler { RemoveEventHandler(handler) }
+    }
+}
+
+@MainActor final class Host: NSObject, NSApplicationDelegate {
+    let state = AppModel()
+    let panel = Deck()
+    let hotkey = Hotkey()
+    var settings: NSWindow?
+    private var item: NSStatusItem?
+    private var localEvents: Any?
+    private var lastScreen: NSScreen?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installMenus()
+        state.openSettings = { [weak self] in self?.showSettings($0) }
+        state.openPanel = { [weak self] in self?.showPanel() }
+        state.hidePanel = { [weak self] in self?.dismiss() }
+        state.bindHotkey = { [weak self] in self?.register() }
+        state.position = { [weak self] in self?.position() }
+        state.focus = { [weak self] in self?.focus() }
+        state.activityChanged = { [weak self] in self?.updateStatus() }
+        state.resize = { [weak self] height in self?.resize(height) }
+        state.runner.yieldFocus = { [weak self] in self?.releaseFocus() }
+        let view = NSHostingView(rootView: PanelView(app: state))
+        view.sizingOptions = []
+        panel.contentView = view
+        panel.didDrop = { [weak self] in self?.snap() }
+        hotkey.action = { [weak self] in self?.toggle() }
+        register()
+        localEvents = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.panel.isVisible else { return event }
+            if event.keyCode == 53 && !event.isARepeat {
+                self.state.escape()
+                return nil
+            }
+            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+                switch event.charactersIgnoringModifiers {
+                case "d":
+                    self.state.toggleVoice()
+                    return nil
+                case ",":
+                    self.showSettings(.control)
+                    return nil
+                case "w":
+                    self.dismiss()
+                    return nil
+                default: break
+                }
+            }
+            return event
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screenChange),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(sleeping),
+            name: NSWorkspace.screensDidSleepNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(sleeping),
+            name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        if CommandLine.arguments.contains("--smoke-test") {
+            smokeTest()
+            return
+        }
+        if !UserDefaults.standard.bool(forKey: "hasOpened") || !state.hotkeyIssue.isEmpty {
+            showSettings(.start)
+        } else {
+            showPanel()
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        dismiss()
+        hotkey.remove()
+        if let localEvents { NSEvent.removeMonitor(localEvents) }
+        state.cancelInstall()
+        state.inference.runtime.stop()
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if settings?.isVisible != true { toggle() }
+        return false
+    }
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { actions() }
+
+    private func register() {
+        state.hotkeyIssue =
+            hotkey.bind(state.preferences.shortcut) ? "" : "Shortcut unavailable. Choose another in Controls."
+        updateStatus()
+    }
+    @objc func endPractice() {
+        NotificationCenter.default.post(name: Notification.Name("BellyflopStopPractice"), object: nil)
+    }
+    @objc func sleeping() { dismiss() }
+    @objc func screenChange() {
+        lastScreen = nil
+        position()
+    }
+    @objc func toggle() { panel.isVisible ? dismiss() : showPanel() }
+    @objc func controls() { showSettings(.control) }
+    @objc func newSession() {
+        state.reset()
+        showPanel()
+    }
+    @objc func stop() { state.stop() }
+    @objc func clear() { state.desktop.clear() }
+    @objc func issue() {
+        NSWorkspace.shared.open(URL(string: "https://github.com/tannerfaust/Bellyflop/issues/new")!)
+    }
+    @objc func menuClick() {
+        if NSApp.currentEvent?.type == .rightMouseUp, let button = item?.button {
+            actions().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 3), in: button)
+        } else {
+            toggle()
+        }
+    }
+    private func actions() -> NSMenu {
+        let menu = NSMenu()
+        for (title, action) in [
+            ("Show or hide bar", #selector(toggle)), ("Stop", #selector(stop)),
+            ("Clear drawings", #selector(clear)), ("New session", #selector(newSession)),
+            ("Settings…", #selector(controls)), ("Report an issue…", #selector(issue)),
+        ] {
+            let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            entry.target = self
+        }
+        menu.addItem(.separator())
+        menu.addItem(
+            withTitle: "Quit Bellyflop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        return menu
+    }
+    private func installMenus() {
+        let menu = NSMenu()
+        let appMenu = menu.addItem(withTitle: "Bellyflop", action: nil, keyEquivalent: "")
+        appMenu.submenu = actions()
+        appMenu.submenu?.item(withTitle: "Settings…")?.keyEquivalent = ","
+        let edit = NSMenu(title: "Edit")
+        for (label, sel, key) in [
+            ("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"),
+            ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a"),
+        ] {
+            edit.addItem(withTitle: label, action: Selector(sel), keyEquivalent: key)
+        }
+        menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        menu.addItem(withTitle: "Window", action: nil, keyEquivalent: "").submenu = window
+        NSApp.mainMenu = menu
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item?.button {
+            button.target = self
+            button.action = #selector(menuClick)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        updateStatus()
+    }
+
+    private func updateStatus() {
+        guard let button = item?.button else { return }
+        let active = state.phase.active || state.listening
+        let symbol = state.listening ? "waveform" : active ? "stop.circle.fill" : "water.waves"
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Bellyflop")
+        button.toolTip = "Bellyflop  \(state.preferences.shortcut.rawValue) · Right-click for settings"
+    }
+
+    func showSettings(_ page: Page) {
+        dismiss()
+        state.page = page
+        if settings == nil {
+            let win = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 816, height: 645),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered, defer: false)
+            win.titleVisibility = .hidden
+            win.titlebarAppearsTransparent = true
+            win.isMovableByWindowBackground = true
+            win.title = "Bellyflop"
+            win.isReleasedWhenClosed = false
+            win.minSize = NSSize(width: 730, height: 520)
+            win.contentView = NSHostingView(rootView: PreferencesView(app: state))
+            win.center()
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(endPractice),
+                name: NSWindow.willCloseNotification, object: win)
+            settings = win
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settings?.makeKeyAndOrderFront(nil)
+    }
+    func showPanel() {
+        endPractice()
+        settings?.orderOut(nil)
+        if !CommandLine.arguments.contains("--smoke-test") {
+            UserDefaults.standard.set(true, forKey: "hasOpened")
+        }
+        if NSApp.isActive { NSApp.deactivate() }
+        lastScreen = mouseScreen
+        position()
+        panel.orderFrontRegardless()
+        focus()
+    }
+    func focus() {
+        guard panel.isVisible else { return }
+        panel.makeKey()
+        state.focusID += 1
+    }
+    func releaseFocus() {
+        guard panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+    }
+    func dismiss() {
+        endPractice()
+        state.stop()
+        state.desktop.clear()
+        panel.orderOut(nil)
+    }
+    private func resize(_ height: CGFloat) {
+        guard height.isFinite, height > 50 else { return }
+        panel.setContentSize(NSSize(width: 508, height: ceil(height)))
+        position()
+        panel.invalidateShadow()
+    }
+    private var mouseScreen: NSScreen? {
+        NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+    }
+    private func snap() {
+        guard let screen = panel.screen ?? mouseScreen else { return }
+        lastScreen = screen
+        let t = (panel.frame.midX - screen.frame.minX) / screen.frame.width
+        state.preferences.dock = t < 0.35 ? .left : t > 0.65 ? .right : .center
+        position()
+    }
+    private func position() {
+        guard let screen = lastScreen ?? mouseScreen else { return }
+        let rect = screen.visibleFrame
+        let x: CGFloat
+        switch state.preferences.dock {
+        case .center: x = (rect.midX - panel.frame.width / 2).rounded()
+        case .left: x = rect.minX + 16
+        case .right: x = rect.maxX - panel.frame.width - 16
+        }
+        panel.setFrameTopLeftPoint(NSPoint(x: x, y: rect.maxY - 12))
+    }
+}

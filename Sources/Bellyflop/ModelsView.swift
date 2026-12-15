@@ -1,0 +1,251 @@
+import Flight
+import Providers
+import SwiftUI
+
+struct ModelsView: View {
+    @Bindable var app: AppModel
+    @State private var classifier = false
+
+    var body: some View {
+        Heading("Models", "Run a model here or connect a server. Changing providers clears the session.")
+        Picker("", selection: $classifier) {
+            Text("Planner").tag(false)
+            Text("Classifier").tag(true)
+        }.labelsHidden().pickerStyle(.segmented)
+        if classifier {
+            Toggle("Check proposed actions with another model", isOn: $app.preferences.useClassifier)
+            caption(
+                "The classifier sees the goal, app name and proposed action. It can request review or block a step. Local checks always apply."
+            )
+        }
+        if !classifier || app.preferences.useClassifier {
+            RouteForm(
+                app: app, classifier: classifier,
+                route: classifier ? $app.preferences.classifier : $app.preferences.planner
+            )
+            .id(classifier)
+            if classifier {
+                Editor(
+                    title: "Classifier instructions", hint: "Ask me before opening a browser.",
+                    text: $app.preferences.rules)
+            }
+        }
+    }
+}
+
+private struct RouteForm: View {
+    @Bindable var app: AppModel
+    let classifier: Bool
+    @Binding var route: Route
+    @State private var secret = ""
+    @State private var message = ""
+    @State private var testing = false
+    @State private var removal: Route?
+    @State private var test: Task<Void, Never>?
+    private var managed: Bool { route.connection == .managed }
+    private var names: [String] {
+        guard app.modelsRoute?.url == route.url, app.modelsRoute?.connection == route.connection else {
+            return []
+        }
+        return app.modelList
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Row("Provider") {
+                Picker("", selection: Binding(get: { route.connection }, set: { route = Route($0) })) {
+                    ForEach(Connection.allCases) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().frame(width: 218)
+            }
+            if !managed {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Base URL").fontWeight(.medium)
+                    TextField("https://example.com/v1", text: $route.url)
+                        .disabled([.openAI, .anthropic].contains(route.connection))
+                }
+            }
+            if route.canStoreKey {
+                HStack {
+                    SecureField("API key for this address", text: $secret)
+                    Button("Save key") { saveKey() }.disabled(secret.isEmpty)
+                    Button("Remove") { removeKey() }
+                }
+                caption("Keys live in macOS Keychain, scoped to the provider and base URL.")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Model ID").fontWeight(.medium)
+                HStack {
+                    TextField("Enter a model ID", text: $route.model)
+                    if !names.isEmpty {
+                        Menu("Available") {
+                            ForEach(names, id: \.self) { name in Button(name) { route.model = name } }
+                        }.frame(width: 118)
+                    }
+                    Button("Refresh") { connect(infer: false) }.disabled(managed && !app.installed)
+                }
+            }
+            if route.connection.kind == .ollama {
+                HStack {
+                    Button("Qwen3.5 · 2B") { route.model = "qwen3.5:2b" }
+                    Button("Qwen3.5 · 4B") { route.model = "qwen3.5:4b" }
+                    Spacer()
+                    Link("Model library ↗", destination: URL(string: "https://ollama.com/library")!)
+                }.buttonStyle(.link).font(.callout)
+                if names.contains(route.model) {
+                    HStack {
+                        Label("Installed on this Mac", systemImage: "checkmark.circle.fill")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        if managed {
+                            Button("Remove model…") { removal = route }.buttonStyle(.link).font(.callout)
+                        }
+                    }
+                }
+                caption(
+                    managed
+                        ? "Private Ollama server on this Mac. The first install downloads a verified runtime (~194 MB) and model weights. Qwen3.5 2B needs about 3.1 GB. Models have separate licenses."
+                        : "Install any local Ollama tag on your server. Cloud model tags are disabled.")
+            }
+        }
+        .alert(
+            "Remove this model?",
+            isPresented: Binding(
+                get: { removal != nil }, set: { if !$0 { removal = nil } }
+            ), presenting: removal
+        ) { value in
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) { remove(value) }
+        } message: { value in
+            Text(
+                "Remove \(value.model) from Bellyflop’s local server. Any planner or classifier using it will need another model or a fresh download."
+            )
+        }
+        .disabled(app.pulling || testing)
+        .textFieldStyle(.roundedBorder)
+        HStack(spacing: 12) {
+            if app.pulling {
+                ProgressView(value: app.pullFraction)
+                Button("Cancel") { app.cancelInstall() }
+            } else if testing {
+                ProgressView().controlSize(.small)
+                Button("Cancel") { test?.cancel() }
+            } else {
+                if route.connection.kind == .ollama {
+                    Button(names.contains(route.model) ? "Check for updates" : "Install model") {
+                        app.install(route)
+                    }
+                    .buttonStyle(Primary(compact: true)).disabled(route.model.isEmpty)
+                }
+                Button("Test model") { connect(infer: true) }
+                    .disabled(route.model.isEmpty || (managed && !app.installed))
+                if managed {
+                    Spacer()
+                    Button("Show files") { NSWorkspace.shared.open(Runtime.directory) }.disabled(!app.installed)
+                }
+            }
+        }
+        if !message.isEmpty && !app.pulling { Text(message).font(.callout).textSelection(.enabled) }
+        if !app.modelStatus.isEmpty && (app.pulling || message.isEmpty) {
+            Text(app.modelStatus).font(.callout).lineLimit(3)
+        }
+        Divider()
+        if managed {
+            caption("No hosted fallback. Downloaded models run with Ollama cloud features disabled.")
+        } else {
+            caption(
+                "Test sends a sample question without screen content. Check that you trust this server and its upstream providers. A local proxy can forward data."
+            )
+        }
+        Color.clear.frame(height: 1)
+            .task(id: route.connection) {
+                guard managed, app.installed, !app.pulling, !app.previewing else { return }
+                let snapshot = route
+                guard let client = try? await snapshot.client(app.inference.runtime),
+                    let models = try? await client.models(), !Task.isCancelled
+                else { return }
+                app.modelsRoute = snapshot
+                app.modelList = models
+            }
+            .onChange(of: route.url) { _, _ in
+                secret = ""
+                message = ""
+            }
+            .onChange(of: route.model) { _, _ in message = "" }
+            .onChange(of: app.pulling) { _, _ in message = "" }
+            .onDisappear {
+                test?.cancel()
+                secret = ""
+            }
+    }
+
+    private func remove(_ value: Route) {
+        guard managed, value == route, names.contains(value.model), !app.pulling else { return }
+        testing = true
+        message = "Removing \(value.model)…"
+        test = Task {
+            defer { testing = false }
+            do {
+                let client = try await value.client(app.inference.runtime)
+                try await client.remove(model: value.model)
+                app.modelList = try await client.models()
+                message = "Removed \(value.model)."
+            } catch { message = error.localizedDescription }
+        }
+    }
+
+    private func saveKey() {
+        do {
+            try ModelKeychain.save(secret, kind: route.connection.kind, baseURL: route.url)
+            secret = ""
+            message = "Key saved for \(route.host)."
+        } catch { message = error.localizedDescription }
+    }
+    private func removeKey() {
+        do {
+            try ModelKeychain.delete(kind: route.connection.kind, baseURL: route.url)
+            secret = ""
+            message = "Key removed."
+        } catch { message = error.localizedDescription }
+    }
+    private func connect(infer: Bool) {
+        testing = true
+        let value = route
+        message = infer ? "Checking JSON output…" : "Looking for models…"
+        test = Task {
+            defer { testing = false }
+            do {
+                let client = try await value.client(app.inference.runtime)
+                if infer {
+                    let request =
+                        classifier
+                        ? Planner.classification(
+                            goal: "Scroll down", action: .scroll(540, at: nil), app: "Example", rules: "")
+                        : try Planner.request(
+                            goal: "Answer with only the word Ready.", preferences: "",
+                            scene: Flight.Observation(app: "Example", pid: 0, displayID: 0), history: [],
+                            guide: true)
+                    let reply = try await client.complete(
+                        model: value.model, system: request.system,
+                        prompt: request.prompt, schema: request.schema)
+                    if classifier {
+                        let verdict = try Planner.verdict(reply.text)
+                        message = "Ready · Classifier returned “\(verdict.rawValue)”."
+                        return
+                    }
+                    guard case .answer = try Planner.decode(reply.text) else {
+                        throw FlightError.message("Connected, but the model didn’t return a valid answer.")
+                    }
+                    message = "Ready · \(value.model) returned a valid answer."
+                } else {
+                    let available = try await client.models()
+                    app.modelList = available
+                    app.modelsRoute = value
+                    message =
+                        available.isEmpty
+                        ? "Connected. No models installed."
+                        : (available.count == 1 ? "1 model available." : "\(available.count) models available.")
+                }
+            } catch { message = Task.isCancelled ? "Cancelled." : error.localizedDescription }
+        }
+    }
+}

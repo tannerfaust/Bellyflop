@@ -1,0 +1,58 @@
+# Using Bellyflop
+
+## The command bar
+
+Open it from the Dock, the wave in the menu bar or **⌃⌥Space**. Drag the diver to either top corner or the middle of your current display. Right-click the menu bar icon for Settings, Stop, New session and Quit. Closing the bar stops listening and clears drawings. It preserves the draft and recent conversation until you reset or quit.
+
+| Shortcut | Result |
+| --- | --- |
+| ⌃⌥Space | Show or hide the bar. Choose another shortcut under Controls. |
+| Return | Submit the draft. Approval has its own button. |
+| ⌘D | Toggle the microphone while the bar has focus. |
+| ⌘, | Open Controls. |
+| Esc twice within a second | Cancel work and stop listening. Global keyboard monitoring requires Accessibility. |
+| ⌘W | Close the focused bar or settings window. |
+
+Start in another app before invoking the shortcut. If the bar overlaps a control, move it aside. Bellyflop observes the display under the pointer. A moving target, a focus change or a protected application can cause an action to stop.
+
+## Try these
+
+| Type or say | Expected behavior |
+| --- | --- |
+| `Help` | List built-in examples. |
+| `Open Calculator` | Launch the app by its exact name. |
+| `12.5% of 84` | Calculate a simple two-number expression locally. |
+| `Note Review before lunch` | Put a note on the current display. Hover for its close button. |
+| `Read screen` | Return locally recognized text. |
+| `Circle Export` | Mark a visible text match. Descriptive requests can fall back to the planner in Guide mode. |
+| `Point to File` | Place a labeled pointer. |
+| `Watch for Ready` | Check visible text for up to 30 seconds. |
+| `Click Search` | Find a unique exact match and wait for approval. |
+| `Scroll down` | Scroll at the pointer, or near the center if the pointer is over the bar. |
+| `Press cmd+f` | Propose a shortcut in the target app. Shortcut names use US physical keys. |
+| `Type Привет, мир!` | Propose typing the exact line without replacing the clipboard. |
+| `Clear drawings` | Dismiss all current annotations. |
+
+For screen commands, enable Screen Recording and choose **Text** or **Vision**. Text uses Apple Vision OCR locally. Vision sends the selected model a JPEG as well. **Off** still includes the active app name in model prompts. App input needs **Accessibility**. You can open the app’s location in Finder from Access if the system asks you to add it. Relaunch after granting access if macOS requests it.
+
+## Voice
+
+Choose Apple Speech or Whisper under **Controls**. Start with the microphone muted. Press **⌘D** to listen and speak in short phrases. Pause to submit. **Stop** cancels the current task and microphone. Muting alone leaves work running.
+
+- Apple Speech requires installed on-device recognition for your language and two permissions, Speech Recognition and Microphone. A stable partial phrase can launch a small set of common apps or clear marks. Disable early steps in Controls to wait for a complete phrase.
+- Whisper needs only the microphone. Download multilingual Base in Controls or select a trusted whisper.cpp GGML model. A turn ends after roughly 720 ms of quiet. Speak for less than 28 seconds at a time. Recognition runs after each phrase. The audio travels to the bundled helper through a pipe in memory.
+- A new instruction supersedes the previous task. A cancelled action may already have changed something. Inspect the app before retrying. To approve an edit, use **Allow once**. Spoken instructions cannot approve a pending action.
+
+## Working with models
+
+1. **Models → Planner** picks the model for open-ended instructions. The local runtime is optional. It binds to 127.0.0.1 on port 21438 and stops on a normal quit. The first download needs roughly 4 GB free for the runtime, Qwen3.5 2B and installation files. Leave extra working space.
+2. **Models → Classifier** can independently connect to another model. Give it rules such as “Review anything involving contacts.” Failure or malformed output stops the action. The local policy always runs.
+3. Use **Refresh** for available IDs. Model availability depends on the server. Incompatible models may be listed. Use **Test model** before requesting control. Testing a hosted model may incur a charge.
+4. **Practice** uses synthetic labels and an optional image. Check that the ring lands on Coral and then Apply. A failed check means the model did not finish the task. No live app is affected.
+5. **Session** shows recent actions and provider-reported tokens. The request counter includes retries and classifier calls. It pauses near halfway. Limits apply to the command bar. Practice has its own small budget. Test requests are separate. Provider billing is authoritative.
+
+## Files and removal
+
+The managed runtime, Ollama weights and default speech model live in `~/Library/Application Support/Bellyflop`. A custom speech file stays in its original location. For full removal, remove saved keys for each endpoint in Models, quit the app, then move the app and its support folder to Trash. Remove permissions in Privacy & Security. Preferences use the domain `io.github.tannerfaust.Bellyflop`. External model servers are independent.
+
+To free space for a single managed model, choose its exact ID under **Models** and use **Remove model**. Confirm the name. This control is unavailable for an existing external Ollama installation. The planner and classifier can share weights, so both may need a new selection after removal.

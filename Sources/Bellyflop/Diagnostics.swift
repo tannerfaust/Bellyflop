@@ -1,0 +1,165 @@
+import AppKit
+import Flight
+import Providers
+import SwiftUI
+
+@MainActor enum Diagnostics {
+    static func checkLocal() async {
+        let config = Route()
+        let runtime = Runtime()
+        do {
+            let client = try await config.client(runtime)
+            let frame = Flight.Observation(
+                app: "Sample", pid: 0, displayID: 0, text: "[120,250] Edit\n[755,820] Export")
+            let request = try Planner.request(
+                goal: "Show me where the Export button is. Use a pointer.",
+                preferences: "", scene: frame, history: [], guide: true)
+            let answer = try await client.complete(
+                model: config.model, system: request.system, prompt: request.prompt,
+                schema: request.schema, maxTokens: 1024)
+            let action = try Planner.decode(answer.text)
+            print("Local sample · \(action.summary)")
+            guard case .mark(let mark) = action, mark.kind == .pointer, mark.start == Point(755, 820) else {
+                throw FlightError.message("Target mismatch.")
+            }
+            print("Local pointer target verified.")
+            let model = Inference(runtime: runtime)
+            for vision in [false, true] {
+                try await simulate(model, vision: vision)
+            }
+            runtime.stop()
+            exit(0)
+        } catch {
+            print(error.localizedDescription)
+            runtime.stop()
+            exit(1)
+        }
+    }
+
+    /// Render only synthetic app-owned views. No display capture or stored preferences.
+    static func render(_ directory: URL) async {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            for page in Page.allCases {
+                let app = AppModel(preview: true)
+                app.page = page
+                app.installed = false
+                try await write(
+                    PreferencesView(app: app), width: 816, height: 645,
+                    url: directory.appending(path: page.rawValue + ".png"))
+            }
+            let dark = AppModel(preview: true)
+            try await write(
+                PreferencesView(app: dark), width: 816, height: 645, url: directory.appending(path: "Dark.png"),
+                dark: true)
+            for (name, phase) in [
+                ("Bar", Phase.idle),
+                ("Review", .approval(Approval("Review · Notes", "Type “Lunch with Ada at noon”"))),
+                ("Answer", .done("Choose Format, then select Bold. You can also press ⌘B.")),
+                ("Long", .done(String(repeating: "Go to the next page. ", count: 70))),
+                ("Listening", .running("Reading the screen…")),
+            ] {
+                let app = AppModel(preview: true)
+                app.phase = phase
+                app.preferences.sight = .vision
+                if name == "Listening" {
+                    app.volume = 0.72
+                    app.listening = true
+                    app.transcript = "Where is the export button?"
+                }
+                let view = PanelView(app: app)
+                let height = NSHostingView(rootView: view).fittingSize.height.rounded(.up)
+                try await write(
+                    view, width: 508, height: height, url: directory.appending(path: name + ".png"), dark: true)
+            }
+            exit(0)
+        } catch {
+            print(error.localizedDescription)
+            exit(1)
+        }
+    }
+
+    static func write<V: View>(_ root: V, width: CGFloat, height: CGFloat, url: URL, dark: Bool = false)
+        async throws
+    {
+        let frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.isReleasedWhenClosed = false
+        let view = NSHostingView(rootView: root.environment(\.colorScheme, dark ? .dark : .light))
+        view.sizingOptions = []
+        window.contentView = view
+        window.setContentSize(frame.size)
+        view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(120))
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            throw FlightError.message("Unable to render \(url.lastPathComponent).")
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: url)
+        print("\(url.lastPathComponent) \(rep.pixelsWide) × \(rep.pixelsHigh)")
+        window.close()
+    }
+}
+
+extension Host {
+    func smokeTest() {
+        Task {
+            func check(_ condition: Bool, _ name: String) {
+                print("\(condition ? "PASS" : "FAIL") \(name)")
+                if !condition { exit(1) }
+            }
+            check(state.hotkeyIssue.isEmpty, "global shortcut registration")
+            showPanel()
+            try? await Task.sleep(for: .milliseconds(300))
+            check(panel.isVisible && panel.frame.height > 60, "bar layout")
+            check(panel.isKeyWindow, "nonactivating key focus")
+            releaseFocus()
+            try? await Task.sleep(for: .milliseconds(80))
+            check(!panel.isKeyWindow, "released keyboard focus")
+            focus()
+            state.submit("Note Hello from Bellyflop")
+            try? await Task.sleep(for: .milliseconds(300))
+            check(state.phase == .done("Note at 500, 300 Hello from Bellyflop"), "native note")
+            state.submit("Clear drawings")
+            try? await Task.sleep(for: .milliseconds(150))
+            check(state.phase == .done("Clear drawings"), "clear marks")
+            state.submit("Help")
+            try? await Task.sleep(for: .milliseconds(200))
+            check(state.phase == .done(Command.help) && panel.frame.height > 135, "help and expansion")
+            state.escape()
+            state.escape()
+            check(state.phase == .idle, "emergency stop")
+            toggle()
+            check(!panel.isVisible, "dismiss")
+            NSApp.terminate(nil)
+        }
+    }
+}
+
+extension Diagnostics {
+    static func simulate(_ model: Inference, vision: Bool) async throws {
+        let practice = Practice()
+        defer { practice.reset() }
+        var config = Preferences()
+        config.useClassifier = true
+        let clock = ContinuousClock.now
+        practice.begin(model: model, config: config, vision: vision)
+        while practice.phase.active, ContinuousClock.now - clock < .seconds(90) {
+            if case .approval(let check) = practice.phase {
+                print("Simulated window · \(check.detail)")
+                practice.accept(check)
+            }
+            try await Task.sleep(for: .milliseconds(35))
+        }
+        print(
+            "\(vision ? "Image + text" : "Text") · \(practice.status) · \(practice.count) calls · \(ContinuousClock.now - clock)"
+        )
+        guard case .done = practice.phase, practice.applied?.name == "Coral" else {
+            throw FlightError.message("Practice failed.")
+        }
+    }
+}

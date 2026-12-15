@@ -1,0 +1,151 @@
+import Flight
+import Foundation
+import Providers
+
+enum Connection: String, Codable, CaseIterable, Identifiable {
+    case managed = "Built-in Ollama"
+    case ollama = "Existing Ollama"
+    case studio = "LM Studio"
+    case openAI = "OpenAI"
+    case anthropic = "Anthropic"
+    case compatible = "OpenAI compatible"
+
+    var id: Self { self }
+    var kind: ProviderKind {
+        switch self {
+        case .managed, .ollama: .ollama
+        case .anthropic: .anthropic
+        default: .openAI
+        }
+    }
+}
+
+struct Route: Equatable, Codable, Sendable {
+    var connection: Connection = .managed
+    var url = "http://127.0.0.1:21438"
+    var model = "qwen3.5:2b"
+
+    init(_ connection: Connection = .managed) {
+        self.connection = connection
+        switch connection {
+        case .managed: break
+        case .ollama: url = connection.kind.defaultURL
+        case .studio:
+            url = "http://127.0.0.1:1234/v1"
+            model = ""
+        case .openAI:
+            url = connection.kind.defaultURL
+            model = "gpt-6-luna"
+        case .anthropic:
+            url = connection.kind.defaultURL
+            model = ""
+        case .compatible:
+            url = ""
+            model = ""
+        }
+    }
+
+    var remote: Bool { (try? ModelClient(kind: connection.kind, baseURL: url).isLoopback) != true }
+    var host: String { URL(string: url)?.host ?? "Invalid address" }
+    var canStoreKey: Bool { connection.kind != .ollama }
+    var title: String { model.isEmpty ? connection.rawValue : model }
+    @MainActor func client(_ runtime: Runtime) async throws -> ModelClient {
+        if connection == .managed {
+            guard url == Runtime.base else { throw FlightError.message("Invalid local runtime address.") }
+            try await runtime.start()
+        }
+        try Task.checkCancellation()
+        let key = canStoreKey ? try ModelKeychain.read(kind: connection.kind, baseURL: url) : nil
+        if remote && key == nil && [.openAI, .anthropic].contains(connection) {
+            throw FlightError.message("Save the API key for this server in Models first.")
+        }
+        return try ModelClient(kind: connection.kind, baseURL: url, key: key)
+    }
+}
+
+enum Shortcut: String, Codable, CaseIterable {
+    case controlOption = "⌃⌥ Space"
+    case commandShift = "⇧⌘ Space"
+    case controlShift = "⌃⇧ Space"
+    case control = "⌃ Space"
+    case optionB = "⌥ B"
+    case controlOptionB = "⌃⌥ B"
+}
+enum DockPoint: String, CaseIterable, Codable { case left, center, right }
+
+struct Preferences: Codable, Equatable {
+    var planner = Route()
+    var classifier = Route()
+    var useClassifier = false
+    var rules = ""
+    var mode = Mode.review
+    var pace = Pace.balanced
+    var sight = Sight.off
+    var instructions = ""
+    var locale = Locale.current.identifier
+    var speechModel: URL?
+    private var savedEngine: SpeechEngine?
+    var voiceEngine: SpeechEngine {
+        get { savedEngine ?? .apple }
+        set { savedEngine = newValue }
+    }
+    var shortcut = Shortcut.controlOption
+    var dock = DockPoint.center
+    var keepFocus = true
+    var early = true
+    var maxSteps = 12
+    var maxCalls = 40
+
+    static func load() -> Self {
+        guard let data = UserDefaults.standard.data(forKey: "preferences.v1"),
+            let value = try? JSONDecoder().decode(Self.self, from: data)
+        else { return Self() }
+        return value
+    }
+    var persistable: Preferences {
+        var copy = self
+        // Text fields publish each keystroke, including incomplete URLs.
+        for key in [\Self.planner, \Self.classifier] {
+            let route = self[keyPath: key]
+            if (try? ModelClient(kind: route.connection.kind, baseURL: route.url)) == nil {
+                copy[keyPath: key].url = ""
+            }
+        }
+        return copy
+    }
+    func save() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(persistable), forKey: "preferences.v1")
+    }
+    var destinations: [String] {
+        (useClassifier ? [planner, classifier] : [planner]).filter(\.remote).map(\.host)
+    }
+    var settings: Settings {
+        var s = Settings()
+        s.mode = mode
+        s.pace = pace
+        s.sight = sight
+        s.classifier = useClassifier
+        s.rules = rules
+        s.preferences = instructions
+        s.maxSteps = maxSteps
+        s.maxCalls = maxCalls
+        if !destinations.isEmpty { s.destination = Array(Set(destinations)).sorted().joined(separator: " + ") }
+        return s
+    }
+}
+
+@MainActor final class Inference: Reasoner {
+    let runtime: Runtime
+    init(runtime: Runtime = Runtime()) { self.runtime = runtime }
+    var config = Preferences()
+    func predict(_ request: Request) async throws -> Reply {
+        let route = request.review ? config.classifier : config.planner
+        guard !route.model.isEmpty else { throw FlightError.message("Choose a model in Settings → Models.") }
+        let client = try await route.client(runtime)
+        let result = try await client.complete(
+            model: route.model, system: request.system, prompt: request.prompt,
+            jpeg: request.jpeg, schema: request.schema,
+            maxTokens: request.review ? 512 : 2048)
+        return Reply(result.text, tokens: result.inputTokens + result.outputTokens)
+    }
+}

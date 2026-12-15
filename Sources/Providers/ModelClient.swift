@@ -1,0 +1,226 @@
+import Foundation
+
+public struct ModelReply: Sendable, Equatable {
+    public let text: String
+    /// Zero when an upstream server omits usage.
+    public let inputTokens, outputTokens: Int
+
+    fileprivate init(_ text: String?, input: Int?, output: Int?) throws {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            throw ProviderError.malformed
+        }
+        guard text.utf8.count <= 65_536, (0...100_000_000).contains(input ?? 0),
+            (0...100_000_000).contains(output ?? 0)
+        else { throw ProviderError.tooLarge }
+        self.text = text
+        self.inputTokens = input ?? 0
+        self.outputTokens = output ?? 0
+    }
+}
+
+/// Stateless, cancellable requests. The caller explicitly supplies credentials and selects which
+/// context may be sent. There is no automatic fallback to another model or server.
+public struct ModelClient: Sendable, CustomDebugStringConvertible {
+    private let server: Transport
+    public var debugDescription: String { "ModelClient(\(server.endpoint.kind.rawValue))" }
+
+    /// Describes the first hop only. A local OpenAI-compatible proxy can have its own upstream.
+    public var isLoopback: Bool { server.endpoint.isLoopback }
+
+    /// Base URLs include the API version for OpenAI-compatible and Anthropic servers.
+    /// Native Ollama takes the local origin, e.g. http://127.0.0.1:11434.
+    public init(kind: ProviderKind, baseURL: String, key: String? = nil) throws {
+        let endpoint = try Endpoint(kind: kind, baseURL: baseURL)
+        server = Transport(
+            endpoint: endpoint, key: try key.flatMap { $0.isEmpty ? nil : try Endpoint.validatedKey($0) })
+    }
+
+    /// Optional UTF-8 JSON Schema constrains native Ollama. Its presence requests JSON mode on
+    /// hosted GPT-6 Luna. Callers must validate every reply before interpreting actions.
+    public func complete(
+        model: String, system: String, prompt: String, jpeg: Data? = nil,
+        schema: Data? = nil, maxTokens: Int = 1024
+    ) async throws -> ModelReply {
+        try Task.checkCancellation()
+        let model = try server.endpoint.modelID(model)
+        guard (1...32_768).contains(maxTokens), system.utf8.count + prompt.utf8.count <= 262_144,
+            jpeg?.count ?? 0 <= 5 * 1024 * 1024, schema?.count ?? 0 <= 131_072
+        else { throw ProviderError.tooLarge }
+
+        let image = jpeg?.base64EncodedString()
+        var user: [String: Any] = ["role": "user", "content": prompt]
+        let instruction = ["role": "system", "content": system]
+        var payload: [String: Any] = ["model": model, "stream": false]
+        switch server.endpoint.kind {
+        case .ollama:
+            if let schema {
+                guard let object = try? JSONSerialization.jsonObject(with: schema) as? [String: Any] else {
+                    throw ProviderError.invalidSchema
+                }
+                payload["format"] = object
+            }
+            // A cloud stub might have been renamed since model selection. Check before sending
+            // prompts or images, using only the model ID.
+            let info: OllamaInfo = try await server.fetch(server.request("api/show", body: ["model": model]))
+            if info.remote { throw ProviderError.cloud }
+            if let capabilities = info.capabilities {
+                if image != nil && !capabilities.contains("vision") { throw ProviderError.vision }
+                if capabilities.contains("thinking") { payload["think"] = false }
+            }
+            if let image { user["images"] = [image] }
+            payload["messages"] = [instruction, user]
+            payload["options"] = [
+                "temperature": 0, "num_predict": maxTokens, "num_ctx": max(8192, maxTokens + 4096),
+            ]
+            payload["truncate"] = false
+            let reply: OllamaReply = try await server.fetch(server.request("api/chat", body: payload))
+            guard reply.done, reply.doneReason == nil || reply.doneReason == "stop" else {
+                throw ProviderError.incomplete
+            }
+            return try ModelReply(
+                reply.message.content, input: reply.promptEvalCount, output: reply.evalCount)
+
+        case .openAI:
+            let request = try chatRequest(
+                model: model, system: system, prompt: prompt, image: image,
+                json: schema != nil, maxTokens: maxTokens)
+            let reply: OpenAIReply = try await server.fetch(request)
+            guard let choice = reply.choices.first else { throw ProviderError.malformed }
+            if choice.message.refusal != nil || choice.finishReason == "content_filter" {
+                throw ProviderError.refused
+            }
+            guard choice.finishReason == nil || choice.finishReason == "stop" else {
+                throw ProviderError.incomplete
+            }
+            return try ModelReply(
+                choice.message.content, input: reply.usage?.promptTokens,
+                output: reply.usage?.completionTokens
+            )
+
+        case .anthropic:
+            if let image {
+                user["content"] =
+                    [
+                        [
+                            "type": "image",
+                            "source": ["type": "base64", "media_type": "image/jpeg", "data": image],
+                        ],
+                        ["type": "text", "text": prompt],
+                    ] as [[String: Any]]
+            }
+            payload["system"] = system
+            payload["messages"] = [user]
+            payload["max_tokens"] = maxTokens
+            let reply: ClaudeReply = try await server.fetch(server.request("messages", body: payload))
+            if reply.stopReason == "refusal" { throw ProviderError.refused }
+            guard ["end_turn", "stop_sequence"].contains(reply.stopReason) else {
+                throw ProviderError.incomplete
+            }
+            let text = reply.content.filter { $0.type == "text" }.compactMap(\.text).joined(separator: "\n")
+            return try ModelReply(text, input: reply.usage?.inputTokens, output: reply.usage?.outputTokens)
+        }
+    }
+
+    func chatRequest(
+        model: String, system: String, prompt: String, image: String?, json: Bool, maxTokens: Int
+    ) throws -> URLRequest {
+        let hosted = server.endpoint.base.host == "api.openai.com"
+        let luna = hosted && model == "gpt-6-luna"
+        var user: [String: Any] = ["role": "user", "content": prompt]
+        if let image {
+            user["content"] =
+                [
+                    ["type": "text", "text": prompt],
+                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(image)"]],
+                ] as [[String: Any]]
+        }
+        let instruction = ["role": luna ? "developer" : "system", "content": system]
+        var payload: [String: Any] = ["model": model, "stream": false, "messages": [instruction, user]]
+        // LM Studio, llama.cpp and many compatible local servers accept the older field.
+        payload[hosted ? "max_completion_tokens" : "max_tokens"] = maxTokens
+        if luna {
+            payload["reasoning_effort"] = "none"
+            if json { payload["response_format"] = ["type": "json_object"] }
+        }
+        return try server.request("chat/completions", body: payload)
+    }
+
+    /// Lists available IDs. Providers can also advertise non-chat models.
+    public func models() async throws -> [String] {
+        let names: [String]
+        switch server.endpoint.kind {
+        case .ollama:
+            let result: OllamaList = try await server.fetch(server.request("api/tags"))
+            names = result.models.filter { !$0.remote }.compactMap { $0.name ?? $0.model }
+        case .anthropic, .openAI:
+            let result: ModelList = try await server.fetch(server.request("models"))
+            names = result.data.map(\.id)
+        }
+        return Set(names.compactMap { try? server.endpoint.modelID($0) }).sorted()
+    }
+
+    /// Only the model management UI calls this after a separate confirmation.
+    public func remove(model: String) async throws {
+        guard server.endpoint.kind == .ollama, server.endpoint.isLoopback else { throw ProviderError.localOnly }
+        let name = try server.endpoint.modelID(model)
+        var request = try server.request("api/delete", body: ["model": name])
+        request.httpMethod = "DELETE"
+        try await server.send(request)
+    }
+
+    /// Instruct the local daemon to pull a model from its registry. Cancel the calling task to
+    /// disconnect. Ollama owns partial files and may continue a download shared by other clients.
+    public func pull(
+        model: String, progress: @escaping @Sendable (PullProgress) -> Void
+    ) async throws {
+        guard server.endpoint.kind == .ollama else { throw ProviderError.localOnly }
+        let name = try server.endpoint.modelID(model)
+        let request = try server.request("api/pull", body: ["model": name, "stream": true])
+        try await server.download(request, progress: progress)
+    }
+}
+
+private struct ModelList: Decodable {
+    struct Entry: Decodable { let id: String }
+    let data: [Entry]
+}
+
+private struct OllamaList: Decodable {
+    let models: [OllamaInfo]
+}
+
+private struct OllamaInfo: Decodable {
+    let name, model, remoteModel, remoteHost: String?
+    let capabilities: [String]?
+    var remote: Bool { !(remoteModel ?? "").isEmpty || !(remoteHost ?? "").isEmpty }
+}
+
+private struct OllamaReply: Decodable {
+    struct Message: Decodable { let content: String }
+    let message: Message
+    let done: Bool
+    let doneReason: String?
+    let promptEvalCount, evalCount: Int?
+}
+
+private struct OpenAIReply: Decodable {
+    struct Choice: Decodable {
+        struct Message: Decodable { let content, refusal: String? }
+        let message: Message
+        let finishReason: String?
+    }
+    struct Usage: Decodable { let promptTokens, completionTokens: Int? }
+    let choices: [Choice]
+    let usage: Usage?
+}
+
+private struct ClaudeReply: Decodable {
+    struct Block: Decodable {
+        let type: String
+        let text: String?
+    }
+    struct Usage: Decodable { let inputTokens, outputTokens: Int? }
+    let content: [Block]
+    let stopReason: String
+    let usage: Usage?
+}

@@ -1,0 +1,301 @@
+import AppKit
+import Desktop
+import Observation
+import Providers
+import Voice
+
+import enum Flight.Command
+import enum Flight.Phase
+import class Flight.Runner
+
+enum Page: String, CaseIterable, Identifiable {
+    case start = "Start"
+    case practice = "Practice"
+    case models = "Models"
+    case control = "Controls"
+    case access = "Access"
+    case journal = "Session"
+    var id: Self { self }
+    var symbol: String {
+        switch self {
+        case .start: "water.waves"
+        case .practice: "scope"
+        case .models: "cpu"
+        case .control: "slider.horizontal.3"
+        case .access: "hand.raised"
+        case .journal: "clock.arrow.circlepath"
+        }
+    }
+}
+
+@MainActor @Observable final class AppModel {
+    let desktop = MacDesktop()
+    let voice = VoiceController()
+    let inference = Inference()
+    @ObservationIgnored lazy var runner = Runner(computer: desktop, model: inference)
+    var preferences: Preferences {
+        didSet {
+            guard oldValue != preferences, !previewing else { return }
+            if oldValue.planner != preferences.planner || oldValue.classifier != preferences.classifier
+                || oldValue.useClassifier != preferences.useClassifier || oldValue.sight != preferences.sight
+            {
+                let pending = draft
+                reset()
+                draft = pending
+            } else if runner.phase.active {
+                stop()
+            }
+            preferences.save()
+            if oldValue.shortcut != preferences.shortcut { bindHotkey() }
+            if oldValue.dock != preferences.dock { position() }
+        }
+    }
+    let previewing: Bool
+    var page = Page.start
+    var draft = ""
+    var transcript = ""
+    var listening = false
+    var starting = false
+    var volume = 0.0
+    var history: [String] = []
+    var calls = 0
+    var tokens = 0
+    var phase = Phase.idle
+    var focusID = 0
+    var hotkeyIssue = ""
+    var voiceIssue = ""
+    var lastRequest = ""
+    var modelStatus = ""
+    var pulling = false
+    var pullFraction: Double?
+    var installed = Runtime.installed
+    var modelList: [String] = []
+    var modelsRoute: Route?
+    @ObservationIgnored var openSettings: (Page) -> Void = { _ in }
+    @ObservationIgnored var openPanel: () -> Void = {}
+    @ObservationIgnored var hidePanel: () -> Void = {}
+    @ObservationIgnored var bindHotkey: () -> Void = {}
+    @ObservationIgnored var position: () -> Void = {}
+    @ObservationIgnored var focus: () -> Void = {}
+    @ObservationIgnored var resize: (CGFloat) -> Void = { _ in }
+    @ObservationIgnored var activityChanged: () -> Void = {}
+    @ObservationIgnored private var installTask: Task<Void, Never>?
+    @ObservationIgnored private var earlyTask: Task<Void, Never>?
+    private var earlyPhrase = ""
+    private var lastEscape: TimeInterval = -.infinity
+    private var priorActive = false
+    private var monitoring = false
+
+    init(preview: Bool = false) {
+        previewing = preview
+        preferences = preview ? Preferences() : Preferences.load()
+        runner.onPhase = { [weak self] in self?.changed($0) }
+        desktop.onTakeover = { [weak self] in self?.runner.pause() }
+        desktop.onEscape = { [weak self] in self?.escape() }
+        voice.onEvent = { [weak self] event in self?.onVoice(event) }
+    }
+
+    private func refreshMonitor() {
+        let active = phase.active || listening || phase == .paused
+        guard monitoring != active else { return }
+        monitoring = active
+        desktop.monitor(active)
+    }
+
+    private func changed(_ value: Phase) {
+        phase = value
+        history = runner.history
+        calls = runner.calls
+        tokens = runner.tokens
+        refreshMonitor()
+        if case .approval(let approval) = value {
+            desktop.preview(approval.point, displayID: approval.displayID)
+            focus()
+        } else {
+            desktop.preview(nil, displayID: 0)
+            if priorActive && !value.active {
+                if listening || value == .paused {
+                    desktop.monitor(false)
+                    monitoring = false
+                    refreshMonitor()
+                }
+                if preferences.keepFocus, value != .paused, value != .idle { focus() }
+            }
+        }
+        priorActive = value.active
+        activityChanged()
+    }
+
+    func submit(_ input: String? = nil) {
+        let goal = (input ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !goal.isEmpty else { return }
+        if input == nil { draft = "" }
+        if Command.parse(goal) == .stop {
+            stop()
+            return
+        }
+        lastRequest = goal
+        inference.config = preferences
+        runner.submit(goal, settings: preferences.settings)
+    }
+
+    func restoreDraft() {
+        stop()
+        if draft.isEmpty { draft = lastRequest }
+        focus()
+    }
+
+    func tryExample(_ example: String) {
+        draft = example
+        openPanel()
+    }
+
+    func stop() {
+        mute()
+        runner.stop()
+    }
+    func reset() {
+        mute()
+        runner.reset()
+        lastRequest = ""
+        draft = ""
+        changed(.idle)
+    }
+    func escape() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastEscape <= 1 {
+            lastEscape = -.infinity
+            stop()
+        } else {
+            lastEscape = now
+        }
+    }
+    func toggleVoice() {
+        if listening || starting {
+            mute()
+            return
+        }
+        voiceIssue = ""
+        starting = true
+        switch preferences.voiceEngine {
+        case .apple: voice.start(locale: Locale(identifier: preferences.locale))
+        case .whisper:
+            let model = preferences.speechModel ?? SpeechWeights.base
+            guard let executable = SpeechWeights.executable,
+                FileManager.default.isReadableFile(atPath: model.path)
+            else {
+                starting = false
+                voiceIssue = "Choose or install a Whisper model in Controls first."
+                return
+            }
+            voice.startWhisper(executable: executable, model: model)
+        }
+    }
+    func mute() {
+        earlyTask?.cancel()
+        earlyPhrase = ""
+        voice.stop()
+        transcript = ""
+        volume = 0
+        starting = false
+        listening = false
+        refreshMonitor()
+    }
+    private func onVoice(_ event: VoiceEvent) {
+        switch event {
+        case .listening(let isOn):
+            listening = isOn
+            starting = false
+            if !isOn {
+                transcript = ""
+                volume = 0
+                earlyTask?.cancel()
+                earlyPhrase = ""
+            }
+            refreshMonitor()
+            activityChanged()
+        case .level(let level): volume = level
+        case .failure(let problem): voiceIssue = problem
+        case .partial(let value):
+            transcript = value
+            if Command.parse(value) == .stop {
+                stop()
+                return
+            }
+            if phase.active && earlyPhrase.isEmpty { runner.pause() }
+            earlyTask?.cancel()
+            guard preferences.early, earlyPhrase.isEmpty else { return }
+            if Self.canStartEarly(value) {
+                earlyTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled, let self, listening, transcript == value else { return }
+                    earlyPhrase = value
+                    submit(value)
+                }
+            }
+        case .final(let value):
+            earlyTask?.cancel()
+            let first = earlyPhrase
+            earlyPhrase = ""
+            transcript = ""
+            if !first.isEmpty && Command.parse(value) == Command.parse(first) { return }
+            submit(Self.finalInstruction(value, prefix: first, phase: phase))
+        }
+    }
+
+    static func finalInstruction(_ text: String, prefix: String, phase: Phase) -> String {
+        // Never drop an early app launch unless the desktop confirmed completion.
+        guard case .done = phase, !prefix.isEmpty,
+            text.lowercased().hasPrefix(prefix.lowercased() + " and ")
+        else { return text }
+        return String(text.dropFirst(prefix.count + 5))
+    }
+
+    /// Never click, type or approve from a recognition hypothesis.
+    static func canStartEarly(_ value: String) -> Bool {
+        switch Command.parse(value) {
+        case .act(.open(let name)):
+            ["notes", "calculator", "safari", "finder", "preview", "calendar", "textedit"].contains(
+                name.lowercased())
+        case .act(.clear): true
+        default: false
+        }
+    }
+
+    func cancelInstall() {
+        installTask?.cancel()
+    }
+    func install(_ route: Route) {
+        guard !pulling else { return }
+        pulling = true
+        pullFraction = nil
+        modelStatus = "Preparing \(route.title)…"
+        installTask = Task {
+            defer {
+                pulling = false
+                pullFraction = nil
+                installTask = nil
+            }
+            do {
+                if route.connection == .managed && !Runtime.installed {
+                    modelStatus = "Downloading and verifying Ollama…"
+                    try await inference.runtime.install()
+                    installed = Runtime.installed
+                }
+                try Task.checkCancellation()
+                let client = try await route.client(inference.runtime)
+                modelStatus = "Downloading \(route.model)…"
+                try await client.pull(model: route.model) { [self] update in
+                    Task { @MainActor in
+                        guard self.pulling else { return }
+                        self.pullFraction = update.fraction
+                        self.modelStatus = "Installing \(route.model)  ·  \(update.status)"
+                    }
+                }
+                modelList = try await client.models()
+                modelsRoute = route
+                modelStatus = "\(route.model) is ready on this Mac."
+            } catch { modelStatus = Task.isCancelled ? "Download cancelled." : error.localizedDescription }
+        }
+    }
+}

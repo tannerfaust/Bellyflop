@@ -1,0 +1,337 @@
+import AVFoundation
+import Flight
+import Providers
+import Speech
+import SwiftUI
+import Voice
+
+struct PreferencesView: View {
+    @Bindable var app: AppModel
+    @Environment(\.colorScheme) private var scheme
+    @State private var locales = [Locale]()
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 9) {
+                    Dive().frame(width: 25, height: 25).padding(5).background(
+                        Color.pool, in: RoundedRectangle(cornerRadius: 9))
+                    Text("Bellyflop").font(.system(size: 20, weight: .bold)).tracking(-0.65)
+                }.padding(.bottom, 23).padding(.leading, 8)
+                ForEach(Page.allCases) { page in
+                    Button {
+                        app.page = page
+                    } label: {
+                        HStack(spacing: 11) {
+                            Image(systemName: page.symbol).font(.system(size: 14, weight: .medium)).frame(
+                                width: 18)
+                            Text(page.rawValue).fontWeight(app.page == page ? .semibold : .medium)
+                            Spacer()
+                        }
+                        .padding(.leading, 11).frame(height: 35)
+                        .background(
+                            app.page == page ? Color.pool : .clear, in: RoundedRectangle(cornerRadius: 9)
+                        )
+                        .foregroundStyle(app.page == page ? Color.white : .primary)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                Spacer()
+                if app.pulling {
+                    ProgressView(value: app.pullFraction)
+                    Text(app.modelStatus).lineLimit(2).font(.caption)
+                }
+                if !app.hotkeyIssue.isEmpty {
+                    Text(app.hotkeyIssue).font(.caption).foregroundStyle(.orange)
+                }
+                Button {
+                    app.openPanel()
+                } label: {
+                    HStack {
+                        Text("Open bar").font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Text(app.preferences.shortcut.rawValue).font(.system(size: 11)).foregroundStyle(
+                            .secondary)
+                    }.padding(10).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+                }.buttonStyle(.plain)
+            }.padding(.horizontal, 13).padding(.top, 45).padding(.bottom, 16).frame(width: 193)
+                .background(Color(nsColor: .windowBackgroundColor))
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 19) {
+                    switch app.page {
+                    case .start: start
+                    case .practice: PracticeView(app: app)
+                    case .models: ModelsView(app: app)
+                    case .control: controls
+                    case .access: AccessView(app: app)
+                    case .journal: session
+                    }
+                }.padding(.horizontal, 34).padding(.top, 43).padding(.bottom, 27)
+            }.id(app.page).scrollBounceBehavior(.basedOnSize)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(
+                    scheme == .light ? .white : Color(nsColor: .textBackgroundColor))
+        }.ignoresSafeArea().tint(Color.pool)
+    }
+
+    @ViewBuilder private var start: some View {
+        PoolArt()
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Take the plunge.").font(.system(size: 32, weight: .bold)).tracking(-1)
+            Text(
+                "Ask by voice or text. Bellyflop can point things out, draw on your screen and work across Mac apps."
+            )
+            .font(.system(size: 14)).lineSpacing(2).foregroundStyle(.secondary).fixedSize(
+                horizontal: false, vertical: true)
+        }
+        HStack(spacing: 18) {
+            Button {
+                app.openPanel()
+            } label: {
+                HStack(spacing: 12) {
+                    Text("Open command bar")
+                    Text(app.preferences.shortcut.rawValue).opacity(0.82)
+                }
+            }.buttonStyle(Primary())
+            Button("Set up a model") { app.page = .models }.buttonStyle(.link)
+        }
+        Divider()
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Try it without a model").font(.headline)
+            ForEach(
+                [
+                    ("app", "Open Calculator"), ("square.and.pencil", "Note Take a break"),
+                    ("eraser", "Clear drawings"),
+                ], id: \.1
+            ) { pair in
+                Button {
+                    app.tryExample(pair.1)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: pair.0).frame(width: 19).foregroundStyle(.secondary)
+                        Text(pair.1).font(.system(size: 13.5))
+                        Spacer()
+                        Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+        HStack(spacing: 9) {
+            Image(systemName: "hand.raised")
+            Text("Press Esc twice to stop. ").foregroundStyle(.secondary)
+            Button("Manage permissions") { app.page = .access }.buttonStyle(.link)
+        }.font(.callout)
+    }
+
+    @ViewBuilder private var controls: some View {
+        Heading("Controls", "Choose how Bellyflop works alongside you.")
+        Row("Open or hide") {
+            Picker("", selection: $app.preferences.shortcut) {
+                ForEach(Shortcut.allCases, id: \.self) { Text($0.rawValue) }
+            }.labelsHidden().frame(width: 170)
+        }
+        Row("Bar position") {
+            Picker("", selection: $app.preferences.dock) {
+                ForEach(DockPoint.allCases, id: \.self) { Text($0.rawValue.capitalized) }
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 248)
+        }
+        Toggle("Return focus to the bar after each task", isOn: $app.preferences.keepFocus)
+        Divider()
+        Row("Control mode") {
+            Picker("", selection: $app.preferences.mode) {
+                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue.capitalized) }
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 274)
+        }
+        caption(modeDescription)
+        Row("Action speed") {
+            Picker("", selection: $app.preferences.pace) {
+                ForEach(Pace.allCases, id: \.self) { Text($0.rawValue.capitalized) }
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 274)
+        }
+        Row("Steps per task") {
+            Stepper("\(app.preferences.maxSteps)", value: $app.preferences.maxSteps, in: 1...40)
+        }
+        Row("Requests per session") {
+            Stepper("\(app.preferences.maxCalls)", value: $app.preferences.maxCalls, in: 2...200, step: 2)
+        }
+        Divider()
+        SpeechSettings(app: app)
+        Editor(
+            title: "Custom instructions", hint: "Use Safari for browsing. Explain steps in plain English.",
+            text: $app.preferences.instructions)
+        caption("Instructions stay in preferences and go to your chosen planner. Leave out secrets.")
+    }
+
+    private var modeDescription: String {
+        switch app.preferences.mode {
+        case .guide: "Only explain and annotate. All app control is blocked."
+        case .review: "Review model actions before they run. Direct launch and scroll commands run immediately."
+        case .assist:
+            "Allow navigation, scrolling and common app launches. Clicks, drags, typing and other shortcuts wait for your review."
+        }
+    }
+
+    @ViewBuilder private var session: some View {
+        Heading("Session", "Recent turns stay in memory until you reset or quit.")
+        HStack {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("\(app.calls) of \(app.preferences.maxCalls) requests").font(.headline)
+                Text("\(app.tokens.formatted()) reported tokens").foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("New session") { app.reset() }.disabled(app.history.isEmpty && app.calls == 0)
+        }
+        ProgressView(value: Double(app.calls), total: Double(max(1, app.preferences.maxCalls)))
+        caption(
+            "The bar pauses halfway through the request budget. A new session clears history, drawings, remote consent and usage counters."
+        )
+        Divider()
+        if app.history.isEmpty {
+            Text("No commands yet.").foregroundStyle(.secondary)
+            Text(Command.help).lineSpacing(4).textSelection(.enabled)
+        } else {
+            ForEach(Array(app.history.enumerated().reversed()), id: \.offset) { _, text in
+                Text(verbatim: text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Divider()
+            }
+        }
+    }
+}
+
+struct Heading: View {
+    let title: String
+    let detail: String
+    init(_ title: String, _ detail: String) {
+        self.title = title
+        self.detail = detail
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 27, weight: .bold)).tracking(-0.7)
+            Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+struct Row<Content: View>: View {
+    let title: String
+    let content: Content
+    init(_ title: String, @ViewBuilder _ content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+    var body: some View {
+        HStack {
+            Text(title).fontWeight(.medium)
+            Spacer()
+            content
+        }
+    }
+}
+func caption(_ text: String) -> some View {
+    Text(text).font(.system(size: 12)).lineSpacing(2).foregroundStyle(.secondary).fixedSize(
+        horizontal: false, vertical: true)
+}
+struct Editor: View {
+    let title: String
+    let hint: String
+    @Binding var text: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).fontWeight(.medium)
+            TextField(hint, text: $text, axis: .vertical).textFieldStyle(.plain).lineLimit(3...8)
+                .padding(10).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+        }
+    }
+}
+
+struct AccessView: View {
+    @Bindable var app: AppModel
+    @State private var screen = false
+    @State private var control = false
+    @State private var mic = false
+    @State private var speech = false
+
+    var body: some View {
+        Heading(
+            "Access",
+            "You can type commands and open apps without granting permissions. Enable only what you plan to use."
+        )
+        Row("Screen context") {
+            Picker("", selection: $app.preferences.sight) {
+                ForEach(Sight.allCases, id: \.self) { Text($0.rawValue.capitalized) }
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 232)
+        }
+        caption(
+            "Text reads visible words on your pointer’s display. Vision adds a picture. With screen context off, the planner can still see the active app name. Changing context starts a new session."
+        )
+        Divider()
+        permission("Screen Recording", "Read text and locate controls.", screen, "Privacy_ScreenCapture") {
+            if CGRequestScreenCaptureAccess() { app.preferences.sight = .vision }
+        }
+        permission(
+            "Accessibility", "Click, type and detect keyboard takeover.", control, "Privacy_Accessibility"
+        ) {
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
+        permission("Microphone", "Listen while voice mode is on.", mic, "Privacy_Microphone") { startVoice() }
+        if app.preferences.voiceEngine == .apple {
+            permission(
+                "Speech Recognition", "Transcribe on this Mac with Apple Speech.", speech,
+                "Privacy_SpeechRecognition"
+            ) { startVoice() }
+        } else {
+            Label("Whisper uses the microphone without Apple Speech.", systemImage: "waveform").font(.callout)
+        }
+        Divider()
+        caption(
+            "If macOS asks you to reopen Bellyflop, quit and launch it again. Screen Recording and Accessibility are separate permissions. Keep passwords and other sensitive windows out of view."
+        )
+        HStack {
+            Button("Show app in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+            }
+            Spacer()
+            Button("Refresh") { refresh() }
+        }
+        .onAppear { refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refresh()
+        }
+    }
+    private func startVoice() {
+        app.openPanel()
+        app.toggleVoice()
+    }
+    private func refresh() {
+        guard !app.previewing else { return }
+        screen = CGPreflightScreenCaptureAccess()
+        control = AXIsProcessTrusted()
+        mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        speech = SFSpeechRecognizer.authorizationStatus() == .authorized
+    }
+    private func permission(
+        _ title: String, _ note: String, _ ready: Bool, _ link: String, _ action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: ready ? "checkmark.circle.fill" : "circle.dashed").foregroundStyle(
+                ready ? Color.green : .secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).fontWeight(.medium)
+                caption(note)
+            }
+            Spacer()
+            if !ready {
+                Button(
+                    link.contains("Speech") || link.contains("Microphone") ? "Start voice" : "Request",
+                    action: action)
+            }
+            Button {
+                NSWorkspace.shared.open(
+                    URL(string: "x-apple.systempreferences:com.apple.preference.security?\(link)")!)
+            } label: {
+                Image(systemName: "arrow.up.forward.square")
+            }.buttonStyle(.plain).help("Open System Settings")
+        }
+    }
+}

@@ -1,0 +1,86 @@
+import AppKit
+import Flight
+
+/// The model uses normalized top-left coordinates. Quartz and the overlay's flipped
+/// view are also top-left. Only window placement uses the AppKit bottom-left space.
+struct DisplaySpace: Equatable, Sendable {
+    let id: CGDirectDisplayID
+    let quartz: CGRect
+    let appKit: CGRect
+
+    @MainActor static func underPointer() throws -> DisplaySpace {
+        let location = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(location) }) ?? NSScreen.main
+        else {
+            throw DesktopError.display
+        }
+        return try make(screen)
+    }
+
+    @MainActor static func resolve(_ id: CGDirectDisplayID) throws -> DisplaySpace {
+        guard let screen = NSScreen.screens.first(where: { number($0) == id }) else {
+            throw DesktopError.display
+        }
+        return try make(screen)
+    }
+
+    @MainActor private static func number(_ screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    @MainActor private static func make(_ screen: NSScreen) throws -> DisplaySpace {
+        guard let id = number(screen), CGDisplayIsActive(id) != 0 else { throw DesktopError.display }
+        return DisplaySpace(id: id, quartz: CGDisplayBounds(id), appKit: screen.frame)
+    }
+
+    func local(_ point: Point) throws -> CGPoint {
+        guard (0...1000).contains(point.x), (0...1000).contains(point.y) else {
+            throw DesktopError.coordinate
+        }
+        // 1000 is the final pixel on this display, never the first on its neighbor.
+        return CGPoint(
+            x: min(quartz.width - 1, CGFloat(point.x) * quartz.width / 1000),
+            y: min(quartz.height - 1, CGFloat(point.y) * quartz.height / 1000)
+        )
+    }
+
+    func position(_ point: Point) throws -> CGPoint {
+        let local = try local(point)
+        return CGPoint(x: quartz.minX + local.x, y: quartz.minY + local.y)
+    }
+
+    func windowPoint(_ global: CGPoint) -> CGPoint {
+        CGPoint(x: appKit.minX + global.x - quartz.minX, y: appKit.maxY - (global.y - quartz.minY))
+    }
+
+    var captureSize: CGSize {
+        // Keep sufficient detail for OCR without shipping Retina-sized frames.
+        let scale = min(1.5, 1920 / max(quartz.width, quartz.height))
+        return CGSize(width: (quartz.width * scale).rounded(), height: (quartz.height * scale).rounded())
+    }
+}
+
+enum DesktopError: LocalizedError {
+    case display, coordinate, recording, noFrame, unavailable, inaccessible, stale, secure, protectedApp
+    case unknownApp, invalidKey, badEvent, obstruction, inactive, changed
+
+    var errorDescription: String? {
+        switch self {
+        case .display: "The display changed. Move your pointer to the right screen and try again."
+        case .coordinate: "The requested position is outside the display."
+        case .recording: "Allow Screen Recording for Bellyflop, then quit and reopen it."
+        case .noFrame: "The screen stream stopped. Check Screen Recording access and try again."
+        case .unavailable: "Bellyflop could not isolate its own windows from the screen stream."
+        case .inaccessible: "Allow Accessibility for Bellyflop to control other apps."
+        case .stale: "The active app or keyboard focus changed. Check the target and retry."
+        case .secure: "A protected field has focus. Finish that step yourself."
+        case .protectedApp: "Bellyflop cannot read or control this app. Complete the step manually."
+        case .changed: "The target changed. Check the screen and try again."
+        case .unknownApp: "No matching app found. Use the exact name shown in Applications."
+        case .invalidKey: "That keyboard shortcut is unavailable."
+        case .badEvent: "Could not create that input event."
+        case .obstruction: "A Bellyflop window covers the target. Move it aside and retry."
+        case .inactive: "Start a task before capturing or controlling the screen."
+        }
+    }
+}

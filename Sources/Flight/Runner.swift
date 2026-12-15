@@ -1,0 +1,408 @@
+import Foundation
+
+public enum Mode: String, CaseIterable, Codable, Sendable { case guide, review, assist }
+public enum Sight: String, CaseIterable, Codable, Sendable { case off, text, vision }
+
+public struct Settings: Sendable {
+    public var mode = Mode.review
+    public var pace = Pace.balanced
+    public var sight = Sight.off
+    public var preferences = ""
+    public var classifier = false
+    public var rules = ""
+    public var maxSteps = 12
+    public var maxCalls = 40
+    public var destination: String?
+    public init() {}
+}
+
+public struct Approval: Identifiable, Sendable, Equatable {
+    public let id = UUID()
+    public let title: String
+    public let detail: String
+    public let point: Point?
+    public let displayID: UInt32
+    public let button: String
+    public init(
+        _ title: String, _ detail: String, point: Point? = nil, displayID: UInt32 = 0,
+        button: String = "Allow once"
+    ) {
+        self.title = title
+        self.detail = detail
+        self.point = point
+        self.displayID = displayID
+        self.button = button
+    }
+}
+
+public enum Phase: Equatable, Sendable {
+    case idle
+    case running(String)
+    case approval(Approval)
+    case paused
+    case done(String)
+    case failed(String)
+    public var active: Bool {
+        switch self {
+        case .running, .approval: true
+        default: false
+        }
+    }
+}
+
+public enum Policy {
+    public static func decision(_ action: Action, mode: Mode, direct: Bool) -> Verdict {
+        guard action.controlsMac else { return .allow }
+        guard mode != .guide else { return .block }
+        switch action {
+        case .open(let app):
+            if direct
+                || (mode == .assist
+                    && ["notes", "calculator", "safari", "finder", "textedit", "preview", "calendar"].contains(
+                        app.lowercased()))
+            {
+                return .allow
+            }
+        case .move, .scroll: if direct || mode == .assist { return .allow }
+        case .key(let chord):
+            if mode == .assist
+                && ["left", "right", "up", "down", "tab", "cmd+f", "cmd+a", "cmd+l", "pageup", "pagedown"]
+                    .contains(chord.lowercased())
+            {
+                return .allow
+            }
+        default: break
+        }
+        return .review
+    }
+}
+
+@MainActor public final class Runner {
+    public var onPhase: (Phase) -> Void = { _ in }
+    public var onAction: (Action) -> Void = { _ in }
+    public var yieldFocus: () -> Void = {}
+    public private(set) var phase = Phase.idle {
+        didSet { onPhase(phase) }
+    }
+    public private(set) var history: [String] = []
+    public private(set) var calls = 0
+    public private(set) var tokens = 0
+    public private(set) var lastGoal = ""
+    private var allowedDestination: String?
+    private var halfwayAcknowledged = false
+    private let computer: any Computer
+    private let model: any Reasoner
+    private var task: Task<Void, Never>?
+    private var consent: CheckedContinuation<Bool, Never>?
+    private var generation: UInt64 = 0
+
+    public init(computer: any Computer, model: any Reasoner) {
+        self.computer = computer
+        self.model = model
+    }
+    private func cancel() {
+        generation &+= 1
+        task?.cancel()
+        task = nil
+        let waiting = consent
+        consent = nil
+        waiting?.resume(returning: false)
+    }
+    public func stop() {
+        cancel()
+        phase = .idle
+    }
+    public func pause() {
+        guard case .running = phase else { return }
+        cancel()
+        phase = .paused
+    }
+    public func approve(_ proposal: Approval) {
+        guard case .approval(let current) = phase, current.id == proposal.id,
+            let waiting = consent
+        else { return }
+        consent = nil
+        phase = .running("Continuing…")
+        waiting.resume(returning: true)
+    }
+    public func reset() {
+        stop()
+        history.removeAll()
+        lastGoal = ""
+        computer.clear()
+        allowedDestination = nil
+        calls = 0
+        tokens = 0
+        halfwayAcknowledged = false
+    }
+
+    public func submit(_ input: String, settings: Settings) {
+        let goal = input.trimmed
+        guard !goal.isEmpty else { return }
+        let command = Command.parse(goal)
+        if command == .stop {
+            stop()
+            return
+        }
+        cancel()
+        guard goal.utf8.count <= 8000 else {
+            phase = .failed("Shorten your request to 8,000 bytes.")
+            return
+        }
+        let current = generation
+        lastGoal = goal
+        task = Task {
+            guard current == generation else { return }
+            do {
+                try Task.checkCancellation()
+                let result = try await execute(command, goal: goal, settings: settings)
+                try Task.checkCancellation()
+                guard current == generation else { return }
+                remember("Bellyflop: \(result)")
+                phase = .done(result)
+            } catch {
+                guard current == generation else { return }
+                phase = .failed(error.localizedDescription)
+            }
+            if current == generation { task = nil }
+        }
+        phase = .running("Starting…")
+    }
+
+    private func remember(_ line: String) {
+        history.append(String(line.prefix(2000)))
+        if history.count > 32 { history.removeFirst(history.count - 32) }
+    }
+    private func requestApproval(_ approval: Approval) async throws {
+        try Task.checkCancellation()
+        let accepted = await withCheckedContinuation { continuation in
+            consent = continuation
+            phase = .approval(approval)
+        }
+        try Task.checkCancellation()
+        guard accepted else { throw CancellationError() }
+    }
+
+    private func authorize(_ settings: Settings) async throws {
+        try Task.checkCancellation()
+        guard calls < settings.maxCalls else {
+            throw FlightError.message("Session request limit reached. Start a new session to continue.")
+        }
+        if let destination = settings.destination, allowedDestination != destination {
+            try await requestApproval(
+                Approval(
+                    "Share with \(destination)?",
+                    "This session can send requests, preferences, recent turns, proposed actions and selected screen context to these servers. Check every visible window for private content. Audio stays on this Mac.",
+                    button: "Allow session"))
+            allowedDestination = destination
+        }
+        if calls >= settings.maxCalls / 2 + settings.maxCalls % 2 && !halfwayAcknowledged {
+            try await requestApproval(
+                Approval(
+                    "Halfway through the request budget",
+                    "\(calls) of \(settings.maxCalls) requests used. Provider charges may apply.",
+                    button: "Continue"))
+            halfwayAcknowledged = true
+        }
+    }
+
+    private func predict(_ request: Request, settings: Settings) async throws -> String {
+        try await authorize(settings)
+        calls += 1
+        phase = .running(request.review ? "Checking the next step…" : "Thinking…")
+        try Task.checkCancellation()
+        let reply = try await model.predict(request)
+        try Task.checkCancellation()
+        tokens += min(max(0, reply.tokens), 10_000_000)
+        return reply.text
+    }
+
+    private func scene(_ sight: Sight) async throws -> Observation {
+        try Task.checkCancellation()
+        if sight != .off { phase = .running("Reading the screen…") }
+        try Task.checkCancellation()
+        let frame = try await computer.observe(image: sight == .vision, ocr: sight != .off)
+        try Task.checkCancellation()
+        if frame.secure { throw FlightError.message("Leave the secure field and try again.") }
+        return frame
+    }
+
+    private func execute(_ command: Command, goal: String, settings: Settings) async throws -> String {
+        let prior = history
+        if case .act(.type) = command {
+            // Do not retain raw dictation as conversation history.
+        } else {
+            remember("You: \(goal)")
+        }
+        switch command {
+        case .stop: throw CancellationError()
+        case .act(.answer(let answer)): return answer
+        case .act(let a):
+            let frame = try await scene(.off)
+            try await perform(a, goal, frame, settings, direct: true)
+            if case .type = a { return "Typed the requested text." }
+            return a.summary
+        case .read, .watch, .locate:
+            guard settings.sight != .off else {
+                throw FlightError.message("Choose Text or Vision to read the screen.")
+            }
+            if let reply = try await locate(command, goal: goal, settings: settings) { return reply }
+        case .model: break
+        }
+        var settings = settings
+        if case .locate = command { settings.mode = .guide }
+        var plan = Instructions(goal)
+        var steps: [String] = []
+        var previous: Action?
+        var repeats = 0
+        for _ in 0..<max(1, min(settings.maxSteps, 40)) {
+            // No remote frame may predate the user's permission to share it.
+            try await authorize(settings)
+            var frame = try await scene(settings.sight)
+            var correction: String?
+            var action: Action?
+            for attempt in 0...1 {
+                if attempt > 0, calls >= settings.maxCalls / 2 + settings.maxCalls % 2, !halfwayAcknowledged {
+                    try await authorize(settings)
+                    frame = try await scene(settings.sight)
+                }
+                let request = try Planner.request(
+                    goal: settings.mode == .guide ? goal : plan.current, preferences: settings.preferences,
+                    scene: frame,
+                    history: prior + steps, guide: settings.mode == .guide, previousError: correction)
+                let reply = try await predict(request, settings: settings)
+                do {
+                    action = try Planner.decode(reply)
+                    break
+                } catch  where attempt == 0 { correction = error.localizedDescription }
+            }
+            guard let action else { throw FlightError.message("No step returned.") }
+            if settings.sight == .off && action.target != nil {
+                throw FlightError.message("Turn on Text or Vision before the model targets a screen position.")
+            }
+            repeats = action == previous ? repeats + 1 : 0
+            guard repeats < 2, !(repeats > 0 && needsSingleUse(action)) else {
+                throw FlightError.message(
+                    "Stopped before repeating the same step. Check the result and give a new instruction.")
+            }
+            previous = action
+            switch action {
+            case .answer where plan.remaining.count > 1 && settings.mode != .guide:
+                throw FlightError.message("The model stopped before completing the requested sequence.")
+            case .answer(let s), .ask(let s): return s
+            case .wait(let ms):
+                phase = .running("Waiting for \(frame.app)…")
+                try await Task.sleep(for: .milliseconds(ms))
+            default:
+                try await perform(action, goal, frame, settings, direct: false)
+                if !action.controlsMac { return action.summary }
+                try await Task.sleep(
+                    for: .milliseconds(settings.pace == .fast ? 160 : settings.pace == .balanced ? 360 : 760))
+            }
+            let label = action.target.map { LabelMap(frame.text).nearest($0) } ?? ""
+            plan.didPerform(action, near: label)
+            steps.append(
+                "Performed: " + action.summary + (label.isEmpty ? "" : " (screen label: " + label + ")"))
+        }
+        throw FlightError.message("Reached the step limit. Check the result before continuing.")
+    }
+    private func needsSingleUse(_ action: Action) -> Bool {
+        switch action {
+        case .type, .open, .click, .drag: true
+        default: false
+        }
+    }
+    private func locate(_ command: Command, goal: String, settings: Settings) async throws -> String? {
+        let query: String
+        let kind: Mark.Kind?
+        let watch: Bool
+        switch command {
+        case .watch(let s):
+            query = s
+            kind = .circle
+            watch = true
+        case .locate(let s, let k):
+            query = s
+            kind = k
+            watch = false
+        default:
+            let text = LabelMap(try await scene(.text).text).entries.map(\.text).joined(separator: "\n")
+            return text.isEmpty ? "No readable text found." : String(text.prefix(8000))
+        }
+        let deadline = ContinuousClock.now + .seconds(30)
+        repeat {
+            let frame = try await scene(.text)
+            let matches = LabelMap(frame.text).matches(query, exact: kind == nil)
+            if matches.count > 1 {
+                throw FlightError.message("Several matches for “\(query)”. Give me a more specific label.")
+            }
+            if let match = matches.first {
+                let p = match.center
+                let a: Action
+                if let kind {
+                    let delta = min(165, max(34, match.text.count * 5))
+                    if kind == .pointer {
+                        a = .mark(Mark(kind, at: p, text: match.text))
+                    } else {
+                        a = .mark(
+                            Mark(
+                                kind, at: Point(max(0, p.x - delta), max(0, p.y - 23)),
+                                to: Point(min(1000, p.x + delta), min(1000, p.y + 23))))
+                    }
+                } else {
+                    a = .click(p, count: 1, right: false)
+                }
+                try await perform(a, goal, frame, settings, direct: true)
+                return kind == nil ? "Clicked “\(match.text)”." : "Found “\(match.text)”."
+            }
+            if !watch {
+                if kind != nil { return nil }
+                break
+            }
+            phase = .running("Watching for “\(query)”…")
+            try await Task.sleep(for: .milliseconds(450))
+        } while .now < deadline
+        throw FlightError.message("Couldn’t find “\(query)” on this display.")
+    }
+    private func perform(
+        _ action: Action, _ goal: String, _ frame: Observation, _ settings: Settings, direct: Bool
+    ) async throws {
+        try Task.checkCancellation()
+        try action.validate()
+        var decision = Policy.decision(action, mode: settings.mode, direct: direct)
+        if decision == .block {
+            throw FlightError.message(
+                "Guide mode only shows you where. Choose Review or Assist to control apps.")
+        }
+        if action.controlsMac && settings.classifier {
+            let review = Planner.classification(
+                goal: goal, action: action, app: frame.app, rules: settings.rules)
+            let reply = try await predict(review, settings: settings)
+            guard let result = try? Planner.verdict(reply), result != .block else {
+                throw FlightError.message("The classifier didn’t approve this step.")
+            }
+            if result == .review { decision = .review }
+        }
+        if decision == .review {
+            let label = action.target.map { LabelMap(frame.text).nearest($0) } ?? ""
+            let target = label.isEmpty ? "" : " near “\(label.prefix(80))”"
+            try await requestApproval(
+                Approval(
+                    "Review · \(frame.app)", action.summary + target,
+                    point: action.target, displayID: frame.displayID))
+        }
+        try Task.checkCancellation()
+        if action.controlsMac { yieldFocus() }
+        try Task.checkCancellation()
+        phase = .running(String(action.summary.prefix(100)))
+        try Task.checkCancellation()
+        try await computer.perform(action, on: frame, pace: settings.pace)
+        try Task.checkCancellation()
+        if case .type = action {
+            remember("Performed: Typed text")
+        } else {
+            remember("Performed: \(action.summary)")
+        }
+        onAction(action)
+    }
+}

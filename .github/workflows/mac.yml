@@ -1,0 +1,26 @@
+name: Mac
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: swift --version && cmake --version
+      - name: Test
+        run: swift test
+      - name: Build signed app and verify bundle
+        run: Scripts/build.sh
+      - name: Verify command parser
+        run: .build/Bellyflop.app/Contents/MacOS/Bellyflop --preview 'Open Calculator' | grep -F 'Calculator'

@@ -1,0 +1,162 @@
+import Foundation
+
+/// Never forward requests (including images or authentication) to Location headers.
+private final class RefuseRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+struct Transport: Sendable {
+    let endpoint: Endpoint
+    let key: String?
+
+    private static let local = session(local: true)
+    private static let remote = session(local: false)
+    private static let downloads = session(local: true, lifetime: 6 * 3600)
+
+    private static func session(local: Bool, lifetime: TimeInterval = 150) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForResource = lifetime
+        if local { configuration.connectionProxyDictionary = [:] }
+        return URLSession(configuration: configuration, delegate: RefuseRedirects(), delegateQueue: nil)
+    }
+
+    func request(_ path: String, body: [String: Any]? = nil) throws -> URLRequest {
+        var url = endpoint.base.appendingPathComponent(path)
+        if endpoint.kind == .anthropic && path == "models" {
+            url = url.appending(queryItems: [URLQueryItem(name: "limit", value: "1000")])
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = body == nil ? 15 : 120
+        request.setValue(
+            path == "api/pull" ? "application/x-ndjson" : "application/json", forHTTPHeaderField: "Accept")
+        if endpoint.kind == .anthropic {
+            request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
+        }
+        if let key {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        } else if ["api.openai.com", "api.anthropic.com"].contains(endpoint.base.host) {
+            throw ProviderError.key
+        }
+        if let body {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            guard JSONSerialization.isValidJSONObject(body),
+                let data = try? JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
+            else { throw ProviderError.malformed }
+            guard data.count <= 8 * 1024 * 1024 else { throw ProviderError.tooLarge }
+            request.httpBody = data
+        }
+        return request
+    }
+
+    func fetch<T: Decodable>(_ request: URLRequest) async throws -> T {
+        let data = try await transfer(request)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let result = try? decoder.decode(T.self, from: data) else { throw ProviderError.malformed }
+        return result
+    }
+
+    func download(
+        _ request: URLRequest, progress: @escaping @Sendable (PullProgress) -> Void
+    ) async throws {
+        _ = try await transfer(request, progress: progress)
+    }
+
+    func send(_ request: URLRequest) async throws {
+        _ = try await transfer(request)
+    }
+
+    private func transfer(
+        _ request: URLRequest, progress: (@Sendable (PullProgress) -> Void)? = nil
+    ) async throws -> Data {
+        try Task.checkCancellation()
+        let session = progress != nil ? Self.downloads : (endpoint.isLoopback ? Self.local : Self.remote)
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            let task = bytes.task
+            defer { task.cancel() }
+            guard let http = response as? HTTPURLResponse else { throw ProviderError.malformed }
+            guard (200..<300).contains(http.statusCode) else { throw ProviderError.status(http.statusCode) }
+            let limit = progress == nil ? 2 * 1024 * 1024 : 64 * 1024
+            if progress == nil, response.expectedContentLength > limit { throw ProviderError.tooLarge }
+            return try await withTaskCancellationHandler {
+                // Bound decoded bytes, including chunked and compressed responses. A model pull
+                // carries per-layer progress in NDJSON, never the weights themselves.
+                var buffer = Data()
+                for try await byte in bytes {
+                    if let progress, byte == 10 {
+                        if !buffer.isEmpty {
+                            try Task.checkCancellation()
+                            if try PullProgress.emit(buffer, to: progress) { return Data() }
+                            buffer.removeAll(keepingCapacity: true)
+                        }
+                    } else {
+                        guard buffer.count < limit else { throw ProviderError.tooLarge }
+                        buffer.append(byte)
+                    }
+                }
+                try Task.checkCancellation()
+                if let progress {
+                    guard !buffer.isEmpty, try PullProgress.emit(buffer, to: progress)
+                    else { throw ProviderError.pullFailed }
+                    return Data()
+                }
+                return buffer
+            } onCancel: {
+                task.cancel()
+            }
+        } catch {
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            if let failure = error as? ProviderError { throw failure }
+            if (error as? URLError)?.code == .timedOut { throw ProviderError.timedOut }
+            throw ProviderError.unavailable
+        }
+    }
+}
+
+/// Progress refers to the current layer. The total model size is unknown until Ollama resolves it.
+public struct PullProgress: Sendable, Equatable {
+    public let status: String
+    public let fraction: Double?
+
+    private struct Update: Decodable {
+        let status, error: String?
+        let completed, total: Int64?
+    }
+
+    fileprivate static func emit(_ data: Data, to callback: (Self) -> Void) throws -> Bool {
+        guard let update = try? JSONDecoder().decode(Update.self, from: data),
+            update.error == nil, let status = update.status, !status.isEmpty
+        else { throw ProviderError.pullFailed }
+        // A remote string can contain server paths or reflected input. Display known states only.
+        if status == "success" {
+            callback(Self(status: "Installed", fraction: 1))
+            return true
+        }
+        let description: String
+        switch status {
+        case "pulling manifest": description = "Reading manifest"
+        case "verifying sha256 digest": description = "Verifying download"
+        case "writing manifest", "removing any unused layers": description = "Finishing installation"
+        default: description = "Downloading layer"
+        }
+        var fraction: Double?
+        if let total = update.total, total > 0 {
+            fraction = min(1, max(0, Double(update.completed ?? 0) / Double(total)))
+        }
+        callback(Self(status: description, fraction: fraction))
+        return false
+    }
+}

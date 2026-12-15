@@ -1,0 +1,202 @@
+import Foundation
+
+public enum FlightError: LocalizedError, Sendable, Equatable {
+    case message(String)
+    public var errorDescription: String? {
+        switch self {
+        case .message(let reason): reason
+        }
+    }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    var folded: String {
+        folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".?!\"“”")))
+    }
+}
+
+extension Point {
+    var valid: Bool { (0...1000).contains(x) && (0...1000).contains(y) }
+    var label: String { "\(x), \(y)" }
+}
+
+extension Action {
+    public var summary: String {
+        switch self {
+        case .open(let app): "Open \(app)"
+        case .move(let p): "Move to \(p.label)"
+        case .click(let p, let count, let right):
+            "\(right ? "Right-click" : count == 2 ? "Double-click" : "Click") at \(p.label)"
+        case .drag(let a, let b): "Drag from \(a.label) to \(b.label)"
+        case .scroll(let n, _): "Scroll \(n < 0 ? "up" : "down") \(n.magnitude) px"
+        case .type(let s): "Type “\(s)”"
+        case .key(let k): "Press \(k)"
+        case .mark(let m): "\(m.kind.rawValue.capitalized) at \(m.start.label) \(m.text)".trimmed
+        case .clear: "Clear drawings"
+        case .wait(let ms): "Wait \(ms) ms"
+        case .answer(let s), .ask(let s): s
+        }
+    }
+    public var controlsMac: Bool {
+        switch self {
+        case .open, .move, .click, .drag, .scroll, .type, .key: true
+        default: false
+        }
+    }
+    public var target: Point? {
+        switch self {
+        case .move(let p), .click(let p, _, _), .drag(let p, _): p
+        case .scroll(_, let p): p
+        default: nil
+        }
+    }
+    public func validate() throws {
+        let invalid = FlightError.message("Invalid action. Check the command or try a different model.")
+        if let target, !target.valid { throw invalid }
+        switch self {
+        case .click(_, let count, let right):
+            guard (1...2).contains(count), !right || count == 1 else { throw invalid }
+        case .drag(_, let end):
+            guard end.valid else { throw invalid }
+        case .open(let app):
+            guard (1...80).contains(app.trimmed.count), !app.contains(".."),
+                app.rangeOfCharacter(from: CharacterSet(charactersIn: ":/\\").union(.controlCharacters)) == nil
+            else { throw invalid }
+        case .scroll(let n, _):
+            guard (-2400...2400).contains(n), n != 0 else { throw invalid }
+        case .wait(let ms):
+            guard (100...5000).contains(ms) else { throw invalid }
+        case .type(let text):
+            guard (1...4000).contains(text.utf8.count),
+                text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
+            else {
+                throw FlightError.message(
+                    "Type a single line up to 4,000 bytes. Press Return as a separate step.")
+            }
+        case .key(let k):
+            let parts = k.lowercased().split(separator: "+", omittingEmptySubsequences: false)
+            let modifiers = Set(["cmd", "shift", "ctrl", "alt", "option", "control"])
+            let names = [
+                "left", "right", "up", "down", "space", "tab", "return", "enter", "escape", "delete",
+                "backspace", "home", "end", "pageup", "pagedown",
+            ]
+            guard let key = parts.last, (1...4).contains(parts.count),
+                parts.dropLast().allSatisfy({ modifiers.contains(String($0)) }),
+                names.contains(String(key))
+                    || (key.count == 1 && key.first?.isASCII == true && key.first?.isLetter == true
+                        || key.count == 1 && key.first?.isASCII == true && key.first?.isNumber == true)
+            else { throw invalid }
+        case .mark(let m):
+            guard m.start.valid, m.end?.valid != false, m.text.count <= 500 else { throw invalid }
+        case .answer(let s), .ask(let s):
+            guard (1...8000).contains(s.trimmed.count) else { throw invalid }
+        default: break
+        }
+    }
+}
+
+/// Only explicit user input passes through this grammar. OCR and model text never do.
+public enum Command: Equatable, Sendable {
+    case act(Action)
+    case locate(String, Mark.Kind?)
+    case watch(String)
+    case read, model, stop
+
+    public static func parse(_ input: String) -> Command {
+        let trimmed = input.trimmed
+        let raw = trimmed.lowercased().hasPrefix("please ") ? String(trimmed.dropFirst(7)).trimmed : trimmed
+        let s = raw.folded
+        if ["stop", "stop now", "cancel", "bellyflop stop", "стоп"].contains(s) { return .stop }
+        if ["clear", "clear marks", "clear drawings", "clear annotations", "clear the screen", "clear notes"]
+            .contains(s)
+        {
+            return .act(.clear)
+        }
+        if ["help", "commands", "?"].contains(raw.lowercased()) { return .act(.answer(help)) }
+        if let answer = Arithmetic.answer(raw) { return .act(.answer(answer)) }
+        if ["read screen", "read the screen"].contains(s) { return .read }
+        if s == "scroll down" || s == "scroll up" {
+            return .act(.scroll(s == "scroll down" ? 540 : -540, at: nil))
+        }
+        if s.contains(" then "), !s.hasPrefix("type "), !s.hasPrefix("note ") { return .model }
+        for (prefix, kind) in [
+            ("point to ", Mark.Kind.pointer), ("show me where ", .pointer), ("circle ", .circle),
+            ("box ", .box),
+        ] {
+            if raw.lowercased().hasPrefix(prefix) {
+                return .locate(String(raw.dropFirst(prefix.count)).trimmed, kind)
+            }
+        }
+        func tail(_ prefix: String) -> String? {
+            guard raw.lowercased().hasPrefix(prefix) else { return nil }
+            let value = String(raw.dropFirst(prefix.count)).trimmed
+            return value.isEmpty ? nil : value
+        }
+        if let t = tail("watch for ") { return .watch(t) }
+        if let t = tail("click ") { return .locate(t, nil) }
+        if let t = tail("type ") { return .act(.type(t)) }
+        if let t = tail("press ") {
+            let key = t.folded.replacingOccurrences(of: "command", with: "cmd")
+                .replacingOccurrences(of: " ", with: "+")
+            if (try? Action.key(key).validate()) != nil { return .act(.key(key)) }
+        }
+        if let t = tail("open ") ?? tail("launch "), t.count <= 75, !t.folded.contains(" and ") {
+            var name = t.trimmingCharacters(in: CharacterSet(charactersIn: ".?!"))
+            if name.lowercased().hasSuffix(" on my computer") { name.removeLast(" on my computer".count) }
+            if name.lowercased().hasPrefix("the ") { name = String(name.dropFirst(4)) }
+            if !name.isEmpty, !name.contains("."), !name.contains("/"), !name.contains(","), !name.contains(":")
+            {
+                return .act(.open(name))
+            }
+        }
+        if let t = tail("note ") { return .act(.mark(Mark(.note, at: Point(500, 300), text: t))) }
+        if ["point here", "show pointer"].contains(s) {
+            return .act(.mark(Mark(.pointer, at: Point(500, 500))))
+        }
+        return .model
+    }
+
+    public static let help = """
+        Try “Open Calculator”, “Scroll down”, “Press cmd+f” or “Type hello”.
+        Find labels with “Point to File”, “Circle Edit”, “Click Search”, “Watch for Ready” or “Read screen”.
+        Draw with “Note hello” or “Clear drawings”. Ask a model anything else.
+        """
+}
+
+public struct LabelMap: Sendable {
+    public struct Entry: Sendable, Equatable {
+        public let center: Point
+        public let text: String
+    }
+    public let entries: [Entry]
+
+    public init(_ ocr: String) {
+        entries = ocr.split(separator: "\n").compactMap { line in
+            guard line.first == "[", let end = line.firstIndex(of: "]") else { return nil }
+            let pair = line[..<end].dropFirst().split(separator: ",", omittingEmptySubsequences: false)
+            guard pair.count == 2, let x = Int(String(pair[0]).trimmed), let y = Int(String(pair[1]).trimmed),
+                Point(x, y).valid
+            else { return nil }
+            let text = String(line[line.index(after: end)...]).trimmed
+            return text.isEmpty ? nil : Entry(center: Point(x, y), text: text)
+        }
+    }
+    public func matches(_ query: String, exact: Bool) -> [Entry] {
+        let q = query.folded
+        guard !q.isEmpty else { return [] }
+        let found = entries.filter { $0.text.folded == q }
+        if exact || !found.isEmpty { return found }
+        return entries.filter { $0.text.folded.contains(q) }
+    }
+    func nearest(_ p: Point) -> String {
+        func distance(_ entry: Entry) -> Int {
+            let x = entry.center.x - p.x
+            let y = entry.center.y - p.y
+            return x * x + y * y
+        }
+        return entries.filter { abs($0.center.x - p.x) < 30 && abs($0.center.y - p.y) < 18 }
+            .min { distance($0) < distance($1) }?.text ?? ""
+    }
+}

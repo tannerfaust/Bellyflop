@@ -1,0 +1,72 @@
+import Foundation
+
+/// All positions use 0...1000 from the top left of the current screen.
+public struct Point: Codable, Sendable, Equatable {
+    public var x, y: Int
+    public init(_ x: Int, _ y: Int) {
+        self.x = x
+        self.y = y
+    }
+}
+
+public struct Mark: Sendable, Equatable {
+    public enum Kind: String, Codable, Sendable { case pointer, circle, box, line, note }
+    public let kind: Kind
+    public let start: Point
+    public let end: Point?
+    public let text: String
+    public let color, background: String?
+    public init(
+        _ kind: Kind, at start: Point, to end: Point? = nil, text: String = "", color: String? = nil,
+        background: String? = nil
+    ) {
+        self.kind = kind
+        self.start = start
+        self.end = end
+        self.text = text
+        self.color = color
+        self.background = background
+    }
+}
+
+public enum Pace: String, Codable, CaseIterable, Sendable { case deliberate, balanced, fast }
+
+public enum Action: Equatable, Sendable {
+    case open(String)
+    case move(Point)
+    case click(Point, count: Int, right: Bool)
+    case drag(Point, Point)
+    case scroll(Int, at: Point?)
+    case type(String)
+    case key(String)
+    case mark(Mark)
+    case clear
+    case wait(Int)
+    case answer(String)
+    case ask(String)
+}
+
+public struct Observation: Sendable {
+    public let app: String
+    public let pid: Int32
+    public let displayID: UInt32
+    public let jpeg: Data?
+    public let text: String
+    public let secure: Bool
+    public init(
+        app: String, pid: Int32, displayID: UInt32, jpeg: Data? = nil, text: String = "", secure: Bool = false
+    ) {
+        self.app = app
+        self.pid = pid
+        self.displayID = displayID
+        self.jpeg = jpeg
+        self.text = text
+        self.secure = secure
+    }
+}
+
+@MainActor public protocol Computer: AnyObject {
+    func observe(image: Bool, ocr: Bool) async throws -> Observation
+    func perform(_ action: Action, on scene: Observation, pace: Pace) async throws
+    func clear()
+}

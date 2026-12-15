@@ -1,0 +1,100 @@
+import Foundation
+import Testing
+
+@testable import Flight
+
+@MainActor
+final class TestComputer: Computer {
+    struct Capture: Equatable { let image, ocr: Bool }
+    var labels = ""
+    var secure = false
+    var captures: [Capture] = []
+    var actions: [Action] = []
+    var performedOn: [Observation] = []
+    var clearCount = 0
+    var failure: FlightError?
+    var beforeFrame: (() async -> Void)?
+
+    func observe(image: Bool, ocr: Bool) async throws -> Observation {
+        captures.append(Capture(image: image, ocr: ocr))
+        await beforeFrame?()
+        return Observation(
+            app: "Editor", pid: 42, displayID: 7,
+            jpeg: image ? Data([1, 2, 3]) : nil,
+            text: ocr ? labels : "", secure: secure)
+    }
+
+    func perform(_ action: Action, on scene: Observation, pace: Pace) async throws {
+        if let failure { throw failure }
+        actions.append(action)
+        performedOn.append(scene)
+    }
+
+    func clear() { clearCount += 1 }
+}
+
+@MainActor
+final class TestReasoner: Reasoner {
+    var requests: [Request] = []
+    var replies: [Reply] = []
+    var suspended: (() async -> Reply)?
+
+    func predict(_ request: Request) async throws -> Reply {
+        requests.append(request)
+        if let suspended { return await suspended() }
+        guard !replies.isEmpty else { throw FlightError.message("Unexpected model request") }
+        return replies.removeFirst()
+    }
+}
+
+@MainActor
+final class FlightFixture {
+    let mac = TestComputer()
+    let model = TestReasoner()
+    let runner: Runner
+    var settings = Settings()
+    var yielded = 0
+    var reported: [Action] = []
+    private let transitions = AsyncStream.makeStream(of: Phase.self)
+
+    init(_ replies: [String] = []) {
+        settings.pace = .fast
+        model.replies = replies.map { Reply($0) }
+        runner = Runner(computer: mac, model: model)
+        runner.onPhase = { [weak self] in self?.transitions.continuation.yield($0) }
+        runner.onAction = { [weak self] in self?.reported.append($0) }
+        runner.yieldFocus = { [weak self] in self?.yielded += 1 }
+    }
+
+    /// Ignore transient status text and await the next decision or terminal state.
+    func next(_ goal: String? = nil) async throws -> Phase {
+        if let goal { runner.submit(goal, settings: settings) }
+        for await state in transitions.stream {
+            if case .running = state { continue }
+            return state
+        }
+        throw FlightError.message("Session ended before a result arrived")
+    }
+
+    func failure(_ goal: String? = nil) async throws -> String {
+        let state = try await next(goal)
+        guard case .failed(let reason) = state else {
+            throw FlightError.message("Expected failure, got \(state)")
+        }
+        return reason
+    }
+
+    func approval(_ goal: String? = nil) async throws -> Approval {
+        let state = try await next(goal)
+        guard case .approval(let approval) = state else {
+            throw FlightError.message("Expected approval, got \(state)")
+        }
+        return approval
+    }
+}
+
+extension Runner {
+    func approve() {
+        if case .approval(let current) = phase { approve(current) }
+    }
+}
