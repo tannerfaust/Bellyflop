@@ -1,3 +1,5 @@
+import AppKit
+import Carbon.HIToolbox
 import Flight
 import Foundation
 import Testing
@@ -5,6 +7,19 @@ import Testing
 @testable import Bellyflop
 
 @MainActor @Suite struct AppTests {
+    @Test func shortcutsPreserveNonLatinTypingAndRespectLatinRemapping() {
+        let d = UInt16(kVK_ANSI_D)
+        #expect(BarShortcut.resolve(d, "В", [.command, .shift]) == .live)
+        #expect(BarShortcut.resolve(d, "в", [.command, .capsLock]) == .voice)
+        #expect(BarShortcut.resolve(d, "в", []) == nil)
+        #expect(BarShortcut.resolve(d, "D", [.command, .option, .shift]) == nil)
+        #expect(BarShortcut.resolve(d, "D", [.command, .control]) == nil)
+        #expect(BarShortcut.resolve(d, "e", .command) == nil)
+        #expect(BarShortcut.resolve(UInt16(kVK_ANSI_E), "D", [.command, .shift]) == .live)
+        #expect(BarShortcut.resolve(UInt16(kVK_ANSI_W), "ц", .command) == .close)
+        #expect(BarShortcut.resolve(UInt16(kVK_ANSI_Comma), "б", .command) == .settings)
+    }
+
     @Test func settingsNeverStoreInvalidCredentials() throws {
         var prefs = Preferences()
         prefs.planner = Route(.compatible)

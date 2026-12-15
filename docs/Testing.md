@@ -39,7 +39,7 @@ The 15 December 2026 run used an M2 Pro Mac with 16 GB, macOS 27.0.1, Xcode 27.2
 
 | Path | Observation |
 | --- | --- |
-| Swift Testing | 214 checks across separate runs including opt-ins. Flight 69, Desktop 40, Voice 40, Providers 27 and app 38. The first 208 ran together. Two model checks, one acoustic test and three Live field tests ran separately. |
+| Swift Testing | 215 checks across separate runs including opt-ins. Flight 69, Desktop 40, Voice 40, Providers 27 and app 39. The first 209 ran together. Two model checks, one acoustic test and three Live field tests ran separately. |
 | Local model | Four combinations of two audio questions and two images returned the matching color or number. A 7.92 s replay produced four early updates. The final answer used the changed number, 83. |
 | Physical microphone | A speaker played a question about a blue button. The mic supplied 53 full 60 ms packets. The local model recognized the question and answered blue. |
 | Desktop control | The separate pad received the exact Unicode string, a left keypress, a scroll, a drag and a click. A stale red frame failed validation after the marker turned green. Idle frames and capture shutdown were checked. |

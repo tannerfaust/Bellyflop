@@ -339,10 +339,13 @@ extension LiveScreenTests {
 }
 
 extension LiveScreenTests {
-    @Test func comparesBothProductionEncodersOnANonIntegerDisplayScale() async throws {
-        let task = FrameCache()
-        let live = FrameCache()
-        let display = DisplaySpace(id: 4, quartz: CGRect(x: 0, y: 0, width: 1512, height: 982), appKit: .zero)
+    @Test(arguments: [true, false], [982, 945, 1010, 850])
+    func comparesBothProductionEncodersOnANonIntegerDisplayScale(software: Bool, screenHeight: Int) async throws
+    {
+        let task = FrameCache(softwareRenderer: software)
+        let live = FrameCache(softwareRenderer: software)
+        let display = DisplaySpace(
+            id: 4, quartz: CGRect(x: 0, y: 0, width: 1512, height: screenHeight), appKit: .zero)
         let width = Int(display.captureSize.width)
         let height = Int(display.captureSize.height)
         func render(_ text: String) throws -> CVPixelBuffer {

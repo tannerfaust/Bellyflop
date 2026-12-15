@@ -144,19 +144,50 @@ extension TargetCheck {
         return image
     }
 
+    /// Average exactly the same normalized rectangle in both images. The
+    /// system resampler can shift a high-contrast edge when the source has
+    /// an odd dimension. Compute integer area weights in the small patch.
     private static func sample(_ image: CGImage, grid: CGRect, area: CGRect) throws -> [UInt8] {
-        let width = Int(area.width)
-        let height = Int(area.height)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-            let context = CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8,
-                bytesPerRow: width * 4, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-            let pixels = context.data?.assumingMemoryBound(to: UInt8.self)
-        else { throw DesktopError.changed }
-        context.interpolationQuality = .high
-        // Convert top-left model coordinates to the context's lower-left origin.
-        context.draw(image, in: grid.offsetBy(dx: -area.minX, dy: area.maxY - grid.height))
-        return Array(UnsafeBufferPointer(start: pixels, count: width * height * 4))
+        let gw = Int(grid.width)
+        let gh = Int(grid.height)
+        let w = image.width
+        let h = image.height
+        let left = Int(area.minX) * w / gw
+        let top = Int(area.minY) * h / gh
+        let right = (Int(area.maxX) * w + gw - 1) / gw
+        let bottom = (Int(area.maxY) * h + gh - 1) / gh
+        let rect = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        let bytes = try pixels(image, rect: rect)
+        guard bytes.count == (right - left) * (bottom - top) * 4 else { throw DesktopError.changed }
+        var result = [UInt8]()
+        result.reserveCapacity(Int(area.width) * Int(area.height) * 4)
+        let weight = w * h
+        for row in Int(area.minY)..<Int(area.maxY) {
+            let y0 = row * h
+            let y1 = y0 + h
+            for column in Int(area.minX)..<Int(area.maxX) {
+                let x0 = column * w
+                let x1 = x0 + w
+                var r = weight / 2
+                var g = r
+                var b = r
+                for y in (y0 / gh)..<((y1 + gh - 1) / gh) {
+                    let wy = min(y1, (y + 1) * gh) - max(y0, y * gh)
+                    for x in (x0 / gw)..<((x1 + gw - 1) / gw) {
+                        let wx = min(x1, (x + 1) * gw) - max(x0, x * gw)
+                        let offset = ((y - top) * (right - left) + x - left) * 4
+                        let coverage = wx * wy
+                        r += Int(bytes[offset]) * coverage
+                        g += Int(bytes[offset + 1]) * coverage
+                        b += Int(bytes[offset + 2]) * coverage
+                    }
+                }
+                result.append(UInt8(r / weight))
+                result.append(UInt8(g / weight))
+                result.append(UInt8(b / weight))
+                result.append(255)
+            }
+        }
+        return result
     }
 }

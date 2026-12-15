@@ -297,7 +297,13 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var timestamp = -Double.infinity
     private var lastJPEG: SHA256.Digest?
     private var stopped = false
-    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let context: CIContext
+    init(softwareRenderer: Bool = false) {
+        var options: [CIContextOption: Any] = [.cacheIntermediates: false]
+        if softwareRenderer { options[.useSoftwareRenderer] = true }
+        context = CIContext(options: options)
+        super.init()
+    }
 
     var available: Bool { lock.withLock { !stopped && latest != nil } }
     var invalidated: Bool { lock.withLock { stopped } }
