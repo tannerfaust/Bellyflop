@@ -13,7 +13,9 @@ extension Command {
         else { return nil }
         var request = instruction(input)
         if let prefix = [
-            "could you ", "would you ", "can you ", "i would like to ", "i’d like to ", "i'd like to ",
+            "could you ", "would you ", "can you ", "could we ", "can we ", "let's ", "let’s ",
+            "i would like to ", "i’d like to ", "i'd like to ", "i want to ", "i need you to ",
+            "i'd like you to ", "i’d like you to ",
         ].first(where: {
             request.lowercased().hasPrefix($0)
         }) {
@@ -23,11 +25,23 @@ extension Command {
             let start = request.prefix(phrase.count).lowercased().replacingOccurrences(of: "’", with: "'")
             if start == phrase { request = written + request.dropFirst(phrase.count) }
         }
-        if let last = request.last, ".!?".contains(last) { request.removeLast() }
+        // Trailing courtesy words or punctuation may belong to a terminal search term or title.
+        let lower = request.lowercased()
+        let terminalSlot = lower.hasPrefix("search ") || lower.contains(" says ")
+        if let last = request.last, ".!?".contains(last) {
+            guard !terminalSlot || last == "?" else { return nil }
+            request.removeLast()
+        }
         for suffix in [", please", " please", " for me"] where request.lowercased().hasSuffix(suffix) {
+            guard !terminalSlot else { return nil }
             request.removeLast(suffix.count)
         }
-        guard request.allSatisfy({ $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" }) else { return nil }
+        guard request.allSatisfy({ $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" }) else {
+            return nil
+        }
+        if request.lowercased().hasPrefix("tell me where "), request.lowercased().hasSuffix(" is") {
+            request = "where is " + request.dropFirst("tell me where ".count).dropLast(3)
+        }
         let words = request.split(separator: " ")
         guard (2...14).contains(words.count), let candidate = Intent.draft(words),
             parse(candidate.text) == candidate.command
@@ -36,10 +50,10 @@ extension Command {
     }
 }
 
-/// A small nearest-neighbor classifier over labeled requests. Replace a
-/// verified slot with a token before scoring, never guess or autocorrect it.
+/// Match the entire request after replacing a verified span with a typed slot.
+/// A known app or a direction by itself is never enough to suggest an action.
 private enum Intent: Sendable {
-    case launch, scroll, point, find, read, other
+    case launch, scroll, point, read, ambiguous
 
     private static let samples: [(Intent, [String])] = [
         (
@@ -51,6 +65,10 @@ private enum Intent: Sendable {
                 "jump to @app", "switch back to @app", "launch @app", "open @app",
                 "run @app", "load @app", "let me use @app", "switch over to @app", "switch me to @app",
                 "i need to use @app", "get @app running", "take me to @app", "pull @app up",
+                "get @app open", "bring @app forward", "put @app in front", "make @app active",
+                "go back to @app", "jump over to @app", "take me over to @app", "take me into @app",
+                "let me see @app", "switch me over to @app", "jump into @app",
+                "bring @app to the foreground", "take me back to @app",
             ]
         ),
         (
@@ -64,6 +82,13 @@ private enum Intent: Sendable {
                 "go @way some more", "move the page @way a bit", "scroll the page @way a bit",
                 "nudge @way", "nudge the page @way", "nudge @way a bit", "page @way a bit",
                 "move @way some more", "move a little @way", "a bit further @way",
+                "slide @way a bit", "slide @way a little", "slide the page @way a little",
+                "slide the page @way a bit", "scroll a little @way", "scroll the page @way a little",
+                "nudge @way a little", "nudge the page @way a little", "nudge the page @way a bit",
+                "a little further @way", "go a bit @way", "go @way the page", "go @way a bit more",
+                "scroll further @way", "scroll @way further", "scroll @way a bit more",
+                "take me further @way the page", "go further @way the page", "go @way a little more",
+                "show me a bit @way the page", "let me see a bit @way the page",
             ]
         ),
         (
@@ -74,75 +99,44 @@ private enum Intent: Sendable {
                 "where on the screen is @label", "point me to @label", "point me at @label",
                 "show me where to find @label", "where can i see @label", "locate @label",
                 "indicate @label", "help me spot @label", "which one is @label", "whereabouts is @label",
-            ]
-        ),
-        (
-            .find,
-            [
-                "find @query on this page", "look for @query on this page", "find @query in this app",
-                "look for @query in this app",
+                "point me towards @label", "where would i find @label", "guide me to @label",
+                "where on this screen is @label", "where on my screen is @label", "where exactly is @label",
+                "show the location of @label", "which button says @label",
+                "show me which button says @label",
+                "which part of this screen says @label", "which part of my screen says @label",
+                "flag @label",
             ]
         ),
         (
             .read,
             [
-                "read my screen", "read this screen", "read the text on my screen", "read what is on screen",
+                "read my screen", "read this screen", "read the text on my screen",
+                "read what is on screen",
                 "what text is on the screen", "what does my screen say", "what text is on my screen",
                 "read everything on my screen", "read what is on my screen", "read the visible text",
                 "read the words on the screen", "what is written on my screen", "read the screen text",
                 "read the screen contents", "transcribe this screen", "what text is visible",
                 "extract visible text", "list all visible text", "what words are on screen",
                 "what is the text on my screen", "read what is shown on the screen",
-            ]
-        ),
-        (
-            .other,
-            [
-                "move the image @way", "go @way a folder", "move @way a line", "read my screen aloud",
-                "what is @label", "what is @app", "where is @app", "show me how to start @app",
-                "set up @app", "scroll @way to @label", "look for @query online", "switch from @app",
+                "read the text on screen", "read the words on screen", "what does this screen say",
+                "what does the screen say", "what text can you see", "what is written on the screen",
+                "what is written on this screen", "what are the words i can see",
+                "read the contents of the screen",
+                "tell me what is written here", "tell me what my screen says",
+                "show me the text you can see",
+                "transcribe the visible text", "extract the visible text", "give me all visible text",
+                "read the contents of this screen", "read the current screen",
+                "extract the text from my screen",
             ]
         ),
     ]
 
-    private static func features(_ words: [String]) -> Set<String> {
-        var result = Set(words)
-        for (a, b) in zip(words, words.dropFirst()) { result.insert(a + " " + b) }
-        return result
-    }
-
-    private static let index = samples.map { kind, phrases in
-        let tokens = phrases.map { $0.split(separator: " ").map(String.init) }
-        return (kind, Set(tokens.joined()), tokens.map(features))
-    }
+    private static let patterns = Dictionary(
+        samples.flatMap { kind, phrases in phrases.map { ($0, kind) } },
+        uniquingKeysWith: { a, b in a == b ? a : .ambiguous })
 
     private static func classify(_ words: [String]) -> Self? {
-        // Sets discard repetitions. Refuse repeated fragments before scoring.
-        let query = features(words)
-        guard !zip(words, words.dropFirst()).contains(where: { $0 == $1 }),
-            query.count == Set(words).count + words.count - 1
-        else { return nil }
-        var best = 0.0
-        var runnerUp = 0.0
-        var label = Self.other
-        for (kind, vocabulary, examples) in index {
-            if kind != .other && !words.allSatisfy(vocabulary.contains) { continue }
-            var score = 0.0
-            for example in examples {
-                let common = query.count(where: example.contains)
-                score = max(score, 2 * Double(common) / Double(example.count + query.count))
-            }
-            if score > best {
-                runnerUp = best
-                best = score
-                label = kind
-            } else {
-                runnerUp = max(runnerUp, score)
-            }
-        }
-        // Similarity and separation are independent rejection criteria.
-        guard best >= 0.78, best - runnerUp >= 0.12, label != .other else { return nil }
-        return label
+        patterns[words.joined(separator: " ")]
     }
 
     // A partial app name must not turn into a different launch while typing.
@@ -155,6 +149,9 @@ private enum Intent: Sendable {
     private static let exclusions: Set<String> = [
         "and", "or", "then", "never", "no", "not", "dont", "except", "without", "stop", "instead",
         "if", "but", "before", "after", "unless", "also", "actually", "rather", "while", "until",
+        "when", "whenever", "once", "provided", "assuming", "plus", "followed", "otherwise",
+        "avoid", "skip", "refrain", "neither", "nor", "cannot", "cant", "nevermind",
+        "twice", "thrice", "during", "pending", "tomorrow", "later", "afterwards",
     ]
 
     private typealias Candidate = (text: String, command: Command)
@@ -167,60 +164,162 @@ private enum Intent: Sendable {
 
     static func draft(_ original: [Substring]) -> (text: String, command: Command)? {
         let words = original.map { $0.lowercased() }
-        guard exclusions.isDisjoint(with: words) else { return nil }
-        if words.first == "find" || words.starts(with: ["look", "for"]) {
-            let start = words[0] == "find" ? 1 : 2
-            var ending = words.suffix(3)
-            if ending == ["in", "this", "document"] { ending = ["in", "this", "app"] }
-            guard words.count > start + 3, !words.dropFirst(start).starts(with: ["the", "label", "for"]),
-                ending == ["on", "this", "page"] || ending == ["in", "this", "app"],
-                classify(words.prefix(start) + ["@query"] + ending) == .find
-            else { return nil }
-            var query = original.dropFirst(start).dropLast(3)
-            if words.dropFirst(start).starts(with: ["the", "word"]) {
-                guard query.count == 3 else { return nil }
-                query = query.dropFirst(2)
-            }
-            let value = text(query)
+        guard exclusions.isDisjoint(with: words),
+            !words.contains(where: { word in
+                word.contains("-") && word.split(separator: "-").contains { exclusions.contains(String($0)) }
+            })
+        else { return nil }
+        if let range = queryRange(words) {
+            let query = words[range]
+            guard validQuery(query) else { return nil }
+            let value = text(original[range])
             return ("Search for " + value, .find(value))
         }
         if let launch = launchDraft(words, original) { return launch }
+        if readsScreen(words) { return ("Read screen", .read) }
         if let pointer = pointerDraft(words, original) { return pointer }
-        let directions = words.indices.filter { words[$0] == "up" || words[$0] == "down" }
-        if directions.count == 1, let position = directions.first {
-            guard !zip(words, words.dropFirst()).contains(where: { $0 == "a" && $1 == "page" }) else {
+        if let direction = scrollDirection(words) {
+            return ("Scroll " + direction, .act(.scroll(direction == "up" ? -540 : 540, at: nil)))
+        }
+        return nil
+    }
+
+    // Require an explicit local scope. Match the wrapper before slicing the original string.
+    private static let scopes = [
+        "this page", "the page", "the current page", "the active page",
+        "this document", "the document", "the current document", "the active document",
+        "this app", "the current app", "the active app", "this window",
+    ]
+
+    private static func queryRange(_ words: [String]) -> Range<Int>? {
+        if words.first == "search", let end = words.firstIndex(of: "for"), end + 1 < words.count {
+            let start = ["within", "inside", "in"].contains(words[1]) ? 2 : 1
+            guard end > start, scopes.contains(words[start..<end].joined(separator: " ")) else {
                 return nil
             }
-            var masked = words
-            masked[position] = "@way"
-            var move = masked.joined(separator: " ")
-            for (phrase, normalized) in [
-                (" on this page", ""), ("this page", "the page"), ("a touch", "a bit"),
-                ("slightly", "a bit"), ("a little bit", "a bit"), ("a tad", "a bit"),
-                ("the view", "the page"), ("a little way", "a little"),
-            ] { move = move.replacingOccurrences(of: phrase, with: normalized) }
-            if classify(move.split(separator: " ").map(String.init)) == .scroll {
-                let direction = words[position]
-                return ("Scroll " + direction, .act(.scroll(direction == "up" ? -540 : 540, at: nil)))
+            return (end + 1)..<words.count
+        }
+        let start: Int
+        if words.starts(with: ["look", "for"]) {
+            start = 2
+        } else if words.starts(with: ["use", "find", "to", "locate"]) {
+            start = 4
+        } else if words.first == "find" || words.first == "locate" {
+            start = 1
+        } else {
+            return nil
+        }
+        guard let boundary = words.lastIndex(where: { ["on", "in", "within"].contains($0) }),
+            boundary > start, scopes.contains(words.suffix(from: boundary + 1).joined(separator: " "))
+        else { return nil }
+        let query = words[start..<boundary]
+        if query.starts(with: ["the", "word"]) || query.starts(with: ["the", "term"]) {
+            return query.count == 3 ? (start + 2)..<boundary : nil
+        }
+        if query.starts(with: ["the", "phrase"]) && query.count > 2 { return (start + 2)..<boundary }
+        if query.count > 2, query.suffix(2) == ["using", "find"] {
+            return start..<(boundary - 2)
+        }
+        return start..<boundary
+    }
+
+    // A span is never a general instruction, an ordinal reference or a description of a search.
+    private static let indirect: Set<String> = [
+        "a", "an", "the", "my", "your", "his", "her", "our", "their", "it", "that", "this", "those",
+        "some", "any", "another", "every", "all", "anything", "something", "everything",
+        "first", "second", "third", "fourth", "fifth", "last", "closest", "nearest", "previous",
+        "who", "where", "whether", "why", "what", "how", "which",
+    ]
+
+    private static func validQuery(_ query: ArraySlice<String>) -> Bool {
+        guard let first = query.first, query.count <= 6, !indirect.contains(first),
+            !["out", "similar", "next", "newest"].contains(first),
+            !["button", "field", "tab", "menu", "link", "control"].contains(query.last ?? ""),
+            !query.contains(where: {
+                [
+                    "press", "click", "type", "copy", "send", "delete", "translate", "in", "on", "within",
+                    "using", "from", "to", "for", "similar", "under", "named", "called", "containing",
+                    "online", "next", "only", "as", "instead", "except",
+                ].contains($0)
+            })
+        else { return false }
+        return query.allSatisfy { $0.contains(where: { $0.isLetter || $0.isNumber }) }
+    }
+
+    private static let directions = [
+        "up": "up", "upward": "up", "upwards": "up",
+        "down": "down", "downward": "down", "downwards": "down",
+    ]
+
+    private static func scrollDirection(_ words: [String]) -> String? {
+        var parts = words
+        // “Higher” and “lower” can refer to unrelated adjustments without a page reference.
+        let onPage = parts.suffix(3) == ["on", "this", "page"] || parts.suffix(3) == ["on", "the", "page"]
+        if onPage {
+            parts.removeLast(3)
+            if let word = parts.last, word == "higher" || word == "lower" {
+                parts.removeLast()
+                parts += [word == "higher" ? "up" : "down", "the", "page"]
             }
         }
-        return classify(words.map { $0 == "display" ? "screen" : $0 }) == .read ? ("Read screen", .read) : nil
+        guard let position = parts.firstIndex(where: { directions[$0] != nil }),
+            let direction = directions[parts[position]]
+        else { return nil }
+        parts[position] = "@way"
+        if ["shift", "push", "ease", "roll"].contains(parts.first ?? ""),
+            !Set(parts).isDisjoint(with: ["view", "page"])
+        {
+            parts[0] = "move"
+        }
+        for (phrase, replacement) in scrollPhrases {
+            if let span = parts.firstRange(of: phrase) { parts.replaceSubrange(span, with: replacement) }
+        }
+        return classify(parts) == .scroll ? direction : nil
+    }
+
+    // Whole tokens only. In particular, “a bit” must not consume the start of “a bitmap”.
+    private static let scrollPhrases: [([String], [String])] = [
+        (["this", "page"], ["the", "page"]), (["the", "current", "page"], ["the", "page"]),
+        (["this", "view"], ["the", "page"]), (["the", "view"], ["the", "page"]),
+        (["scroll", "this", "document"], ["scroll", "the", "page"]),
+        (["scroll", "the", "document"], ["scroll", "the", "page"]),
+        (["just", "a"], ["a"]), (["a", "little", "bit"], ["a", "bit"]),
+        (["a", "little", "way"], ["a", "little"]), (["a", "notch"], ["a", "bit"]),
+        (["a", "touch"], ["a", "bit"]), (["slightly"], ["a", "bit"]),
+        (["a", "tad"], ["a", "bit"]), (["farther"], ["further"]),
+    ]
+
+    private static func readsScreen(_ words: [String]) -> Bool {
+        let tokens = words.map { ["display", "monitor"].contains($0) ? "screen" : $0 }
+        if classify(tokens) == .read { return true }
+        guard tokens.last == "screen", let on = tokens.lastIndex(of: "on"),
+            ["screen", "my screen", "the screen", "this screen", "the current screen"]
+                .contains(tokens.suffix(from: on + 1).joined(separator: " "))
+        else { return false }
+        let prefix = tokens.prefix(on).joined(separator: " ")
+        return [
+            "read the text", "read all text", "read the words", "read all the words",
+            "read the visible text", "read the visible words", "read everything", "read what is",
+            "read what is shown", "what text is", "what words are", "what words are visible",
+            "show all words", "show all text", "show me all text", "tell me the text",
+            "list the words", "list all the text", "grab the writing",
+        ].contains(prefix)
     }
 
     private static func launchDraft(_ words: [String], _ original: [Substring]) -> Candidate? {
         let ending: Int
-        if words.suffix(3) == ["to", "the", "front"] {
+        if words.suffix(3) == ["to", "the", "front"] || words.suffix(3) == ["to", "the", "foreground"] {
             ending = 3
-        } else if words.suffix(2) == ["to", "front"] {
+        } else if words.suffix(2) == ["to", "front"] || words.suffix(2) == ["in", "front"] {
             ending = 2
-        } else if words.last == "up" || words.last == "running" {
+        } else if ["up", "running", "open", "active", "forward"].contains(words.last ?? "") {
             ending = 1
         } else {
             ending = 0
         }
         let stop = words.count - ending
         guard stop > 1 else { return nil }
-        let nameEnd = words[stop - 1] == "app" ? stop - 1 : stop
+        let nameEnd = ["app", "application"].contains(words[stop - 1]) ? stop - 1 : stop
         for length in [3, 2, 1] where nameEnd > length {
             let span = (nameEnd - length)..<nameEnd
             guard apps.contains(words[span].joined(separator: " ")) else { continue }
@@ -234,11 +333,21 @@ private enum Intent: Sendable {
     }
 
     private static func pointerDraft(_ words: [String], _ original: [Substring]) -> Candidate? {
+        // A caption stated after "says" can itself begin with "The" or end in "Menu" or "Tab".
+        if let says = words.firstIndex(of: "says"), classify(Array(words[...says]) + ["@label"]) == .point {
+            let title = words.index(after: says)..<words.endIndex
+            guard (1...4).contains(title.count), !words[title].contains("like"),
+                words[title].allSatisfy({ $0.contains(where: { $0.isLetter || $0.isNumber }) })
+            else { return nil }
+            let label = text(original[title])
+            return ("Point to " + label, .locate(label, .pointer))
+        }
         let scope =
             words.suffix(2) == ["on", "screen"]
             ? 2
-            : ["on this screen", "on the screen", "on my screen"].contains(
-                words.suffix(3).joined(separator: " ")) ? 3 : 0
+            : ["on this screen", "on the screen", "on my screen", "on this display", "on my display"]
+                .contains(
+                    words.suffix(3).joined(separator: " ")) ? 3 : 0
         let visible = words.dropLast(scope)
         let descriptor = ["button", "menu", "tab", "field", "link", "control", "arrow"].contains(
             visible.last ?? "")
@@ -257,15 +366,29 @@ private enum Intent: Sendable {
         for length in [1, 2, 3] where end > length {
             let span = (end - length)..<end
             let slot = words[span]
-            guard slot.first != "the", !slot.starts(with: ["label", "for"]) else { continue }
+            let title = slot.joined(separator: " ")
+            guard let first = slot.first,
+                slot.allSatisfy({ $0.contains(where: { $0.isLetter || $0.isNumber }) }),
+                !slot.starts(with: ["label", "for"]),
+                controls.contains(title)
+                    || (!indirect.contains(first)
+                        && !["red", "green", "yellow", "blue", "grey", "gray", "deleted", "selected"].contains(
+                            first)
+                        && !["buttons", "links", "tabs", "lines", "fields"].contains(slot.last ?? "")
+                        && !slot.contains("only"))
+            else { continue }
             let stem = words.prefix(span.lowerBound)
             let prefix = stem.last == "the" ? stem.dropLast() : stem
-            let hasContext = scope > 0 || descriptor || prefix.first == "point"
-            let title = slot.joined(separator: " ")
+            let hasContext =
+                descriptor || prefix.first == "point" || prefix.starts(with: ["where", "on"])
+                || (scope > 0 && prefix.first == "where")
             let menuItem =
                 slot.count > 1 && controls.contains(slot.first ?? "")
                 && original[span].allSatisfy { $0.first?.isUppercase == true }
-            guard hasContext || controls.contains(title) || menuItem,
+            guard
+                hasContext || controls.contains(title) || menuItem
+                    || ["notifications", "bold", "italic", "underline", "page layout", "zoom in", "zoom out"]
+                        .contains(title),
                 classify(Array(prefix) + ["@label"]) == .point
             else { continue }
             let label = text(original[span])
