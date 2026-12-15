@@ -64,7 +64,8 @@ For an Apple Speech build without the C++ helper or network dependencies, run `W
 | Voice | Live text with on-device Apple Speech or local whisper.cpp. Download multilingual Base or use your own GGML weights. |
 | Screen changes | With built-in Ollama in Guide, opt in to compare labels across a spoken phrase. Ask “What just disappeared?” |
 | Models | Managed Ollama, existing Ollama, LM Studio, llama.cpp, OpenAI, Anthropic and compatible Chat Completions servers. |
-| Classifier | A second model and your own rules can block an action or ask for review. Built-in checks still apply. |
+| Quick commands | A small [local classifier](docs/experiments/IntentRouting.md) can suggest an editable command before you call a model. Press **⌘Return** to edit it. |
+| Action checks | An optional second model and your rules can block an action or ask for review. Built-in checks still apply. |
 | Interrupt | Start a new phrase, move the mouse or type in another app to pause. Resume before any input has started, or edit your request. Stop, close or double Escape to cancel. |
 
 <p align="center"><img src="docs/images/Review.png" width="508" alt="Review in Notes with proposed text, Cancel and Allow once"></p>

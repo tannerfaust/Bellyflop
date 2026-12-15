@@ -15,6 +15,10 @@ Use [Skydive’s documented interactions](../Skydive.md) as a reference. Keep th
 | 3 · Providers and ML | Compare fixed local planning with local lookup, a planner and an independent reviewer. Repeat on user-selected API routes with sample data after consent. | Track verified outcomes, calls, memory, time and cost. No implicit upload or fallback. Check refusals, incomplete replies and endpoint changes. [Routing](Routing.md) and [provider checks](../Providers.md#complete-replies) |
 | 4 · QA and product | Vary layouts and timing, hold out task families and inject failures. | Score final state separately from disallowed intermediate actions. Report both mean success and the fraction passing all three trials. [OSWorld](https://arxiv.org/abs/2404.07972), [ToolSandbox](https://arxiv.org/abs/2408.04682) and [τ-bench](https://arxiv.org/abs/2406.12045) inform these measures. |
 
+## Local intent classification
+
+[Replay 290 typed requests](IntentRouting.md) to compare exact commands, editable suggestions, argument preservation and refusals. The run uses synthetic inputs and no models or system events.
+
 ## Run the small experiments
 
 From the repository root, use Python 3.10 or later. The scripts need no packages, network, API key or device permissions.
