@@ -9,6 +9,7 @@ struct PreferencesView: View {
     @Bindable var app: AppModel
     @Environment(\.colorScheme) private var scheme
     @State private var showShortcuts = false
+    @State private var showActionChecks = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -96,7 +97,9 @@ struct PreferencesView: View {
                     case .start: start
                     case .practice: PracticeView(app: app)
                     case .live: LiveSettings(app: app).onDisappear { app.micCheck?.cancel() }
-                    case .models: ModelsView(app: app)
+                    case .models:
+                        ModelsView(app: app, classifier: $showActionChecks)
+                            .onDisappear { showActionChecks = false }
                     case .control: controls
                     case .access: AccessView(app: app)
                     case .journal: session
@@ -110,13 +113,11 @@ struct PreferencesView: View {
 
     @ViewBuilder private var start: some View {
         PoolArt()
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Take the plunge.").font(.system(size: 30, weight: .semibold)).tracking(-0.9)
-            Text(
-                "Speak or type a request. Bellyflop can point to a control, mark up your screen or work across your Mac apps."
-            )
-            .font(.system(size: 14)).lineSpacing(2).foregroundStyle(.secondary).fixedSize(
-                horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Start with a command").font(.system(size: 28, weight: .semibold)).tracking(-0.8)
+            Text("Open the bar from any app. Type a request and press Return. Press Esc twice to stop.")
+                .font(.system(size: 14)).foregroundStyle(scheme.detail).fixedSize(
+                    horizontal: false, vertical: true)
         }
         HStack(spacing: 18) {
             Button {
@@ -127,35 +128,81 @@ struct PreferencesView: View {
                     Text(app.preferences.shortcut.rawValue).opacity(0.82)
                 }
             }.buttonStyle(Primary())
-            Button(app.installed ? "Choose models" : "Set up a model") { app.page = .models }.buttonStyle(
-                InlineAction())
+            Button("Check permissions") { app.page = .access }.buttonStyle(InlineAction())
+        }
+        Divider()
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                Text("Built-in commands").font(.headline)
+                Spacer()
+                Text(
+                    app.preferences.mode == .guide
+                        ? "Guide · No app control"
+                        : app.preferences.useClassifier
+                            ? "AI checks actions before review" : "No model or key needed"
+                )
+                .font(.callout).foregroundStyle(scheme.detail)
+            }
+            if app.preferences.mode == .guide {
+                example("function", "What is 17 times 19?", "Calculate on this Mac")
+                example("square.and.pencil", "Note Take a break", "Put a note on your screen")
+            } else {
+                example("app", "Open Calculator", "Launch an app by name")
+                example("keyboard", "Type Hello", "Click a text field first, then review the edit")
+            }
         }
         Divider()
         VStack(alignment: .leading, spacing: 12) {
-            Text("Try a built-in command").font(.headline)
-            ForEach(
-                [
-                    ("app", "Open Calculator"), ("square.and.pencil", "Note Take a break"),
-                    ("eraser", "Clear drawings"),
-                ], id: \.1
-            ) { pair in
-                Button {
-                    app.tryExample(pair.1)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: pair.0).frame(width: 19).foregroundStyle(.secondary)
-                        Text(pair.1).font(.system(size: 13.5))
-                        Spacer()
-                        Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.secondary)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
+            Text("Your AI settings").font(.headline)
+            modelRow("cpu", "Other requests", summary(app.preferences.planner), .models)
+            modelRow("waveform", "Live", .live(app.preferences.liveEngine, installed: app.liveInstalled), .live)
+            if app.preferences.useClassifier && app.preferences.mode != .guide {
+                modelRow(
+                    "checkmark.shield", "Action checks", summary(app.preferences.classifier), .models,
+                    actionChecks: true)
             }
         }
-        HStack(spacing: 9) {
-            Image(systemName: "hand.raised")
-            Text("Press Esc twice to stop.").foregroundStyle(.secondary)
-            Button("Manage permissions") { app.page = .access }.buttonStyle(InlineAction())
-        }.font(.callout)
+    }
+
+    private func example(_ icon: String, _ command: String, _ explanation: String) -> some View {
+        Button {
+            app.tryExample(command)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).frame(width: 18).foregroundStyle(scheme.detail)
+                Text(command).fontWeight(.medium)
+                Spacer()
+                Text(explanation).font(.callout).foregroundStyle(scheme.detail).multilineTextAlignment(
+                    .trailing)
+                Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(scheme.detail)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityHint("Puts this command in the bar. Press Return to run it.")
+    }
+
+    private func summary(_ route: Route) -> ModelSummary {
+        let current = app.modelsRoute?.connection == route.connection && app.modelsRoute?.url == route.url
+        return .route(route, installed: app.installed, models: current ? app.modelList : nil)
+    }
+
+    private func modelRow(
+        _ icon: String, _ label: String, _ model: ModelSummary, _ page: Page, actionChecks: Bool = false
+    ) -> some View {
+        Button {
+            showActionChecks = actionChecks
+            app.page = page
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).frame(width: 18).foregroundStyle(scheme.detail)
+                Text(label).fontWeight(.medium).fixedSize()
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(verbatim: model.name).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: model.detail).font(.callout).foregroundStyle(scheme.detail)
+                        .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                }
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(scheme.detail)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityHint("Open \(page.rawValue) settings")
     }
 
     @ViewBuilder private var controls: some View {

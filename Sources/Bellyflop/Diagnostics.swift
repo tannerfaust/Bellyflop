@@ -51,9 +51,27 @@ import SwiftUI
                     url: directory.appending(path: page.rawValue + ".png"))
             }
             let dark = AppModel(preview: true)
+            dark.installed = true
+            dark.liveInstalled = true
+            dark.preferences.liveEngine = .local
+            dark.modelList = [dark.preferences.planner.model]
+            dark.modelsRoute = dark.preferences.planner
             try await write(
                 PreferencesView(app: dark), width: 816, height: 645, url: directory.appending(path: "Dark.png"),
                 dark: true)
+            let hosted = AppModel(preview: true)
+            hosted.preferences.planner = Route(.openAI)
+            hosted.preferences.liveEngine = .google
+            hosted.preferences.classifier = Route(.compatible)
+            hosted.preferences.classifier.url = "https://review.example.org/v1"
+            hosted.preferences.useClassifier = true
+            try await write(
+                PreferencesView(app: hosted), width: 730, height: 645,
+                url: directory.appending(path: "StartHosted.png"))
+            hosted.preferences.mode = .guide
+            try await write(
+                PreferencesView(app: hosted), width: 816, height: 645,
+                url: directory.appending(path: "StartGuide.png"))
             for (name, phase) in [
                 ("Bar", Phase.idle), ("BarLight", Phase.idle), ("Draft", Phase.idle),
                 ("LiveConsent", Phase.idle), ("LiveBar", Phase.idle),
