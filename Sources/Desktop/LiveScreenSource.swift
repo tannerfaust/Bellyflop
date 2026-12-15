@@ -124,6 +124,8 @@ public final class LiveScreenSource {
         try Task.checkCancellation()
         guard token == generation, let (target, display) = session else { throw CancellationError() }
         try current().validate(target, on: display)
+        // A failure can arrive while a previously encoded frame is in flight.
+        guard !feed.streamFailed else { throw DesktopError.noFrame }
     }
 
     private func finishFailedOperation(_ token: Int, error: Error) throws -> Never {
@@ -159,7 +161,6 @@ public final class LiveScreenSource {
                 }
                 do {
                     try self.validate(token)
-                    if feed.streamFailed { throw DesktopError.noFrame }
                 } catch {
                     self.stopIfCurrent(token, reason: error as? DesktopError ?? .stale)
                     return
