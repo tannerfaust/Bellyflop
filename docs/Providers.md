@@ -1,8 +1,39 @@
 # Choosing a model
 
-Start with `qwen3.5:2b` on a Mac with limited memory. Give it OCR text for labelled controls, and use a vision model when the layout matters. Check the proposed target before approving any click. Even a valid JSON action can point at the wrong place.
+Choose **Models** for the regular command bar and **Live** for direct audio and screen input. Each has its own model. The optional classifier under **Models** can review control steps from either.
 
-## Connections
+## Live
+
+| | On this Mac | Gemini Live |
+| --- | --- | --- |
+| Setup | Apple silicon, about 3.4 GB to download, at least 3.6 GB free | Internet access and a Gemini API key with access to `gemini-4-live` |
+| Model input | Gemma 4 E2B receives short audio windows and up to two screen images per request. | Google receives continuous microphone audio and up to one changed screen image per second. |
+| Replies | Text, optional macOS speech and proposed steps | Streaming audio, transcripts and proposed steps |
+| Bellyflop time limit | 30 minutes per session | 9 minutes per session |
+
+Both routes accept typed instructions during a session. Both require Screen Recording. For typed use, turn off the microphone in the sharing prompt. **⌘D** switches the microphone on or off without ending screen sharing. Live always uses Vision, even with regular screen context set to Off. Open the bar over an app with harmless content, press **⇧⌘D** and check the destination before starting. The whole pointer display is in scope. Switching apps or displays stops Live.
+
+**Steps per task** limits proposed desktop steps across the Live session. The default is 12. Regular **Requests per session** covers classifier reviews. Live model inference and streaming have separate limits.
+
+### On this Mac
+
+Choose **Live → On this Mac → Install**. The installer fetches [llama.cpp b13327](https://github.com/ggml-org/llama.cpp/releases/tag/b13327) and two [Gemma 4 E2B files](https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF). It checks the byte counts and SHA-256 hashes in [LiveAssets.swift](../Sources/Bellyflop/LiveAssets.swift) before installing under `~/Library/Application Support/Bellyflop/Live`. Use **Verify** to check the installed files and replace damaged ones. The executable also accepts `--install-live` and `--repair-live`.
+
+The model and its audio and vision encoder run offline. No Ollama server, speech model or API key is required. To keep control reviews local, turn off the classifier or choose a local classifier that does its own inference. **Share once** sends the transcript, app name, rules and proposed action to a remote classifier even with **On this Mac** selected.
+
+**Test microphone and model** needs an existing microphone grant. It plays a short question through the current audio output and pairs the recorded sound with a generated picture of a blue button. Use speakers in a quiet room. This checks the local audio and image path. It does not read the desktop or post input. See the [Gemma model card](https://huggingface.co/google/gemma-4-E2B-it) for supported inputs.
+
+### Gemini Live
+
+1. Check [Google’s API terms](https://aistudio.google.com/docs/terms) and [model pricing](https://aistudio.google.com/docs/models/gemini-4-live#pricing). Google restricts API use to adults developing for professional or business purposes. It requires paid services when making clients available to users in the EEA, Switzerland or the UK.
+2. Create a key for your project in [Google AI Studio](https://aistudio.google.com/apikey). In **Live → Gemini Live**, paste the key and choose **Save**. **Forget** deletes Bellyflop’s local copy. Manage the key itself in [Google AI Studio](https://aistudio.google.com/docs/api-key).
+3. Read the sharing prompt and choose **Stream to Google**. Google receives audio, screen frames, your typed messages, custom instructions and the status of proposed steps. Listening can consume quota or incur charges during silence.
+
+In Guide, **Notice changes** enables proactive video on Google and can increase usage. Switching off **Speak replies aloud** silences playback. Google still generates audio. Use **Stop** to end sharing. Network problems or provider limits may end a session early. Start a new session to reconnect. See Google’s [audio and video formats](https://aistudio.google.com/docs/live-api/capabilities) and [session management](https://aistudio.google.com/docs/live-api/session-management).
+
+## Command bar connections
+
+Start with `qwen3.5:2b` on a Mac with limited memory. Give it OCR text for labelled controls, and use a vision model when the layout matters. Check the proposed target before approving any click. Even a valid JSON action can point at the wrong place.
 
 | Provider | Base URL example | Behaviour |
 | --- | --- | --- |
@@ -74,7 +105,7 @@ We also exercised the Messages adapter against [Ollama’s compatible endpoint](
 
 ## Verification and references
 
-Run `swift test --filter ProvidersTests` for loopback fixtures and request checks. Use `BELLYFLOP_TEST_KEYCHAIN=1 swift test --filter ProvidersTests` to include a temporary synthetic credential at a random .invalid address. The test deletes its item. Hosted requests were checked against documentation and fixtures. No paid provider call was made.
+Run `swift test --filter ProvidersTests` for protocol and request checks. Use `BELLYFLOP_TEST_KEYCHAIN=1 swift test --filter ProvidersTests` to include a temporary synthetic credential at a random .invalid address. The test deletes its item. Fixtures cannot verify a hosted account, model access or streaming latency. The measurements above concern local command bar models. See the [verification record](Testing.md) for separate checks.
 
 - Ollama documents [chat parameters](https://docs.ollama.com/api/chat), [structured outputs](https://docs.ollama.com/capabilities/structured-outputs), [model listing](https://docs.ollama.com/api/tags) and [pull events](https://github.com/ollama/ollama/blob/main/docs/api.md#pull-a-model).
 - [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) and [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) describe response formats, token limits and reasoning effort.

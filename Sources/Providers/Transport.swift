@@ -18,6 +18,12 @@ struct Transport: Sendable {
     private static let local = session(local: true)
     private static let remote = session(local: false)
     private static let downloads = session(local: true, lifetime: 6 * 3600)
+    private static let live = session(local: false, lifetime: 3600)
+
+    /// WebSocket upgrades use the same redirect refusal and cache policy as HTTP.
+    static func webSocket(_ request: URLRequest) -> URLSessionWebSocketTask {
+        live.webSocketTask(with: request)
+    }
 
     private static func session(local: Bool, lifetime: TimeInterval = 150) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral

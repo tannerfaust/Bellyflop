@@ -78,6 +78,41 @@ public final class MacDesktop: Computer {
 
     public func resizeLastMark(larger: Bool) throws { try overlay.resizeLast(larger: larger) }
 
+    /// Compare the provider's last Live image with a new task observation.
+    /// This cannot authorize input. The runner checks session identity and
+    /// freshness, and perform() separately rechecks focus and raw pixels.
+    public func validateLive(_ action: Action, against jpeg: Data, on observation: Observation) throws {
+        try Task.checkCancellation()
+        try action.validate()
+        let targets: [Point]
+        switch action {
+        case .click(let point, _, _), .move(let point), .scroll(_, .some(let point)):
+            targets = [point]
+        case .drag(let from, let to):
+            targets = [from, to]
+        case .scroll(_, nil):
+            guard let observed else { throw DesktopError.changed }
+            let rect = observed.screen.quartz
+            let point = observed.pointer
+            guard rect.contains(point) else { throw DesktopError.display }
+            targets = [
+                Point(
+                    Int(((point.x - rect.minX) * 1000 / rect.width).rounded()),
+                    Int(((point.y - rect.minY) * 1000 / rect.height).rounded()))
+            ]
+        default:
+            return
+        }
+        guard !observation.secure else { throw DesktopError.secure }
+        if let observed {
+            guard observed.screenBacked, observed.focus.app.processIdentifier == observation.pid,
+                observed.screen.id == observation.displayID
+            else { throw DesktopError.stale }
+        }
+        guard let current = observation.jpeg else { throw DesktopError.changed }
+        try TargetCheck.verifyLive(targets, live: jpeg, current: current)
+    }
+
     public func observe(image: Bool, ocr: Bool) async throws -> Observation {
         try Task.checkCancellation()
         guard active else { throw DesktopError.inactive }

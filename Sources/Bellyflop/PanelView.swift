@@ -9,8 +9,11 @@ struct PanelView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     private var stroke: Color { scheme.strong.opacity(contrast == .increased ? 0.46 : 0.145) }
     private var surface: RoundedRectangle { RoundedRectangle(cornerRadius: 19, style: .continuous) }
-    private var canSubmit: Bool { !app.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var busy: Bool { app.phase.active || app.phase == .paused }
+    private var canSubmit: Bool {
+        !app.confirmingLive && (app.live?.listening ?? true)
+            && !app.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private var busy: Bool { app.phase.active || app.phase == .paused || app.live != nil }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
@@ -20,18 +23,24 @@ struct PanelView: View {
                     .font(.system(size: 16, weight: .regular)).textFieldStyle(.plain)
                     .background(alignment: .leading) {
                         if app.draft.isEmpty {
-                            Text(busy ? "Change direction…" : "Ask Bellyflop…")
-                                .font(.system(size: 16)).foregroundStyle(scheme.detail)
-                                .allowsHitTesting(false).accessibilityHidden(true)
+                            Text(
+                                app.live != nil
+                                    ? "Speak or type…" : busy ? "Change direction…" : "Ask Bellyflop…"
+                            )
+                            .font(.system(size: 16)).foregroundStyle(scheme.detail)
+                            .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
                     .focused($editing).onSubmit { app.submitDraft() }
                     .accessibilityLabel("Command")
-                PanelButton(
-                    icon: app.listening ? "mic.fill" : app.starting ? "ellipsis" : "mic",
-                    hint: app.listening ? "Mute (⌘D)" : "Start voice (⌘D)",
-                    color: app.listening ? scheme.notice : scheme.strong
-                ) { app.toggleVoice() }
+                if app.live == nil && !app.confirmingLive {
+                    PanelButton(icon: "waveform", hint: "Start Live (⇧⌘D)") { app.toggleLive() }
+                    PanelButton(
+                        icon: app.listening ? "mic.fill" : app.starting ? "ellipsis" : "mic",
+                        hint: app.listening ? "Mute (⌘D)" : "Start voice (⌘D)",
+                        color: app.listening ? scheme.notice : scheme.strong
+                    ) { app.toggleVoice() }
+                }
                 if busy {
                     Button {
                         app.stop()
@@ -56,6 +65,8 @@ struct PanelView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 12)
+            if let live = app.live { LiveStrip(session: live) }
+            if app.confirmingLive { LiveConsent(app: app) }
             if app.listening {
                 HStack(spacing: 10) {
                     HStack(spacing: 2) {
@@ -90,35 +101,50 @@ struct PanelView: View {
             }
             Rectangle().fill(stroke).frame(height: 1 / scale).padding(.horizontal, 15)
             HStack(spacing: 12) {
-                panelMenu(app.preferences.mode.rawValue.capitalized, symbol: "cursorarrow") {
-                    ForEach(Mode.allCases, id: \.self) { mode in
-                        Button(mode.rawValue.capitalized) { app.preferences.mode = mode }
+                if app.live != nil || app.confirmingLive {
+                    Label(app.preferences.mode == .guide ? "Guide" : "Review", systemImage: "cursorarrow")
+                    Label("Vision", systemImage: "display")
+                    Spacer()
+                    Button(app.preferences.liveEngine == .google ? "Gemini 4 Live" : "Gemma 4 E2B") {
+                        app.openSettings(.live)
                     }
-                }
-                panelMenu(
-                    app.preferences.sight == .off ? "Screen off" : app.preferences.sight.rawValue.capitalized,
-                    symbol: app.preferences.sight == .off ? "eye.slash" : "display"
-                ) {
-                    ForEach(Sight.allCases, id: \.self) { sight in
-                        Button(sight == .off ? "Screen off" : sight == .text ? "Read text" : "Vision + text") {
-                            app.preferences.sight = sight
+                    .buttonStyle(.plain).help("Stop and open Live settings")
+                } else {
+                    panelMenu(app.preferences.mode.rawValue.capitalized, symbol: "cursorarrow") {
+                        ForEach(Mode.allCases, id: \.self) { mode in
+                            Button(mode.rawValue.capitalized) { app.preferences.mode = mode }
                         }
                     }
+                    panelMenu(
+                        app.preferences.sight == .off
+                            ? "Screen off" : app.preferences.sight.rawValue.capitalized,
+                        symbol: app.preferences.sight == .off ? "eye.slash" : "display"
+                    ) {
+                        ForEach(Sight.allCases, id: \.self) { sight in
+                            Button(
+                                sight == .off ? "Screen off" : sight == .text ? "Read text" : "Vision + text"
+                            ) {
+                                app.preferences.sight = sight
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        app.openSettings(.models)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(
+                                systemName: app.preferences.destinations.isEmpty ? "desktopcomputer" : "network"
+                            )
+                            Text(
+                                app.preferences.destinations.isEmpty
+                                    ? app.preferences.planner.title
+                                    : app.preferences.destinations.joined(separator: " + ")
+                            )
+                            .lineLimit(1).truncationMode(.middle)
+                        }.foregroundStyle(app.preferences.destinations.isEmpty ? scheme.detail : scheme.notice)
+                    }.buttonStyle(.plain).help("Models and routing")
                 }
-                Spacer(minLength: 0)
-                Button {
-                    app.openSettings(.models)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: app.preferences.destinations.isEmpty ? "desktopcomputer" : "network")
-                        Text(
-                            app.preferences.destinations.isEmpty
-                                ? app.preferences.planner.title
-                                : app.preferences.destinations.joined(separator: " + ")
-                        )
-                        .lineLimit(1).truncationMode(.middle)
-                    }.foregroundStyle(app.preferences.destinations.isEmpty ? scheme.detail : scheme.notice)
-                }.buttonStyle(.plain).help("Models and routing")
                 PanelButton(icon: "gearshape", hint: "Settings (⌘,)") { app.openSettings(.control) }
                 PanelButton(icon: "xmark", hint: "Close and stop") { app.hidePanel() }
             }
@@ -178,8 +204,12 @@ struct PanelView: View {
             HStack {
                 Text("Paused for you").foregroundStyle(.secondary)
                 Spacer()
-                Button("Edit request") { app.restoreDraft() }.buttonStyle(.plain)
-                if app.canResume { Button("Resume") { app.resume() }.buttonStyle(Primary(compact: true)) }
+                if app.live != nil {
+                    Button("Dismiss") { app.runner.stop() }.buttonStyle(.plain)
+                } else {
+                    Button("Edit request") { app.restoreDraft() }.buttonStyle(.plain)
+                    if app.canResume { Button("Resume") { app.resume() }.buttonStyle(Primary(compact: true)) }
+                }
             }.padding(.horizontal, 18).padding(.bottom, 10)
         case .done(let message):
             HStack(alignment: .top, spacing: 8) {
@@ -202,7 +232,11 @@ struct PanelView: View {
         case .failed(let issue):
             HStack {
                 result(issue).foregroundStyle(scheme.notice)
-                PanelButton(icon: "arrow.clockwise", hint: "Edit request") { app.restoreDraft() }
+                if app.live != nil {
+                    PanelButton(icon: "xmark", hint: "Dismiss") { app.runner.stop() }
+                } else {
+                    PanelButton(icon: "arrow.clockwise", hint: "Edit request") { app.restoreDraft() }
+                }
             }.padding(.leading, 19).padding(.trailing, 11).padding(.bottom, 10)
         }
     }

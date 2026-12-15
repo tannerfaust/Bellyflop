@@ -200,6 +200,58 @@ public enum Policy {
         phase = .running("Starting…")
     }
 
+    /// A live provider may propose one untrusted step. A spoken hypothesis
+    /// can never enter the direct-command path or be resumed as a new task.
+    public func proposeLive(
+        _ action: Action, heard: String, target: VoiceTarget, jpeg: Data,
+        settings: Settings, validate: @escaping @MainActor (Action, Data, Observation) throws -> Void
+    ) {
+        cancel()
+        let current = generation
+        inputStarted = false
+        lastGoal = ""
+        task = Task {
+            guard current == generation else { return }
+            do {
+                try Task.checkCancellation()
+                guard settings.sight == .vision, !jpeg.isEmpty else {
+                    throw FlightError.message("Live requires Vision. Check screen access.")
+                }
+                guard !action.controlsMac || !heard.trimmed.isEmpty else {
+                    throw FlightError.message("No user request was available for this step.")
+                }
+                switch action {
+                case .answer, .ask, .wait: throw FlightError.message("Expected a desktop step.")
+                default: break
+                }
+                try action.validate()
+                let frame = try await scene(.vision)
+                guard target.matches(frame) else {
+                    throw FlightError.message("The active app or display changed. Start Live again.")
+                }
+                try validate(action, jpeg, frame)
+                var safe = settings
+                if safe.mode == .assist { safe.mode = .review }
+                try await perform(action, String(heard.prefix(2000)), frame, safe, direct: false, live: true)
+                try Task.checkCancellation()
+                guard current == generation else { return }
+                if case .type = action {
+                    phase = .done("Typed the requested text.")
+                } else {
+                    phase = .done(action.summary)
+                }
+            } catch {
+                guard current == generation else { return }
+                phase = .failed(error.localizedDescription)
+            }
+            if current == generation {
+                computer.endObservation()
+                task = nil
+            }
+        }
+        phase = .running("Checking the current screen…")
+    }
+
     private func remember(_ line: String) {
         history.append(String(line.prefix(2000)))
         if history.count > 32 { history.removeFirst(history.count - 32) }
@@ -214,12 +266,18 @@ public enum Policy {
         guard accepted else { throw CancellationError() }
     }
 
-    private func authorize(_ settings: Settings) async throws {
+    private func authorize(_ settings: Settings, liveReview: Bool = false) async throws {
         try Task.checkCancellation()
         guard calls < settings.maxCalls else {
             throw FlightError.message("Session request limit reached. Start a new session to continue.")
         }
-        if let destination = settings.destination, allowedDestination != destination {
+        if let destination = settings.destination, liveReview {
+            try await requestApproval(
+                Approval(
+                    "Check this step with \(destination)?",
+                    "Share this request’s transcript, app name, classifier rules and proposed step with the classifier. No screen or audio is sent to it.",
+                    button: "Share once", kind: .sharing))
+        } else if let destination = settings.destination, allowedDestination != destination {
             try await requestApproval(
                 Approval(
                     "Share with \(destination)?",
@@ -237,8 +295,10 @@ public enum Policy {
         }
     }
 
-    private func predict(_ request: Request, settings: Settings) async throws -> String {
-        try await authorize(settings)
+    private func predict(_ request: Request, settings: Settings, liveReview: Bool = false) async throws
+        -> String
+    {
+        try await authorize(settings, liveReview: liveReview)
         calls += 1
         phase = .running(request.review ? "Checking the next step…" : "Thinking…")
         try Task.checkCancellation()
@@ -470,7 +530,8 @@ public enum Policy {
         throw FlightError.message("Couldn’t find “\(query)” on this display.")
     }
     private func perform(
-        _ action: Action, _ goal: String, _ frame: Observation, _ settings: Settings, direct: Bool
+        _ action: Action, _ goal: String, _ frame: Observation, _ settings: Settings, direct: Bool,
+        live: Bool = false
     ) async throws {
         try Task.checkCancellation()
         try action.validate()
@@ -482,7 +543,7 @@ public enum Policy {
         if action.controlsMac && settings.classifier {
             let review = Planner.classification(
                 goal: goal, action: action, app: frame.app, rules: settings.rules)
-            let reply = try await predict(review, settings: settings)
+            let reply = try await predict(review, settings: settings, liveReview: live)
             guard let result = try? Planner.verdict(reply), result != .block else {
                 throw FlightError.message("The classifier didn’t approve this step.")
             }
@@ -511,7 +572,9 @@ public enum Policy {
             try await computer.perform(action, on: frame, pace: settings.pace)
         }
         try Task.checkCancellation()
-        if case .type = action {
+        if live {
+            // Live input and results never enter a future planner request.
+        } else if case .type = action {
             remember("Performed: Typed text")
         } else {
             remember("Performed: \(action.summary)")

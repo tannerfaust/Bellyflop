@@ -10,9 +10,12 @@ Run from the project root with Xcode selected.
 | `xcrun swift-format lint --strict -r Sources Tests` | Swift style checks |
 | `Scripts/build.sh` | Release build, verified whisper.cpp source download, static speech helper, ad hoc signing and bundle verification |
 | `Scripts/package.sh` | ZIP, extraction check, home-path scan, dependency audit and SHA-256 file in `.build/distribution` |
-| `Scripts/test-all.sh` | All opt-in tests plus command bar, Whisper and local model checks on a Mac with a logged-in graphical session |
+| `Scripts/test-all.sh` | Command bar, Whisper, temporary installer downloads, Keychain and local planner checks in a logged-in session |
+| `Scripts/test-live.sh model` | Local Gemma on generated audio, changing images and a spoken action, without desktop or microphone access |
+| `Scripts/test-live.sh microphone` | Plays a question through speakers, captures it with a real microphone and pairs it with a generated image |
+| `BELLYFLOP_FIELD=1 Scripts/test-live.sh desktop` | **Real desktop input, screen capture and microphone** in a separate disposable pad. [Read setup and safety notes first](../Scripts/Field/README.md). |
 
-For the full test, install the managed Qwen3.5 2B model and Whisper Base, ensure the Samantha system voice is available, then quit the app. The script uses port 21438, temporarily writes an isolated test Keychain entry, downloads fresh test copies of the two installer assets and transcribes a generated WAV. It does not use the microphone. Allow roughly 1 GB of additional temporary disk space.
+For `Scripts/test-all.sh`, install the managed Qwen3.5 2B model and Whisper Base, ensure the Samantha system voice is available, then quit the app. The script uses port 21438, temporarily writes an isolated test Keychain entry, downloads fresh test copies of the two installer assets and transcribes a generated WAV. It does not use the microphone. Allow roughly 1 GB of additional temporary disk space.
 
 The app executable also supports dry runs and UI snapshots.
 
@@ -24,7 +27,30 @@ app=.build/Bellyflop.app/Contents/MacOS/Bellyflop
 "$app" --render .build/previews
 ```
 
-## Preview test record
+## Live test setup
+
+For local Live tests, install the model on Apple silicon via **Live → Install**. The CLI offers `--install-live` and `--repair-live`. Run each command separately. The hardware checks require an existing microphone grant on the test host and audible output through speakers. For desktop tests, keep the display free of sensitive content and leave the pointer still. The tests never change permissions.
+
+For additional installer coverage, set `BELLYFLOP_RUNTIME_FIXTURE` to a local copy of the pinned [llama.cpp macOS arm64 archive](https://github.com/ggml-org/llama.cpp/releases/download/b13327/llama-b13327-bin-macos-arm64.tar.gz) when running `swift test`. The test verifies the archive, extracts it in a temporary directory and checks the runtime manifest.
+
+## 0.2.0 · Live
+
+The 15 December 2026 run used an M2 Pro Mac with 16 GB, macOS 27.0.1, Xcode 27.2 and Swift 6.4.2. Results are observations on this hardware. Speech came from synthesized English prompts. Accuracy and timing vary with the model, room, display and device.
+
+| Path | Observation |
+| --- | --- |
+| Swift Testing | 214 checks across separate runs including opt-ins. Flight 69, Desktop 40, Voice 40, Providers 27 and app 38. The first 208 ran together. Two model checks, one acoustic test and three Live field tests ran separately. |
+| Local model | Four combinations of two audio questions and two images returned the matching color or number. A 7.92 s replay produced four early updates. The final answer used the changed number, 83. |
+| Physical microphone | A speaker played a question about a blue button. The mic supplied 53 full 60 ms packets. The local model recognized the question and answered blue. |
+| Desktop control | The separate pad received the exact Unicode string, a left keypress, a scroll, a drag and a click. A stale red frame failed validation after the marker turned green. Idle frames and capture shutdown were checked. |
+| Spoken edit | A live spoken instruction produced one typing proposal. The test approved only a matching request for the literal word `hello` in the pinned pad. The pad confirmed receipt. |
+| Silent observation | Guide started muted. It identified the change to 83 on the real display without a typed or spoken question. |
+| Live voice and display | The pad changed from 61 to 83 during speech. The app returned an update before the voice stopped, then answered 83. A typed question while muted, microphone resume and double Escape were checked. |
+| Hosted transport | A local WebSocket fixture exercised the Gemini Live protocol, including interleaved microphone packets and JPEGs, transcripts, audio, tool results, cancellation and failure. No billable Google session was used. |
+
+The hardware runner uses production capture, inference, review and input code with temporary preferences. The runner and the installed app have independent macOS permission identities. A pass in one does not establish grants in the other. Check **Access** in the installed copy.
+
+## 0.1.0 · Original preview
 
 Test host on 14–15 December 2026 was an Apple silicon Mac with 16 GB memory, macOS 27.0.1, Xcode 27.2 and Swift 6.4.2.
 
@@ -40,7 +66,7 @@ Test host on 14–15 December 2026 was an Apple silicon Mac with 16 GB memory, m
 | Further checks | Synthetic English and Russian audio transcribed through the bundled helper. Local Qwen identified Save from a Russian request, drew two pointers at distinct coordinates and waited for a simulated download status to change before reporting completion. A separate Guide test recovered “Downloading 35%” after the label changed to “Download complete”. |
 | Delivery | Local release package, independent source build, signature and unpacked app checks. |
 
-The default suite skips four optional tests for networking, Keychain and the external helper. Performance on the small synthetic tasks is not a benchmark of real desktop reliability. See [model measurements](Providers.md).
+The 0.1.0 default suite skipped four optional tests for networking, Keychain and the external helper. Performance on the small synthetic tasks is not a benchmark of real desktop reliability. See [model measurements](Providers.md).
 
 ## Manual checks for new hardware
 
@@ -52,4 +78,4 @@ Use disposable content in a blank document. Avoid testing on a live inbox or che
 4. Try both voice engines with a physical microphone. Verify mute, silence, interruption, language handling and device disconnection.
 5. For a hosted model, use a dedicated test key and synthetic screen. Decline sharing first, then start a clean session and verify the recipient before consenting. Check provider-side usage.
 
-The preview test record does not certify live permission-gated screen recording, input injection, microphone hardware, paid API accounts, notarization or interactive use on other hardware and macOS versions. [GitHub Actions](https://github.com/tannerfaust/Bellyflop/actions) checks the default suite and packaging on hosted Intel and Apple silicon Macs.
+These results do not certify paid API accounts, notarization or interactive use on other hardware and macOS versions. [GitHub Actions](https://github.com/tannerfaust/Bellyflop/actions) checks the default suite and packaging on hosted Intel and Apple silicon Macs.

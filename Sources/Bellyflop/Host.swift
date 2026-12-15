@@ -113,6 +113,12 @@ final class Deck: NSPanel {
                 self.state.escape()
                 return nil
             }
+            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
+                event.charactersIgnoringModifiers?.lowercased() == "d"
+            {
+                if !event.isARepeat { self.state.toggleLive() }
+                return nil
+            }
             if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
                 switch event.charactersIgnoringModifiers {
                 case "d":
@@ -142,7 +148,9 @@ final class Deck: NSPanel {
             smokeTest()
             return
         }
-        if !UserDefaults.standard.bool(forKey: "hasOpened") || !state.hotkeyIssue.isEmpty {
+        if CommandLine.arguments.contains("--access") {
+            showSettings(.access)
+        } else if !UserDefaults.standard.bool(forKey: "hasOpened") || !state.hotkeyIssue.isEmpty {
             showSettings(.start)
         } else {
             showPanel()
@@ -169,15 +177,21 @@ final class Deck: NSPanel {
         updateStatus()
     }
     @objc func endPractice() {
+        state.micCheck?.cancel()
         NotificationCenter.default.post(name: Notification.Name("BellyflopStopPractice"), object: nil)
     }
     @objc func sleeping() { dismiss() }
     @objc func screenChange() {
+        if state.live != nil { state.stop() }
         lastScreen = nil
         position()
     }
     @objc func toggle() { panel.isVisible ? dismiss() : showPanel() }
     @objc func controls() { showSettings(.control) }
+    @objc func showLive() {
+        if !panel.isVisible { showPanel() }
+        state.toggleLive()
+    }
     @objc func newSession() {
         state.reset()
         showPanel()
@@ -200,7 +214,8 @@ final class Deck: NSPanel {
     private func actions() -> NSMenu {
         let menu = NSMenu()
         for (title, action) in [
-            ("Show or hide bar", #selector(toggle)), ("Stop", #selector(stop)),
+            ("Show or hide bar", #selector(toggle)), ("Live session", #selector(showLive)),
+            ("Stop", #selector(stop)),
             ("Clear drawings", #selector(clear)), ("New session", #selector(newSession)),
             ("Settings…", #selector(controls)), ("Report an issue…", #selector(issue)),
         ] {
@@ -241,7 +256,10 @@ final class Deck: NSPanel {
     private func updateStatus() {
         guard let button = item?.button else { return }
         let active = state.phase.active || state.listening
-        let symbol = state.listening ? "waveform" : active ? "stop.circle.fill" : "water.waves"
+        let symbol =
+            state.live != nil
+            ? "waveform.circle.fill"
+            : state.listening ? "waveform" : active ? "stop.circle.fill" : "water.waves"
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Bellyflop")
         button.toolTip = "Bellyflop  \(state.preferences.shortcut.rawValue) · Right-click for settings"
     }

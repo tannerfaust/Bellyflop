@@ -62,7 +62,8 @@ struct PreferencesView: View {
                                 [
                                     ("Show or hide", app.preferences.shortcut.rawValue),
                                     ("Send request", "Return"),
-                                    ("Toggle voice", "⌘D"), ("Open settings", "⌘,"), ("Stop task", "Esc  Esc"),
+                                    ("Toggle voice", "⌘D"), ("Live in bar", "⇧⌘D"), ("Open settings", "⌘,"),
+                                    ("Stop task", "Esc  Esc"),
                                 ], id: \.0
                             ) { item in
                                 HStack {
@@ -94,6 +95,7 @@ struct PreferencesView: View {
                     switch app.page {
                     case .start: start
                     case .practice: PracticeView(app: app)
+                    case .live: LiveSettings(app: app).onDisappear { app.micCheck?.cancel() }
                     case .models: ModelsView(app: app)
                     case .control: controls
                     case .access: AccessView(app: app)
@@ -295,7 +297,7 @@ struct AccessView: View {
             }.labelsHidden().pickerStyle(.segmented).frame(width: 232)
         }
         caption(
-            "Text reads visible words on your pointer’s display. Vision adds a picture. With screen context off, the planner can still see the active app name. Changing context starts a new session."
+            "For regular commands, Text reads visible words and Vision adds a picture. Off still shares the app name. Live asks separately to share your pointer’s entire display."
         )
         Divider()
         permission("Screen Recording", "Read text and locate controls.", screen, "Privacy_ScreenCapture") {
@@ -303,23 +305,45 @@ struct AccessView: View {
             refresh()
         }
         permission(
-            "Accessibility", "Click, type and detect keyboard takeover.", control, "Privacy_Accessibility"
+            Self.accessName, "Click, type and detect keyboard takeover.", control, "Privacy_Accessibility"
         ) {
-            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
+            if AXIsProcessTrusted() {
+                _ = CGRequestPostEventAccess()
+            } else {
+                let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+                _ = AXIsProcessTrustedWithOptions(options)
+            }
+            refresh()
         }
-        permission("Microphone", "Listen while voice mode is on.", mic, "Privacy_Microphone") { startVoice() }
+        permission("Microphone", "Listen during voice, Live or a microphone test.", mic, "Privacy_Microphone") {
+            guard AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else {
+                openPrivacy("Privacy_Microphone")
+                return
+            }
+            Task { @MainActor in
+                _ = await AVCaptureDevice.requestAccess(for: .audio)
+                refresh()
+            }
+        }
         if app.preferences.voiceEngine == .apple {
             permission(
                 "Speech Recognition", "Transcribe on this Mac with Apple Speech.", speech,
                 "Privacy_SpeechRecognition"
-            ) { startVoice() }
+            ) {
+                guard SFSpeechRecognizer.authorizationStatus() == .notDetermined else {
+                    openPrivacy("Privacy_SpeechRecognition")
+                    return
+                }
+                SFSpeechRecognizer.requestAuthorization { _ in
+                    Task { @MainActor in refresh() }
+                }
+            }
         } else {
             Label("Whisper uses the microphone without Apple Speech.", systemImage: "waveform").font(.callout)
         }
         Divider()
         caption(
-            "If macOS asks you to reopen Bellyflop, quit and launch it again. Screen Recording and Accessibility are separate permissions. Keep passwords and other sensitive windows out of view."
+            "If a switch looks on but the check stays empty, quit and reopen Bellyflop. After a build change, select the current copy in System Settings. Keep private windows out of view."
         )
         HStack {
             Button("Show app in Finder") {
@@ -333,14 +357,20 @@ struct AccessView: View {
             refresh()
         }
     }
-    private func startVoice() {
-        app.openPanel()
-        app.toggleVoice()
+    static var accessName: String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        if version.majorVersion == 27 && version.minorVersion < 3 { return "Device Control and Data Access" }
+        return "Accessibility"
+    }
+    private func openPrivacy(_ link: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(link)") {
+            NSWorkspace.shared.open(url)
+        }
     }
     private func refresh() {
         guard !app.previewing else { return }
         screen = CGPreflightScreenCaptureAccess()
-        control = AXIsProcessTrusted()
+        control = AXIsProcessTrusted() && CGPreflightPostEventAccess()
         mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         speech = SFSpeechRecognizer.authorizationStatus() == .authorized
     }
@@ -356,16 +386,13 @@ struct AccessView: View {
             }
             Spacer()
             if !ready {
-                Button(
-                    link.contains("Speech") || link.contains("Microphone") ? "Start voice" : "Request",
-                    action: action)
+                Button("Request", action: action).accessibilityLabel("Request " + title)
             }
             Button {
-                NSWorkspace.shared.open(
-                    URL(string: "x-apple.systempreferences:com.apple.preference.security?\(link)")!)
+                openPrivacy(link)
             } label: {
                 Image(systemName: "arrow.up.forward.square")
-            }.buttonStyle(.plain).help("Open System Settings")
+            }.buttonStyle(.plain).help("Open System Settings").accessibilityLabel("Open " + title + " settings")
         }
     }
 }

@@ -1,21 +1,28 @@
 import CoreImage
 import CoreML
+import CryptoKit
 import Flight
 import ScreenCaptureKit
 import Vision
 import os
 
-/// A stream is scoped to one task and one display. Pulling a frame does not
-/// activate capture again until the display changes or the task ends.
+/// A stream belongs to one task or Live session on a single display.
+/// Clicks and drags additionally require an independent fresh frame.
 @MainActor
-final class ScreenFeed {
+final class ScreenFeed: LiveFrameFeed {
+    private let live: Bool
     private var stream: SCStream?
     private var source: FrameCache?
     private var display: DisplaySpace?
     private var generation = 0
     private var capture: (filter: SCContentFilter, config: SCStreamConfiguration)?
+    private var verification: (stream: SCStream, frames: FrameCache)?
     private var excluded = Set<pid_t>()
     private var reference: CGImage?
+
+    init(live: Bool = false) { self.live = live }
+
+    var streamFailed: Bool { source?.invalidated ?? false }
 
     private static func protectedProcesses() -> Set<pid_t> {
         Set(
@@ -27,6 +34,7 @@ final class ScreenFeed {
 
     func stop() {
         generation &+= 1
+        stopVerification()
         source?.invalidate()
         source = nil
         stream?.stopCapture(completionHandler: nil)
@@ -38,6 +46,7 @@ final class ScreenFeed {
     }
 
     func read(_ screen: DisplaySpace, jpeg: Bool, ocr: Bool) async throws -> Frame {
+        guard !live else { throw DesktopError.inactive }
         guard CGPreflightScreenCaptureAccess() else { throw DesktopError.recording }
         reference = nil
         if display != screen || source == nil || excluded != Self.protectedProcesses() {
@@ -56,21 +65,62 @@ final class ScreenFeed {
         return frame
     }
 
-    /// A fresh still using the exact stream filter catches a changed target
-    /// even if the stream went idle during a model call or user review.
+    // A live feed can produce only JPEGs. It never creates a task observation,
+    // retains a click reference, changes displays or restarts itself.
+    func startLive(on screen: DisplaySpace) async throws {
+        guard live else { throw DesktopError.inactive }
+        stop()
+        try Task.checkCancellation()
+        guard CGPreflightScreenCaptureAccess() else { throw DesktopError.recording }
+        try await start(on: screen)
+    }
+
+    func latestLive() async throws -> Data? {
+        guard live, let source, display != nil else { throw DesktopError.inactive }
+        guard excluded == Self.protectedProcesses() else { throw DesktopError.stale }
+        let data = try await source.liveJPEG()
+        try Task.checkCancellation()
+        guard source === self.source else { throw CancellationError() }
+        guard excluded == Self.protectedProcesses() else { throw DesktopError.stale }
+        return data
+    }
+
+    /// A fresh first frame checks a target even when the original stream
+    /// went idle during user review. Use the same rendering and color pipeline
+    /// as the observation. Screenshot and stream resampling can differ.
     func verify(_ points: [Point], on screen: DisplaySpace) async throws {
         try Task.checkCancellation()
         guard screen == display, let reference, let capture, let source, source.available,
             CGPreflightScreenCaptureAccess(), excluded == Self.protectedProcesses()
         else { throw DesktopError.changed }
-        let fresh = try await SCScreenshotManager.captureImage(
-            contentFilter: capture.filter,
-            configuration: capture.config)
+        guard verification == nil else { throw DesktopError.changed }
+        let frames = FrameCache()
+        let verifier = SCStream(filter: capture.filter, configuration: capture.config, delegate: frames)
+        try verifier.addStreamOutput(
+            frames, type: .screen,
+            sampleHandlerQueue: DispatchQueue(label: "Bellyflop.target", qos: .userInitiated))
+        verification = (verifier, frames)
+        defer { if verification?.frames === frames { stopVerification() } }
+        try await verifier.startCapture()
+        guard verification?.frames === frames else {
+            try? await verifier.stopCapture()
+            throw CancellationError()
+        }
+        guard let fresh = try await frames.read(jpeg: false, ocr: false).pixels else {
+            throw DesktopError.changed
+        }
         try Task.checkCancellation()
         guard source === self.source, source.available, reference === self.reference,
-            excluded == Self.protectedProcesses()
+            verification?.frames === frames, frames.available,
+            CGPreflightScreenCaptureAccess(), excluded == Self.protectedProcesses()
         else { throw DesktopError.changed }
         try TargetCheck.verify(points, original: reference, current: fresh)
+    }
+
+    private func stopVerification() {
+        verification?.frames.invalidate()
+        verification?.stream.stopCapture(completionHandler: nil)
+        verification = nil
     }
 
     private func start(on screen: DisplaySpace) async throws {
@@ -91,15 +141,17 @@ final class ScreenFeed {
         guard blocked.contains(where: { $0.processID == getpid() }) else { throw DesktopError.unavailable }
         let filter = SCContentFilter(display: target, excludingApplications: blocked, exceptingWindows: [])
         let config = SCStreamConfiguration()
-        config.width = Int(screen.captureSize.width)
-        config.height = Int(screen.captureSize.height)
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 12)
-        config.queueDepth = 4
+        let size = live ? FrameCache.liveSize(screen.quartz.size) : screen.captureSize
+        config.width = Int(size.width)
+        config.height = Int(size.height)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: live ? 6 : 12)
+        config.queueDepth = live ? 3 : 4
         config.pixelFormat = kCVPixelFormatType_32BGRA
+        // App and review cursors would move between Live and task snapshots.
         config.showsCursor = false
         config.colorSpaceName = CGColorSpace.sRGB
         config.capturesAudio = false
-        config.streamName = "Bellyflop"
+        config.streamName = live ? "Bellyflop Live" : "Bellyflop"
         let source = FrameCache()
         let stream = SCStream(filter: filter, configuration: config, delegate: source)
         try stream.addStreamOutput(
@@ -113,7 +165,7 @@ final class ScreenFeed {
             guard token == generation else { throw CancellationError() }
             guard protected == Self.protectedProcesses() else { throw DesktopError.stale }
             excluded = protected
-            capture = (filter, config)
+            if !live { capture = (filter, config) }
             display = screen
         } catch {
             // stop() may have raced the asynchronous start.
@@ -242,14 +294,18 @@ package struct Frame: Sendable {
 final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var latest: CVPixelBuffer?
+    private var timestamp = -Double.infinity
+    private var lastJPEG: SHA256.Digest?
     private var stopped = false
     private let context = CIContext(options: [.cacheIntermediates: false])
 
     var available: Bool { lock.withLock { !stopped && latest != nil } }
+    var invalidated: Bool { lock.withLock { stopped } }
 
     func invalidate() {
         lock.withLock {
             latest = nil
+            lastJPEG = nil
             stopped = true
         }
     }
@@ -262,17 +318,74 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
                 as? [[SCStreamFrameInfo: Any]],
             let raw = info.first?[.status] as? Int, let status = SCFrameStatus(rawValue: raw)
         else { return }
-        accept(status, image: sample.imageBuffer)
+        let ticks = info.first?[.displayTime] as? UInt64
+        let presented = ticks.flatMap { $0 == 0 ? nil : CMClockMakeHostTimeFromSystemUnits($0).seconds }
+        accept(status, image: sample.imageBuffer, at: presented)
     }
 
-    func accept(_ status: SCFrameStatus, image: CVPixelBuffer?) {
+    static var now: TimeInterval { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+
+    func accept(_ status: SCFrameStatus, image: CVPixelBuffer?, at time: TimeInterval? = nil) {
         switch status {
         case .complete:
-            lock.withLock { if !stopped { latest = image } }
+            let now = Self.now
+            let presented = time ?? now
+            lock.withLock {
+                guard !stopped, presented.isFinite, presented > timestamp, presented <= now + 0.1
+                else { return }
+                timestamp = presented
+                latest = image
+            }
         case .idle, .started: break
         case .stopped, .suspended, .blank: invalidate()
         @unknown default: invalidate()
         }
+    }
+
+    static func liveSize(_ size: CGSize) -> CGSize {
+        let scale = min(1, 896 / max(1, size.width, size.height))
+        return CGSize(
+            width: max(1, (size.width * scale).rounded()),
+            height: max(1, (size.height * scale).rounded()))
+    }
+
+    /// Consume the latest complete image once, without a frame queue. Idle
+    /// deliveries, replaced frames and previously sent pixels cost no network.
+    func liveJPEG() async throws -> Data? {
+        try Task.checkCancellation()
+        let (buffer, time) = try lock.withLock {
+            guard !stopped else { throw DesktopError.noFrame }
+            defer { latest = nil }
+            return (latest, timestamp)
+        }
+        guard let buffer, Self.now - time <= 2.5 else { return nil }
+        var image = CIImage(cvPixelBuffer: buffer)
+        let size = Self.liveSize(image.extent.size)
+        if image.extent.size != size {
+            image = image.transformed(
+                by: CGAffineTransform(
+                    scaleX: size.width / image.extent.width, y: size.height / image.extent.height
+                )
+            ).cropped(to: CGRect(origin: .zero, size: size))
+        }
+        let data = try encode(image, quality: 0.70)
+        guard data.count <= 1_000_000 else { throw DesktopError.noFrame }
+        let digest = SHA256.hash(data: data)
+        try Task.checkCancellation()
+        return try lock.withLock {
+            guard !stopped else { throw DesktopError.noFrame }
+            guard timestamp == time, Self.now - time <= 2.5, digest != lastJPEG else { return nil }
+            lastJPEG = digest
+            return data
+        }
+    }
+
+    private func encode(_ image: CIImage, quality: Double) throws -> Data {
+        let key = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let data = context.jpegRepresentation(of: image, colorSpace: space, options: [key: quality])
+        else { throw DesktopError.noFrame }
+        return data
     }
 
     func read(jpeg: Bool, ocr: Bool) async throws -> Frame {
@@ -289,17 +402,7 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
                     throw DesktopError.noFrame
                 }
                 var frame = Frame(pixels: cg)
-                if jpeg {
-                    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                        let data = context.jpegRepresentation(
-                            of: image, colorSpace: space,
-                            options: [
-                                CIImageRepresentationOption(
-                                    rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.8
-                            ])
-                    else { throw DesktopError.noFrame }
-                    frame.jpeg = data
-                }
+                if jpeg { frame.jpeg = try encode(image, quality: 0.8) }
                 if ocr { frame.text = try await Frame.recognize(cg) }
                 guard !lock.withLock({ stopped }) else { throw DesktopError.noFrame }
                 return frame

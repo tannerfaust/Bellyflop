@@ -8,7 +8,8 @@ Open it from the Dock, the wave in the menu bar or **⌃⌥Space**. Drag the div
 | --- | --- |
 | ⌃⌥Space | Show or hide the bar. Choose another shortcut under Controls. |
 | Return | Submit the draft. At the halfway budget pause, continue without losing the draft. App actions and sharing still require their own buttons. |
-| ⌘D | Toggle the microphone while the bar has focus. |
+| ⇧⌘D | Start or stop Live in the bar. Each new session asks before sharing. |
+| ⌘D | Toggle the microphone while the bar has focus. In Live, screen sharing continues. |
 | ⌘, | Open Controls. |
 | Esc twice within a second | Cancel work and stop listening. Global keyboard monitoring requires Accessibility. |
 | ⌘W | Close the focused bar or settings window. |
@@ -41,6 +42,20 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 Both watches stop if a new observation comes from another app or display. Choose `Watch for` when you know the full label. Use `Watch until` for a condition that needs interpretation. Its limit counts observations. Skipping duplicate requests can reach the limit sooner.
 
 For screen commands, grant Screen Recording and separately choose **Text** or **Vision**. Text uses Apple Vision OCR locally. Vision sends the selected model a JPEG as well. **Off** still includes the active app name in model prompts. App input needs **Accessibility**. You can open the app’s location in Finder from Access if the system asks you to add it. Relaunch after granting access if macOS requests it.
+
+## Live
+
+<p><img src="images/Live.png" width="680" alt="Local Live settings, model verification and a microphone check"></p>
+
+1. Open **Settings → Live**. On Apple silicon, choose **On this Mac → Install**. With speakers and microphone access, **Test microphone and model** plays a short question and uses a generated sample picture. For a hosted session, see [Gemini Live setup](Providers.md#gemini-live).
+2. In **Access**, enable Screen Recording. Enable Microphone for speech. App input needs Accessibility, called **Device Control and Data Access** on some macOS versions. A grant applies to a particular build. If a check stays empty, relaunch and verify the selected copy using **Show app in Finder**. Granting permission does not start recording.
+3. Open an app with harmless content. Choose **Guide** in the command bar for explanations. Use **⌃⌥Space** to show the bar and **⇧⌘D** to open the sharing prompt. Check the recipient, hide private windows and notifications, then start. Turn off the microphone in the prompt to start with typing only.
+4. Ask “What number is on the screen now?” Change it while speaking. On this Mac, brief previews can update while you talk. Pause for the final answer. Short turns under 24 seconds work best. Only finished requests can propose input locally.
+5. Use **⌘D** to mute or enable the mic and the speaker button to interrupt a spoken reply. Muting keeps the screen connected. Use **Stop** or **Esc twice** to end sharing. Switching apps or displays also ends Live.
+
+Live shares the whole display under your pointer, even with regular screen context Off. It lasts up to 30 minutes locally or 9 minutes on Google. **Review** and **Assist** both ask for approval before each control step. A remote classifier can receive text with separate consent. Check the target and action carefully. Say or type a new instruction to redirect the session.
+
+For commentary during silence, choose **Guide** and turn on **Live → Notice changes**. This option uses additional inference and may use paid tokens on Google. The local model compares two images at most once every four seconds. Brief changes can be missed. **Speak replies aloud** is optional. Microphone input is suppressed during playback to reduce echoes.
 
 ## Take over
 
@@ -76,6 +91,6 @@ While speaking, look for **Reading labels**. Ask “What was the progress percen
 
 ## Files and removal
 
-The managed runtime, Ollama weights and default speech model live in `~/Library/Application Support/Bellyflop`. A custom speech file stays in its original location. For full removal, remove saved keys for each endpoint in Models, quit the app, then move the app and its support folder to Trash. Remove permissions in Privacy & Security. Preferences use the domain `io.github.tannerfaust.Bellyflop`. External model servers are independent.
+The managed runtimes, Live assets, Ollama weights and default speech model live in `~/Library/Application Support/Bellyflop`. A custom speech file stays in its original location. For full removal, remove saved keys for each endpoint in Models and Live, quit the app, then move the app and its support folder to Trash. Remove permissions in Privacy & Security. Preferences use the domain `io.github.tannerfaust.Bellyflop`. External model servers are independent.
 
 To free space for a single managed model, choose its exact ID under **Models** and use **Remove model**. Confirm the name. This control is unavailable for an existing external Ollama installation. The planner and classifier can share weights, so both may need a new selection after removal.

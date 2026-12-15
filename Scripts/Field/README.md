@@ -1,0 +1,43 @@
+# Native control check
+
+This opt-in test posts **real Mac input** to a separate, temporary test window. Use a dedicated Mac session with no sensitive windows or notifications. The host must already have Screen Recording and Accessibility access. The test checks both permissions before opening the pad.
+
+From the repository root, build the two test applications with Xcode’s Swift toolchain.
+
+~~~sh
+Scripts/Field/build.sh
+~~~
+
+Place the pointer on the display to test, then run this command and leave the mouse and keyboard alone.
+
+~~~sh
+BELLYFLOP_FIELD=1 Scripts/Field/run.sh
+~~~
+
+Move the pointer or press **Esc** to interrupt. The pointer can remain at the last test location. Switching applications, losing permissions or missing a receipt also ends the run. The controller has a 30-second deadline once the pad launches. The pad closes independently after 40 seconds.
+
+The pad covers the chosen display. The runner checks its process ID, display, focus and Accessibility hit targets before input. It checks a red-to-green marker through Live, idle frames, stream shutdown and rejection of a changed target. Then it uses the production desktop controller to type Unicode, move the insertion point left, scroll down, drag between two targets and click a third. Each pass requires a receipt from the pad process. Temporary receipts are empty files in a private directory. Images stay in memory. The check uses no models, network, microphone or clipboard.
+
+The standalone runner can have a different permission identity from Bellyflop. A missing permission stops the test. The scripts never modify system permissions. Both applications build under `.build/field` by default. To change the output path, use the same `FIELD_BUILD_DIR` for both scripts. The test applications are excluded from the shipping app.
+
+## Complete Live check
+
+After installing local Gemma on Apple silicon, run this in a quiet room with speakers and an already authorized microphone. The command posts real input and plays two short questions. It uses a disposable window for each pass. Keep the display free of private material.
+
+~~~sh
+BELLYFLOP_FIELD=1 Scripts/test-live.sh desktop
+~~~
+
+The script runs the standalone control test, then three checks of the production Live session.
+
+1. The Mac speaks an instruction. A real microphone feeds Gemma. The test only permits the literal word `hello` through an exact, reviewed typing proposal for the disposable field. A separate process verifies the result.
+2. Guide starts with microphone capture off. The pad changes from 61 to 83. An automatic comparison must identify the new value without a spoken or typed prompt.
+3. The pad changes while the Mac speaks. The test requires a preview before speech ends, the correct final number, a typed follow-up while muted, a working microphone after unmute and shutdown on double Escape.
+
+The app model runs with disposable preferences, local inference and no hosted credentials. These tests exercise the production controllers under the test host’s permission identity. Check the installed app’s own permissions separately in **Access**.
+
+## Callback API
+
+The test-only `FieldRoutine.run(padURL:controls:liveCheck:)` hook can exercise a microphone or a model against a known visual change. Pass the built `FieldPad.app` URL and set `controls` to `false` to skip all input actions. The same explicit opt-in and permission checks apply.
+
+The callback receives the pinned `VoiceTarget` and an async `show83` function. A white **61** on blue is visible first. Await `show83()` to switch to a white **83** on red. The test owns its capture and must shut it down before returning. The pad then restores the controls and runs its ordinary screen check. The optional callback has a three-minute deadline and the pad closes independently after 225 seconds.
