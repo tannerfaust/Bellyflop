@@ -66,4 +66,34 @@ struct GuideLabelTests {
         #expect(labels.matches("Save A", exact: false).map(\.center) == [Point(3, 4)])
         #expect(labels.matches("Save A", exact: true).isEmpty)
     }
+
+    @Test(arguments: [
+        ("Save", "Saved passwords"), ("Open", "OpenAI"), ("Edit", "Document Editor"),
+        ("Tab", "Table"), ("Menu", "MenuBar"), ("File", "Files"), ("Next Tab", "Next Tablet"),
+        ("Duplicate Tab", "Duplicate Table"), ("Pin Tab", "Pin Table"), ("Main Menu", "Main Menus"),
+        ("Share Menu", "Share MenuBar"), ("Mute Tab", "Mute Tablet"),
+        ("New Tab", "New Table"), ("New  Tab", "New  Table"), ("Page Setup", "Page Setup2"),
+        ("Settings", "Settings_backup"), ("Sign In", "Sign into another account"),
+    ])
+    func aControlNameCannotPointInsideALongerWord(_ title: String, _ row: String) {
+        let labels = LabelMap("[4,5] \(row)")
+        #expect(labels.matches(title, exact: false).isEmpty)
+        #expect(labels.matches(title, exact: true).isEmpty)
+    }
+
+    @Test(arguments: [
+        ("Search", "Search:"), ("Save As", "Save As… ⇧⌘S"), ("Save", "Saved · Save"),
+        ("Tab", "New Tab"), ("Menu", "Main Menu"), ("sav", "Save"),
+    ])
+    func acceptsWordEndingsAndAbbreviations(_ title: String, _ row: String) {
+        let labels = LabelMap("[4,5] \(row)")
+        #expect(labels.matches(title, exact: false).map(\.center) == [Point(4, 5)])
+        #expect(labels.matches(title, exact: true).isEmpty)
+    }
+
+    @Test func neverSelectsOneRowByDiscardingAnAmbiguousPrefix() {
+        let labels = LabelMap("[1,2] New File\n[3,4] Files")
+        #expect(labels.matches("File", exact: false).map(\.center) == [Point(1, 2), Point(3, 4)])
+        #expect(labels.matches("File", exact: true).isEmpty)
+    }
 }

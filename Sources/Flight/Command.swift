@@ -242,6 +242,15 @@ public enum Command: Equatable, Sendable {
 }
 
 public struct LabelMap: Sendable {
+    static let controlTitles: Set<String> = [
+        "save", "save as", "cancel", "done", "apply", "edit", "file", "view", "help", "search",
+        "open", "settings", "preferences", "share", "send", "export", "print", "continue", "ok",
+        "next", "back", "close", "add", "sign in", "download", "undo", "redo", "copy", "paste",
+        "import", "new tab", "next tab", "previous tab", "close tab", "new folder", "page setup",
+        "new window", "open file", "copy link", "select all", "select", "delete", "rename",
+        "tab", "menu", "duplicate tab", "pin tab", "main menu",
+    ]
+
     public struct Entry: Sendable, Equatable {
         public let center: Point
         public let text: String
@@ -283,15 +292,18 @@ public struct LabelMap: Sendable {
         // Keep literal prefixes and symbol searches. A typography-only match
         // must end cleanly to avoid New Tab in New Table or Version 2 in Version 2.1.
         let startsWord = CharacterSet.letters.contains(first) || CharacterSet.decimalDigits.contains(first)
-        func contains(_ label: String, _ q: String, allowPrefix: Bool) -> Bool {
+        enum Ending { case prefix, word, phrase }
+        func contains(_ label: String, _ q: String, ending: Ending) -> Bool {
             guard label.contains(q) else { return false }
-            guard startsWord else { return allowPrefix }
+            guard startsWord else { return ending == .prefix }
             func matches(at start: String.Index) -> Bool {
                 let suffix = label[start...]
                 guard suffix.hasPrefix(q) else { return false }
-                if allowPrefix { return true }
+                if ending == .prefix { return true }
                 let rest = suffix.dropFirst(q.count)
-                return rest.isEmpty || rest == "…" || rest.first?.isWhitespace == true
+                guard let next = rest.first else { return true }
+                if ending == .word { return !next.isLetter && !next.isNumber && next != "_" }
+                return rest == "…" || next.isWhitespace
             }
             if matches(at: label.startIndex) { return true }
             var matched = false
@@ -312,13 +324,22 @@ public struct LabelMap: Sendable {
             if label == q {
                 full.append(entry)
             } else if full.isEmpty,
-                contains(raw, folded, allowPrefix: true)
-                    || ((raw != label || folded != q) && contains(label, q, allowPrefix: false))
+                contains(raw, folded, ending: .prefix)
+                    || ((raw != label || folded != q) && contains(label, q, ending: .phrase))
             {
                 partial.append(entry)
             }
         }
-        return full.isEmpty ? partial : full
+        if !full.isEmpty { return full }
+        // Refuse a lone misleading completion like Tab → Table. Removing
+        // candidates from an ambiguous list could select the wrong row.
+        if partial.count == 1, let only = partial.first,
+            Self.controlTitles.contains(q) || q.hasSuffix(" tab") || q.hasSuffix(" menu"),
+            !contains(guideText(only.text.folded), q, ending: .word)
+        {
+            return []
+        }
+        return partial
     }
     func nearest(_ p: Point) -> String {
         func distance(_ entry: Entry) -> Int {
