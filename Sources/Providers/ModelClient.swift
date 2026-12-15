@@ -24,12 +24,12 @@ public struct ModelReply: Sendable, Equatable {
     /// Zero when an upstream server omits usage.
     public let inputTokens, outputTokens: Int
 
-    fileprivate init(_ text: String?, input: Int?, output: Int?) throws {
+    fileprivate init(_ text: String?, input: Int?, output: Int?, maxTokens: Int) throws {
         guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             throw ProviderError.malformed
         }
         guard text.utf8.count <= 65_536, (0...100_000_000).contains(input ?? 0),
-            (0...100_000_000).contains(output ?? 0)
+            (0...maxTokens).contains(output ?? 0)
         else { throw ProviderError.tooLarge }
         self.text = text
         self.inputTokens = input ?? 0
@@ -58,8 +58,8 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             endpoint: endpoint, key: try key.flatMap { $0.isEmpty ? nil : try Endpoint.validatedKey($0) })
     }
 
-    /// Optional UTF-8 JSON Schema constrains native Ollama. Its presence requests JSON mode on
-    /// hosted GPT-6 Luna. Callers must validate every reply before interpreting actions.
+    /// A supplied schema must be a JSON object. Native Ollama receives the schema and hosted
+    /// GPT-6 Luna uses JSON mode. Callers must validate every reply before interpreting actions.
     public func complete(
         model: String, system: String, prompt: String, jpeg: Data? = nil,
         schema: Data? = nil, maxTokens: Int = 1024
@@ -70,18 +70,19 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             jpeg?.count ?? 0 <= 5 * 1024 * 1024, schema?.count ?? 0 <= 131_072
         else { throw ProviderError.tooLarge }
 
+        let format = try schema.map { data in
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw ProviderError.invalidSchema
+            }
+            return object
+        }
         let image = jpeg?.base64EncodedString()
         var user: [String: Any] = ["role": "user", "content": prompt]
         let instruction = ["role": "system", "content": system]
         var payload: [String: Any] = ["model": model, "stream": false]
         switch server.endpoint.kind {
         case .ollama:
-            if let schema {
-                guard let object = try? JSONSerialization.jsonObject(with: schema) as? [String: Any] else {
-                    throw ProviderError.invalidSchema
-                }
-                payload["format"] = object
-            }
+            payload["format"] = format
             // A cloud stub might have been renamed since model selection. Check before sending
             // prompts or images, using only the model ID.
             let info: OllamaInfo = try await server.fetch(server.request("api/show", body: ["model": model]))
@@ -95,29 +96,35 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             payload["options"] = [
                 "temperature": 0, "num_predict": maxTokens, "num_ctx": max(8192, maxTokens + 4096),
             ]
+            // Keep the prompt intact both on input and when generation fills the context.
             payload["truncate"] = false
+            payload["shift"] = false
             let reply: OllamaReply = try await server.fetch(server.request("api/chat", body: payload))
-            guard reply.done, reply.doneReason == nil || reply.doneReason == "stop" else {
+            if reply.message.refusal != nil { throw ProviderError.refused }
+            // When done_reason is absent, require a positive count below the generation limit.
+            let belowLimit = (1..<maxTokens).contains(reply.evalCount ?? 0)
+            guard reply.done, reply.doneReason == "stop" || (reply.doneReason == nil && belowLimit) else {
                 throw ProviderError.incomplete
             }
             return try ModelReply(
-                reply.message.content, input: reply.promptEvalCount, output: reply.evalCount)
+                reply.message.assistantText(), input: reply.promptEvalCount, output: reply.evalCount,
+                maxTokens: maxTokens)
 
         case .openAI:
             let request = try chatRequest(
                 model: model, system: system, prompt: prompt, image: image,
-                json: schema != nil, maxTokens: maxTokens)
+                json: format != nil, maxTokens: maxTokens)
             let reply: OpenAIReply = try await server.fetch(request)
-            guard let choice = reply.choices.first else { throw ProviderError.malformed }
+            guard reply.choices.count == 1, let choice = reply.choices.first else {
+                throw ProviderError.malformed
+            }
             if choice.message.refusal != nil || choice.finishReason == "content_filter" {
                 throw ProviderError.refused
             }
-            guard choice.finishReason == nil || choice.finishReason == "stop" else {
-                throw ProviderError.incomplete
-            }
+            guard choice.finishReason == "stop" else { throw ProviderError.incomplete }
             return try ModelReply(
-                choice.message.content, input: reply.usage?.promptTokens,
-                output: reply.usage?.completionTokens
+                choice.message.assistantText(), input: reply.usage?.promptTokens,
+                output: reply.usage?.completionTokens, maxTokens: maxTokens
             )
 
         case .anthropic:
@@ -136,11 +143,16 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             payload["max_tokens"] = maxTokens
             let reply: ClaudeReply = try await server.fetch(server.request("messages", body: payload))
             if reply.stopReason == "refusal" { throw ProviderError.refused }
-            guard ["end_turn", "stop_sequence"].contains(reply.stopReason) else {
-                throw ProviderError.incomplete
-            }
-            let text = reply.content.filter { $0.type == "text" }.compactMap(\.text).joined(separator: "\n")
-            return try ModelReply(text, input: reply.usage?.inputTokens, output: reply.usage?.outputTokens)
+            // We never supply custom stop sequences.
+            guard reply.stopReason == "end_turn" else { throw ProviderError.incomplete }
+            guard reply.role == nil || reply.role == "assistant" else { throw ProviderError.malformed }
+            let text = try reply.content.compactMap { block -> String? in
+                if block.type == "thinking" || block.type == "redacted_thinking" { return nil }
+                guard block.type == "text", let text = block.text else { throw ProviderError.malformed }
+                return text
+            }.joined(separator: "\n")
+            return try ModelReply(
+                text, input: reply.usage?.inputTokens, output: reply.usage?.outputTokens, maxTokens: maxTokens)
         }
     }
 
@@ -222,9 +234,24 @@ private struct OllamaInfo: Decodable {
     var remote: Bool { !(remoteModel ?? "").isEmpty || !(remoteHost ?? "").isEmpty }
 }
 
+private struct ChatMessage: Decodable {
+    // No tools were offered. Only the presence of a call matters.
+    private struct Call: Decodable {}
+    private let role, content: String?
+    private let toolCalls: [Call]?
+    private let functionCall: Call?
+    let refusal: String?
+
+    func assistantText() throws -> String? {
+        guard role == nil || role == "assistant", (toolCalls ?? []).isEmpty, functionCall == nil else {
+            throw ProviderError.malformed
+        }
+        return content
+    }
+}
+
 private struct OllamaReply: Decodable {
-    struct Message: Decodable { let content: String }
-    let message: Message
+    let message: ChatMessage
     let done: Bool
     let doneReason: String?
     let promptEvalCount, evalCount: Int?
@@ -232,8 +259,7 @@ private struct OllamaReply: Decodable {
 
 private struct OpenAIReply: Decodable {
     struct Choice: Decodable {
-        struct Message: Decodable { let content, refusal: String? }
-        let message: Message
+        let message: ChatMessage
         let finishReason: String?
     }
     struct Usage: Decodable { let promptTokens, completionTokens: Int? }
@@ -247,6 +273,7 @@ private struct ClaudeReply: Decodable {
         let text: String?
     }
     struct Usage: Decodable { let inputTokens, outputTokens: Int? }
+    let role: String?
     let content: [Block]
     let stopReason: String
     let usage: Usage?
