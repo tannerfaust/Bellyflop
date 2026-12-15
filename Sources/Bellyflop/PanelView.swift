@@ -184,8 +184,11 @@ struct PanelView: View {
                     .font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                 result(request.detail)
                 if request.kind == .budget {
-                    Text("Return to continue  ·  ⌘D to continue with voice").font(.callout).foregroundStyle(
-                        scheme.detail)
+                    Text(
+                        app.live == nil
+                            ? "Return to continue  ·  ⌘D to continue with voice"
+                            : "Live sharing continues. Return to continue review or Stop to end sharing."
+                    ).font(.callout).foregroundStyle(scheme.detail)
                 }
                 HStack {
                     Button("Cancel") { app.stop() }.buttonStyle(.plain)

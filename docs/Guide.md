@@ -59,7 +59,7 @@ For commentary during silence, choose **Guide** and turn on **Live → Notice ch
 
 ## Take over
 
-At the halfway budget pause, typing **Stop** and pressing Return cancels work. Other drafts stay in the bar while the task continues.
+At the halfway budget pause, typing **Stop** and pressing Return cancels work. Other drafts stay in the bar while the task continues. During a Live classifier pause, sharing continues. Press Return to continue review or use **Stop** to end Live.
 
 When the bar labels an answer **Model report**, check the result in the other app before acting on it. A click on Save can reach the app even if the disk is full. **Model question** means the assistant needs clarification.
 
@@ -87,7 +87,7 @@ While speaking, look for **Reading labels**. Ask “What was the progress percen
 2. **Models → Classifier** can independently connect to another model. Give it rules such as “Review anything involving contacts.” Failure or malformed output stops the action. The local policy always runs.
 3. Use **Refresh** for available IDs. Model availability depends on the server. Incompatible models may be listed. Use **Test model** before requesting control. Testing a hosted model may incur a charge.
 4. **Practice** uses a simulated palette without your saved instructions or classifier rules. Check the recipients before sharing sample data. With **Include sample image**, Apple Vision reads the labels from the drawing and the planner gets the picture too. Check that the ring lands on Coral and then Apply. A failed check means the model did not finish the task. No live app is affected.
-5. **Session** shows recent actions and provider-reported tokens. The request counter includes retries and classifier calls. Short notices appear as usage advances. At the halfway pause the mic turns off. Press Return or click Continue to carry on, or use ⌘D to continue with voice. Limits apply to the command bar. Practice has its own small budget. Test requests are separate. Provider billing is authoritative.
+5. **Session** shows recent actions and provider-reported tokens. The request counter includes retries and classifier calls. Short notices appear as usage advances. At the regular command bar’s halfway pause the mic turns off. Press Return or click Continue to carry on, or use ⌘D to continue with voice. Limits apply to the command bar. Practice has its own small budget. Test requests are separate. Provider billing is authoritative.
 
 ## Files and removal
 

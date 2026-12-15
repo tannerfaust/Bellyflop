@@ -85,6 +85,26 @@ import Testing
         }
     }
 
+    @Test func liveClassifierReceivesTheEntireBoundedGoal() async throws {
+        let f = FlightFixture([#"{"verdict":"block"}"#])
+        f.settings.sight = .vision
+        f.settings.classifier = true
+        let goal = String(repeating: "x", count: 2001) + " Leave this field unchanged."
+        attempt(f, .key("return"), heard: goal)
+        _ = try await f.failure()
+        #expect(f.model.requests.first?.prompt.contains(goal) == true)
+        #expect(f.mac.actions.isEmpty && f.runner.history.isEmpty)
+    }
+
+    @Test func oversizeLiveProposalStopsBeforeSamplingOrReview() async throws {
+        let f = FlightFixture([#"{"verdict":"block"}"#])
+        f.settings.sight = .vision
+        f.settings.classifier = true
+        attempt(f, .key("return"), heard: String(repeating: "я", count: 4001))
+        _ = try await f.failure()
+        #expect(f.mac.captures.isEmpty && f.model.requests.isEmpty && f.mac.actions.isEmpty)
+    }
+
     @Test func classifierCanOnlyRestrict() async throws {
         for reply in ["allow", "review", "block", "broken"] {
             let f = FlightFixture([#"{"verdict":"\#(reply)"}"#])

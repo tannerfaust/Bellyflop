@@ -187,7 +187,7 @@ enum Page: String, CaseIterable, Identifiable {
 
     func submitDraft() {
         guard let pendingBudget else { return submit() }
-        if Command.parse(draft) == .stop {
+        if Command.parse(draft) == .stop || (live != nil && LiveSession.stopPhrase(draft)) {
             draft = ""
             stop()
             return
@@ -212,7 +212,11 @@ enum Page: String, CaseIterable, Identifiable {
                 return
             }
             if input == nil { draft = "" }
-            if LiveSession.stopPhrase(goal) { stop() } else { live.submit(goal) }
+            if Command.parse(goal) == .stop || LiveSession.stopPhrase(goal) {
+                stop()
+            } else {
+                live.submit(goal)
+            }
             return
         }
         guide.finish()

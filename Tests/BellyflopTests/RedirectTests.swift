@@ -71,6 +71,19 @@ struct RedirectTests {
             ])
     }
 
+    @Test(arguments: ["Stop Live", "Stop listening!", "Please stop!", "Стоп"])
+    func liveStopAtBudgetReviewEndsSharing(_ draft: String) {
+        let app = makeApp()
+        let session = LiveSession.sample()
+        app.live = session
+        defer { app.stop() }
+        app.phase = .approval(Approval("Halfway", "Check", kind: .budget))
+        app.draft = draft
+        app.submitDraft()
+        #expect(session.stopped && app.phase == .idle && app.draft.isEmpty)
+        #expect(app.runner.calls == 0)
+    }
+
     @Test func typedStopAtTheBudgetPromptNeverContinues() async throws {
         let app = makeApp()
         defer { app.stop() }

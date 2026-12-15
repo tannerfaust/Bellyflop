@@ -217,6 +217,9 @@ public enum Policy {
                 guard settings.sight == .vision, !jpeg.isEmpty else {
                     throw FlightError.message("Live requires Vision. Check screen access.")
                 }
+                guard heard.utf8.count <= 8000 else {
+                    throw FlightError.message("Shorten the Live request to 8,000 bytes and try again.")
+                }
                 guard !action.controlsMac || !heard.trimmed.isEmpty else {
                     throw FlightError.message("No user request was available for this step.")
                 }
@@ -232,7 +235,7 @@ public enum Policy {
                 try validate(action, jpeg, frame)
                 var safe = settings
                 if safe.mode == .assist { safe.mode = .review }
-                try await perform(action, String(heard.prefix(2000)), frame, safe, direct: false, live: true)
+                try await perform(action, heard, frame, safe, direct: false, live: true)
                 try Task.checkCancellation()
                 guard current == generation else { return }
                 if case .type = action {
