@@ -44,6 +44,24 @@ import Testing
         #expect(request.evidence == .awaitingTranscript)
     }
 
+    @Test(arguments: [true, false])
+    func aTurnBoundaryDuringATypedSendCannotAuthorizeLateSpeech(_ speechFirst: Bool) {
+        var request = LiveRequest()
+        request.enqueue("Open the second document")
+        _ = request.finishTurn()
+        #expect(request.sendingText)
+        if speechFirst { _ = request.appendSpeech("Open the first document") }
+        request.sent()
+        #expect(!request.sendingText)
+        if !speechFirst { _ = request.appendSpeech("Open the first document") }
+        #expect(request.evidence == .unavailable)
+        #expect(request.beginWait("out-of-order") == false)
+        _ = request.finishTurn()
+        _ = request.appendSpeech("Fresh request")
+        #expect(request.evidence == .goal("Fresh request"))
+        #expect(request.beginWait("fresh") == true)
+    }
+
     @Test func delayedSpeechCannotChangeATypedGoalOrReviveAnEndedTurn() {
         var request = LiveRequest()
         request.enqueue("Request B")
@@ -53,6 +71,9 @@ import Testing
         request.enqueue("Request C")
         _ = request.finishTurn()
         request.sent()
-        #expect(request.evidence == .awaitingTranscript)
+        #expect(request.evidence == .unavailable)
+        request.enqueue("Request D")
+        request.sent()
+        #expect(request.evidence == .goal("Request D"))
     }
 }

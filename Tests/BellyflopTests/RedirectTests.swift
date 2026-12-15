@@ -75,13 +75,39 @@ struct RedirectTests {
     func liveStopAtBudgetReviewEndsSharing(_ draft: String) {
         let app = makeApp()
         let session = LiveSession.sample()
+        session.onEnd = { [weak app] _ in app?.live = nil }
         app.live = session
         defer { app.stop() }
         app.phase = .approval(Approval("Halfway", "Check", kind: .budget))
         app.draft = draft
         app.submitDraft()
-        #expect(session.stopped && app.phase == .idle && app.draft.isEmpty)
+        #expect(session.stopped && app.live == nil && app.phase == .idle && app.draft.isEmpty)
         #expect(app.runner.calls == 0)
+    }
+
+    @Test(arguments: ["Stop", "Stop Live", "Stop listening!", "Стоп"])
+    func stopWhileConnectingCannotStartSharingLater(_ command: String) {
+        let app = makeApp()
+        let session = LiveSession(target: .init(pid: 7, displayID: 9), prefs: Preferences(), startMuted: true)
+        session.onEnd = { [weak app] _ in app?.live = nil }
+        app.live = session
+        defer { app.stop() }
+        app.draft = "Describe the button"
+        #expect(!app.canSubmitDraft)
+        app.submitDraft()
+        #expect(!session.stopped && app.draft == "Describe the button")
+        app.draft = command
+        #expect(app.canSubmitDraft)
+        app.submitDraft()
+        #expect(session.stopped && app.live == nil && app.draft.isEmpty && app.runner.calls == 0)
+    }
+
+    @Test func stopAtLiveConsentWithdrawsThePrompt() {
+        let app = makeApp()
+        app.confirmingLive = true
+        app.draft = "Stop"
+        app.submitDraft()
+        #expect(!app.confirmingLive && app.draft.isEmpty && app.live == nil)
     }
 
     @Test func typedStopAtTheBudgetPromptNeverContinues() async throws {

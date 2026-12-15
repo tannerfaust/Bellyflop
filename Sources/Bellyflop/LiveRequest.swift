@@ -8,19 +8,22 @@ struct LiveRequest {
     }
 
     private var queued = 0
+    private var crossedBoundary = false
+    var sendingText: Bool { queued > 0 }
     private var typed: String?
     private var speech = ""
     private var overflow = false
     private(set) var waitingID: String?
 
     var evidence: Evidence {
-        guard queued == 0, !overflow else { return .unavailable }
+        guard !sendingText, !crossedBoundary, !overflow else { return .unavailable }
         if let typed { return speech.isEmpty ? .goal(typed) : .unavailable }
         return speech.isEmpty ? .awaitingTranscript : .goal(speech)
     }
 
     // The sender drains in FIFO order. Two identical redirects still require two writes.
     mutating func enqueue(_ text: String) {
+        if !sendingText { crossedBoundary = false }
         queued += 1
         typed = text
         speech = ""
@@ -56,6 +59,9 @@ struct LiveRequest {
     // Every blocking proposal needs a result unless the provider has cancelled it.
     mutating func finishTurn() -> String? {
         defer { clearWait() }
+        // The send may complete after the previous turn ends. A delayed
+        // transcript cannot fill in the missing goal during this interval.
+        crossedBoundary = sendingText
         typed = nil
         speech = ""
         overflow = false

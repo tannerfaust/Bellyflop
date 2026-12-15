@@ -356,20 +356,23 @@ import struct Flight.VoiceTarget
     private func receive(_ event: GeminiLive.Event) throws {
         switch event {
         case .audio(let data):
-            if playReplies { try speaker.play(data) }
+            if playReplies && !request.sendingText { try speaker.play(data) }
         case .closingTranscript(let fragment):
             // Do not let an async waiter pick this up before the boundary event.
             withdraw("The spoken request changed. Check the new instruction.")
             guard !stopped else { return }
-            heard = request.caption(adding: fragment)
-            if Self.stopPhrase(heard) { end("") }
+            let caption = request.caption(adding: fragment)
+            if !request.sendingText { heard = caption }
+            if Self.stopPhrase(caption) { end("") }
         case .inputTranscript(let fragment):
             if pending != nil { withdraw("The spoken request changed. Check the new instruction.") }
             guard !stopped else { return }
             if request.evidence == .awaitingTranscript { reply = "" }
-            heard = request.appendSpeech(fragment)
-            if Self.stopPhrase(heard) { end("") }
+            let caption = request.appendSpeech(fragment)
+            if !request.sendingText { heard = caption }
+            if Self.stopPhrase(caption) { end("") }
         case .outputTranscript(let fragment):
+            guard !request.sendingText else { return }
             reply = String(((newReply ? "" : reply) + fragment).suffix(4000))
             newReply = false
             working = false
@@ -379,7 +382,7 @@ import struct Flight.VoiceTarget
                 send(.result(id, "The turn ended before review. Ask for clarification."))
             }
             newReply = true
-            working = false
+            working = request.sendingText
         case .interrupted:
             speaker.stop()
             cancelWait()
@@ -387,7 +390,7 @@ import struct Flight.VoiceTarget
             reply = ""
             _ = request.finishTurn()
             newReply = true
-            working = false
+            working = request.sendingText
             onInterrupt()
         case .cancelled(let ids):
             if let id = request.waitingID, ids.contains(id) { cancelWait() }

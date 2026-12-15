@@ -130,6 +130,7 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     private func refreshMonitor() {
+        guard !previewing else { return }
         let active = phase.active || listening || live != nil || phase == .paused
         guard monitoring != active else { return }
         monitoring = active
@@ -185,9 +186,18 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
 
+    private func isStop(_ text: String) -> Bool {
+        Command.parse(text) == .stop || ((confirmingLive || live != nil) && LiveSession.stopPhrase(text))
+    }
+
+    var canSubmitDraft: Bool {
+        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return (!confirmingLive && live?.listening != false) || isStop(draft)
+    }
+
     func submitDraft() {
         guard let pendingBudget else { return submit() }
-        if Command.parse(draft) == .stop || (live != nil && LiveSession.stopPhrase(draft)) {
+        if isStop(draft) {
             draft = ""
             stop()
             return
@@ -204,6 +214,12 @@ enum Page: String, CaseIterable, Identifiable {
     func submit(_ input: String? = nil, earlier: EarlierLabels? = nil) {
         let goal = (input ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty else { return }
+        // Stop must also cancel a pending grant or a model that is still loading.
+        if isStop(goal) {
+            if input == nil { draft = "" }
+            stop()
+            return
+        }
         guard !confirmingLive else { return }
         if let live {
             guard live.listening else { return }
@@ -212,11 +228,7 @@ enum Page: String, CaseIterable, Identifiable {
                 return
             }
             if input == nil { draft = "" }
-            if Command.parse(goal) == .stop || LiveSession.stopPhrase(goal) {
-                stop()
-            } else {
-                live.submit(goal)
-            }
+            live.submit(goal)
             return
         }
         guide.finish()
@@ -229,10 +241,6 @@ enum Page: String, CaseIterable, Identifiable {
                 speechTurn = .superseded
                 pendingSpeechReset = voice.resetTurn()
             }
-        }
-        if Command.parse(goal) == .stop {
-            stop()
-            return
         }
         lastRequest = goal
         inference.config = preferences

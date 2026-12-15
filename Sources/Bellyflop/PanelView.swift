@@ -9,10 +9,7 @@ struct PanelView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     private var stroke: Color { scheme.strong.opacity(contrast == .increased ? 0.46 : 0.145) }
     private var surface: RoundedRectangle { RoundedRectangle(cornerRadius: 19, style: .continuous) }
-    private var canSubmit: Bool {
-        !app.confirmingLive && (app.live?.listening ?? true)
-            && !app.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    private var canSubmit: Bool { app.canSubmitDraft }
     private var busy: Bool { app.phase.active || app.phase == .paused || app.live != nil }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
