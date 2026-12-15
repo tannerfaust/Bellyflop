@@ -11,7 +11,7 @@ public final class MacDesktop: Computer {
     private let feed = ScreenFeed()
     private let overlay = Overlay()
     private var eventMonitor: Any?
-    private var observed: (screen: DisplaySpace, focus: Focus, pointer: CGPoint, screenBacked: Bool)?
+    private var observed: (screen: DisplaySpace, focus: Focus, pointer: CGPoint, source: MarkSource)?
     private var submittedFocus: Focus?
     // A planner may wait or ask for review after opening Find. Keep the
     // confirmed field pinned across those observations until text is sent.
@@ -115,7 +115,7 @@ public final class MacDesktop: Computer {
         }
         guard !observation.secure else { throw DesktopError.secure }
         if let observed {
-            guard observed.screenBacked, observed.focus.app.processIdentifier == observation.pid,
+            guard observed.source.screenBacked, observed.focus.app.processIdentifier == observation.pid,
                 observed.screen.id == observation.displayID
             else { throw DesktopError.stale }
         }
@@ -202,10 +202,11 @@ public final class MacDesktop: Computer {
         } else {
             feed.stop()
         }
-        observed = (display, focus, pointer, image || ocr)
-        return Observation(
+        let scene = Observation(
             app: name, pid: pid, displayID: display.id, jpeg: frame.jpeg, text: frame.text,
             secure: focus.secure)
+        observed = (display, focus, pointer, MarkSource(scene: scene, screenBacked: image || ocr))
+        return scene
     }
 
     public func checkTypingTarget(on scene: Observation) throws {
@@ -255,7 +256,25 @@ public final class MacDesktop: Computer {
         try action.validate()
         switch action {
         case .clear: clear()
-        case .mark(let mark): try overlay.add(mark, on: DisplaySpace.resolve(scene.displayID))
+        case .mark(let mark):
+            guard active, let observed else { throw DesktopError.inactive }
+            let token = generation
+            let display = observed.screen
+            let focus = observed.focus
+            try await observed.source.draw(
+                mark, on: scene,
+                check: {
+                    guard token == generation, active else { throw CancellationError() }
+                    let current = try Focus()
+                    guard !current.secure else { throw DesktopError.secure }
+                    // Guide can run without Accessibility. Compare any identities we did observe.
+                    guard current.app == focus.app, current.window == focus.window,
+                        current.element == focus.element, NSWorkspace.shared.frontmostApplication == focus.app
+                    else { throw DesktopError.stale }
+                    guard try DisplaySpace.underPointer() == display else { throw DesktopError.display }
+                },
+                verify: { try await feed.verify($0, on: display) },
+                add: { try overlay.add(mark, on: display) })
         case .wait(let ms): try await Task.sleep(for: .milliseconds(ms))
         case .answer, .ask: return
         case .open(let name):
@@ -270,6 +289,32 @@ public final class MacDesktop: Computer {
             guard action.controlsMac else { throw DesktopError.badEvent }
             try await control(action, scene, pace)
             if case .type = action { findFocus = nil }
+        }
+    }
+
+    /// Bind the drawing to the observed text and image. A newer observation
+    /// in the same app may have replaced the raw reference or turned capture off.
+    @MainActor
+    struct MarkSource {
+        let scene: Observation
+        let screenBacked: Bool
+
+        func draw(
+            _ mark: Mark, on request: Observation, check: () throws -> Void,
+            verify: ([Point]) async throws -> Void, add: () throws -> Void
+        ) async throws {
+            guard !scene.secure, !request.secure else { throw DesktopError.secure }
+            guard request.pid == scene.pid, request.displayID == scene.displayID, request.app == scene.app,
+                request.text == scene.text, request.jpeg == scene.jpeg
+            else { throw DesktopError.stale }
+            try check()
+            if screenBacked {
+                try await verify(MacDesktop.markTargets(mark))
+                try Task.checkCancellation()
+                try check()
+            }
+            try Task.checkCancellation()
+            try add()
         }
     }
 
