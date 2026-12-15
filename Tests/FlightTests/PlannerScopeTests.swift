@@ -23,14 +23,9 @@ import Testing
             mac.imageData = Data([9])
         }
         f.runner.approve(grant)
-        let result = try await f.next()
+        #expect(try await f.failure().contains("app or display changed"))
         #expect(f.model.requests.map(\.jpeg) == [Data([1, 2, 3])])
         #expect(f.mac.actions.isEmpty && f.runner.history.isEmpty)
-        guard case .failed(let reason) = result else {
-            Issue.record("Unexpected result on a changed target: \(result)")
-            return
-        }
-        #expect(reason.contains("app or display changed"))
     }
 
     @Test func retryCannotUseAnotherAppAfterBudgetReview() async throws {
@@ -42,29 +37,25 @@ import Testing
         f.mac.pid += 1
         f.mac.labels = "[30,90] Another app"
         f.runner.approve(grant)
-        let result = try await f.next()
+        #expect(try await f.failure().contains("app or display changed"))
         #expect(f.runner.calls == 1 && f.model.requests.count == 1)
-        guard case .failed = result else {
-            Issue.record("The correction followed another app")
-            return
-        }
     }
 
-    @Test func scrollingDoesNotAuthorizeChangingApps() async throws {
-        let f = FlightFixture([scroll, answer])
+    @Test(arguments: [
+        #"{"action":"scroll","amount":180}"#, #"{"action":"key","text":"cmd+f"}"#,
+        #"{"action":"key","text":"down"}"#,
+    ])
+    func inAppStepsCannotSwitchTheNextRequest(_ step: String) async throws {
+        let f = FlightFixture([step, answer])
         f.settings.mode = .assist
         f.settings.sight = .text
         f.mac.beforeFrame = { [weak mac = f.mac] in
             guard let mac, mac.captures.count == 2 else { return }
             mac.pid += 1
         }
-        let result = try await f.next("Move a little farther down the report")
-        #expect(f.mac.actions == [.scroll(180, at: nil)])
-        #expect(f.model.requests.count == 1)
-        guard case .failed = result else {
-            Issue.record("The verification request followed another app")
-            return
-        }
+        let reason = try await f.failure("Navigate within this report")
+        #expect(reason.contains("app or display changed"))
+        #expect(f.mac.actions.count == 1 && f.model.requests.count == 1)
     }
 
     @Test func freshContentAndAnIntentionalLaunchRemainPossible() async throws {

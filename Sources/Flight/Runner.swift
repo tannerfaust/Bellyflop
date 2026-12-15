@@ -70,6 +70,10 @@ public enum Phase: Equatable, Sendable {
 }
 
 public enum Policy {
+    fileprivate static let inAppKeys: Set<String> = [
+        "left", "right", "up", "down", "tab", "cmd+f", "cmd+a", "cmd+l", "pageup", "pagedown",
+    ]
+
     public static func decision(_ action: Action, mode: Mode, direct: Bool) -> Verdict {
         guard action.controlsMac else { return .allow }
         guard mode != .guide else { return .block }
@@ -84,12 +88,7 @@ public enum Policy {
             }
         case .move, .scroll: if direct || mode == .assist { return .allow }
         case .key(let chord):
-            if mode == .assist
-                && ["left", "right", "up", "down", "tab", "cmd+f", "cmd+a", "cmd+l", "pageup", "pagedown"]
-                    .contains(chord.lowercased())
-            {
-                return .allow
-            }
+            if mode == .assist && inAppKeys.contains(chord.lowercased()) { return .allow }
         default: break
         }
         return .review
@@ -556,6 +555,7 @@ public enum Policy {
                 if !action.controlsMac { return action.summary }
                 // A completed navigation step can intentionally switch apps.
                 switch action {
+                case .key(let chord) where Policy.inAppKeys.contains(chord.lowercased()): break
                 case .open, .click, .key, .drag: planningTarget = nil
                 default: break
                 }
