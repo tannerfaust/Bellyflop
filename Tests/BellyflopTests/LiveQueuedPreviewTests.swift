@@ -56,7 +56,7 @@ struct LiveQueuedPreviewTests {
         #expect(final.pcm.count == 54 * packet.count && final.pcm[43 * packet.count] == 8)
     }
 
-    @Test func anotherChangeCannotHideStopFromAQueuedPreview() async throws {
+    @Test func singleFrameRefreshKeepsItsImageBudgetAndStop() async throws {
         let packet = Data(repeating: 5, count: LiveWindows.packetSize)
         let blocked = AsyncStream.makeStream(of: CheckedContinuation<Void, Never>.self)
         let idle = AsyncStream.makeStream(of: Void.self)
@@ -84,7 +84,9 @@ struct LiveQueuedPreviewTests {
         stream.frame(Data([3]))
         second.resume()
         _ = await drained.next()
-        #expect(calls.last?.jpeg == Data([2]) && calls.last?.earlier == Data([1]))
+        let preview = try #require(calls.last)
+        #expect(preview.jpeg == Data([2]) && preview.earlier == nil && preview.intermediate == nil)
+        #expect(preview.pcm == Data(repeating: 5, count: 43 * packet.count))
         #expect(heard == ["Stop listening."])
     }
 }

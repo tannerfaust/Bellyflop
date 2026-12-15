@@ -113,13 +113,12 @@ import Foundation
                 queued = nil
                 if input.stage == .preview {
                     guard windows.canPreview, let latest else { continue }
-                    // A queued preview may already be stale. Keep its speech (including Stop)
-                    // and the original screen. Only a final can include the intervening view.
+                    // Refresh only the current image. Keep the queued speech (including Stop)
+                    // and any distinct first screen without adding another image to decode.
                     if input.jpeg != latest {
-                        let first = input.earlier ?? input.jpeg
                         input = LiveWindow(
                             turn: input.turn, stage: .preview, pcm: input.pcm, jpeg: latest,
-                            earlier: first == latest ? nil : first)
+                            earlier: input.earlier == latest ? nil : input.earlier)
                     }
                 }
                 do {
