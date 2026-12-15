@@ -40,9 +40,10 @@ private struct RouteForm: View {
     @Binding var route: Route
     @State private var secret = ""
     @State private var message = ""
-    @State private var testing = false
     @State private var removal: Route?
     @State private var test: Task<Void, Never>?
+    private var testing: Bool { test != nil }
+    private var checks: ModelChecks { app.inference.modelChecks }
     private var managed: Bool { route.connection == .managed }
     private var names: [String] {
         guard app.modelsRoute?.url == route.url, app.modelsRoute?.connection == route.connection else {
@@ -159,10 +160,11 @@ private struct RouteForm: View {
                 Button("Cancel") { app.cancelModelInstall() }
             } else if testing {
                 ProgressView().controlSize(.small)
-                Button("Cancel") { test?.cancel() }
+                Button("Cancel") { cancelTest() }
             } else {
                 if route.connection.kind == .ollama {
                     Button(names.contains(route.model) ? "Check for updates" : "Install model") {
+                        checks.invalidate()
                         app.install(route)
                     }
                     .buttonStyle(Primary(compact: true)).disabled(route.model.isEmpty)
@@ -189,39 +191,73 @@ private struct RouteForm: View {
         }
         Color.clear.frame(height: 1)
             .task(id: route.connection) {
-                guard managed, app.installed, !app.pulling, !app.previewing else { return }
-                let snapshot = route
-                guard let client = try? await snapshot.client(app.inference.runtime),
-                    let models = try? await client.models(), !Task.isCancelled
+                guard !Task.isCancelled, managed, app.installed, !app.pulling, !app.previewing, !testing
                 else { return }
-                app.modelsRoute = snapshot
+                let check = checks.begin(route)
+                guard let client = try? await check.route.client(app.inference.runtime),
+                    let models = try? await client.models(), checks.accepts(check, for: route)
+                else { return }
+                app.modelsRoute = check.route
                 app.modelList = models
             }
             .onChange(of: route) { old, new in
+                cancelTest()
                 if old.url != new.url || old.connection != new.connection { secret = "" }
                 message = ""
                 if !app.pulling { app.modelStatus = "" }
             }
             .onChange(of: app.pulling) { _, _ in message = "" }
             .onDisappear {
-                test?.cancel()
+                cancelTest()
                 secret = ""
             }
     }
 
+    private func cancelTest() {
+        guard let test else { return }
+        test.cancel()
+        self.test = nil
+        message = "Cancelled."
+    }
+
+    private func run(
+        _ routeSnapshot: Route, refreshing: Bool = true,
+        operation: @escaping @MainActor () async throws -> (message: String, models: [String]?)
+    ) {
+        test?.cancel()
+        let check = checks.begin(routeSnapshot, refreshing: refreshing)
+        test = Task {
+            defer {
+                // A cancelled task may finish after the user starts a new check.
+                if !Task.isCancelled {
+                    test = nil
+                    if !checks.accepts(check, for: route) { message = "" }
+                }
+            }
+            guard checks.accepts(check, for: route) else { return }
+            let result: (message: String, models: [String]?)
+            do {
+                result = try await operation()
+            } catch {
+                result = (error.localizedDescription, nil)
+            }
+            guard checks.accepts(check, for: route) else { return }
+            if let models = result.models {
+                app.modelList = models
+                app.modelsRoute = routeSnapshot
+            }
+            message = result.message
+        }
+    }
+
     private func remove(_ value: Route) {
         guard managed, value == route, names.contains(value.model), !app.pulling else { return }
-        testing = true
         message = "Removing \(value.model)…"
-        test = Task {
-            defer { testing = false }
-            do {
-                let client = try await value.client(app.inference.runtime)
-                try await client.remove(model: value.model)
-                app.modelStatus = ""
-                app.modelList = try await client.models()
-                message = "Removed \(value.model)."
-            } catch { message = error.localizedDescription }
+        app.modelStatus = ""
+        run(value) { [app] in
+            let client = try await value.client(app.inference.runtime)
+            try await client.remove(model: value.model)
+            return ("Removed \(value.model).", try await client.models())
         }
     }
 
@@ -244,42 +280,35 @@ private struct RouteForm: View {
         } catch { message = error.localizedDescription }
     }
     private func connect(infer: Bool) {
-        testing = true
         let value = route
         message = infer ? "Checking JSON output…" : "Looking for models…"
-        test = Task {
-            defer { testing = false }
-            do {
-                if infer {
-                    let request =
-                        classifier
-                        ? Planner.classification(
-                            goal: "Scroll down", action: .scroll(540, at: nil), app: "Example", rules: "")
-                        : try Planner.request(
-                            goal: "Answer with only the word Ready.", preferences: "",
-                            scene: Flight.Observation(app: "Example", pid: 0, displayID: 0), history: [],
-                            guide: true)
-                    let reply = try await value.predict(request, runtime: app.inference.runtime)
-                    if classifier {
-                        let verdict = try Planner.verdict(reply.text)
-                        message = "Ready · Classifier returned “\(verdict.rawValue)”."
-                        return
-                    }
-                    guard case .answer = try Planner.decode(reply.text) else {
-                        throw FlightError.message("Connected, but the model didn’t return a valid answer.")
-                    }
-                    message = "Ready · \(value.model) returned a valid answer."
-                } else {
-                    let client = try await value.client(app.inference.runtime)
-                    let available = try await client.models()
-                    app.modelList = available
-                    app.modelsRoute = value
-                    message =
-                        available.isEmpty
-                        ? "Connected. No models installed."
-                        : (available.count == 1 ? "1 model available." : "\(available.count) models available.")
+        run(value, refreshing: !infer) { [app, classifier] in
+            if infer {
+                let request =
+                    classifier
+                    ? Planner.classification(
+                        goal: "Scroll down", action: .scroll(540, at: nil), app: "Example", rules: "")
+                    : try Planner.request(
+                        goal: "Answer with only the word Ready.", preferences: "",
+                        scene: Flight.Observation(app: "Example", pid: 0, displayID: 0), history: [],
+                        guide: true)
+                let reply = try await value.predict(request, runtime: app.inference.runtime)
+                if classifier {
+                    let verdict = try Planner.verdict(reply.text)
+                    return ("Ready · Classifier returned “\(verdict.rawValue)”.", nil)
                 }
-            } catch { message = Task.isCancelled ? "Cancelled." : error.localizedDescription }
+                guard case .answer = try Planner.decode(reply.text) else {
+                    throw FlightError.message("Connected, but the model didn’t return a valid answer.")
+                }
+                return ("Ready · \(value.model) returned a valid answer.", nil)
+            }
+            let client = try await value.client(app.inference.runtime)
+            let available = try await client.models()
+            let summary =
+                available.isEmpty
+                ? "Connected. No models installed."
+                : (available.count == 1 ? "1 model available." : "\(available.count) models available.")
+            return (summary, available)
         }
     }
 }

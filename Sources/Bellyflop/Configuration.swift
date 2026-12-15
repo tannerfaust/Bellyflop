@@ -198,7 +198,29 @@ struct Preferences: Codable, Equatable {
     }
 }
 
+/// Planner and classifier share one model list, even across changes of account.
+@MainActor final class ModelChecks {
+    struct Check {
+        let route: Route
+        fileprivate let generation: Int
+    }
+
+    private var generation = 0
+
+    func invalidate() { generation &+= 1 }
+
+    func begin(_ route: Route, refreshing: Bool = true) -> Check {
+        if refreshing { invalidate() }
+        return Check(route: route, generation: generation)
+    }
+
+    func accepts(_ check: Check, for route: Route) -> Bool {
+        !Task.isCancelled && check.generation == generation && check.route == route
+    }
+}
+
 @MainActor final class Inference: Reasoner {
+    let modelChecks = ModelChecks()
     let runtime: Runtime
     init(runtime: Runtime = Runtime()) { self.runtime = runtime }
     var config = Preferences()
@@ -213,6 +235,7 @@ struct Preferences: Codable, Equatable {
     /// A new key can select another account without changing the provider URL.
     func changeModelKey(_ write: () throws -> Void) rethrows {
         try write()
+        inference.modelChecks.invalidate()
         modelsRoute = nil
         modelList.removeAll()
         let pending = draft
