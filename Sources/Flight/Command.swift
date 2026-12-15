@@ -253,14 +253,19 @@ public enum Command: Equatable, Sendable {
             if onMac && name.hasPrefix("the ") { return String(name.dropFirst(4)) }
         default: break
         }
-        // A description like “my saved recordings” need not name an app.
-        // For unfamiliar multiword titles look for a name past the initial
-        // word. Quoting also works for entirely lowercase titles.
+        // One capital or digit in a description like “my last 2 receipts”
+        // isn't enough. Require a whole title or an explicitly quoted name.
         if words.count > 1, !knownAppNames.contains(phrase) {
-            let rest = name.drop(while: { !$0.isWhitespace })
-            guard !first.allSatisfy(\.isNumber),
-                rest.contains(where: { $0.isUppercase || $0.isNumber || ($0.isLetter && !$0.isLowercase) })
+            guard !["recent", "latest", "newest", "last", "previous", "current", "next"].contains(first),
+                !first.allSatisfy(\.isNumber)
             else { return nil }
+            for (index, part) in name.split(whereSeparator: { $0.isWhitespace }).enumerated() {
+                if index == 0 && part == "the" { continue }
+                if index > 0 && index < words.count - 1 && ["of", "the", "for"].contains(part) { continue }
+                if index > 0 && part.allSatisfy(\.isNumber) { continue }
+                guard part.contains(where: { $0.isUppercase || ($0.isLetter && !$0.isLowercase) })
+                else { return nil }
+            }
         }
         return name
     }
@@ -310,6 +315,16 @@ public enum Command: Equatable, Sendable {
         if s == "scroll down" || s == "scroll up" {
             return .act(.scroll(s == "scroll down" ? 540 : -540, at: nil))
         }
+        func tail(_ prefix: String) -> String? {
+            guard raw.lowercased().hasPrefix(prefix) else { return nil }
+            let value = String(raw.dropFirst(prefix.count)).trimmed
+            return value.isEmpty ? nil : value
+        }
+        if ["open find", "find on page", "open search"].contains(s) { return .act(.key("cmd+f")) }
+        // launchName rejects sequences but allows “then” inside a single quoted title.
+        if let t = tail("open ") ?? tail("launch "), let name = launchName(t) {
+            return .act(.open(name))
+        }
         if s.contains(" then "), !s.hasPrefix("type "), !s.hasPrefix("type:"), !s.hasPrefix("note ") {
             return .model
         }
@@ -328,12 +343,6 @@ public enum Command: Equatable, Sendable {
                 return .locate(label, kind)
             }
         }
-        func tail(_ prefix: String) -> String? {
-            guard raw.lowercased().hasPrefix(prefix) else { return nil }
-            let value = String(raw.dropFirst(prefix.count)).trimmed
-            return value.isEmpty ? nil : value
-        }
-        if ["open find", "find on page", "open search"].contains(s) { return .act(.key("cmd+f")) }
         for prefix in ["search this page for ", "search this app for ", "search for ", "find on page "] {
             if let query = tail(prefix), !query.lowercased().contains(" and ") {
                 return .find(query)
@@ -345,9 +354,6 @@ public enum Command: Equatable, Sendable {
         if let t = tail("type ") ?? tail("type:") { return .act(.type(t)) }
         if let t = tail("press ") ?? tail("hit "), let key = shortcut(t) {
             return .act(.key(key))
-        }
-        if let t = tail("open ") ?? tail("launch "), let name = launchName(t) {
-            return .act(.open(name))
         }
         if let t = tail("note ") { return .act(.mark(Mark(.note, at: Point(500, 300), text: t))) }
         if ["point here", "show pointer"].contains(s) {

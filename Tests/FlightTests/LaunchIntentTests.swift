@@ -14,6 +14,9 @@ struct LaunchIntentTests {
         "Launch 3 selections", "Open newly downloaded movies", "Open selected Photos",
         "Open no Notes", "Open 0 apps", "Open \"Mail\" and \"Notes\"", "Open “Mail” later",
         "Launch \"../Notes\"", "Open \"\"", "Open “Browser.app”", "Open \" Mail \"",
+        "Open recent Recordings", "Open the latest 4 pictures", "Open my last 2 receipts",
+        "Open Recent Recordings", "Launch Newest Screenshots", "Open my saved Photos",
+        "Open 2 Charts", "Open Mail then Notes", "Open “Mail” then launch “Notes”",
     ])
     func needsASingleNamedApplication(_ input: String) async throws {
         let f = FlightFixture()
@@ -36,6 +39,7 @@ struct LaunchIntentTests {
         ("Open google chrome", "google chrome"), ("Launch quicktime player", "quicktime player"),
         ("Open system settings", "system settings"), ("Open visual studio code", "visual studio code"),
         ("Open Paper Studio", "Paper Studio"), ("Open Ledger 2", "Ledger 2"),
+        ("Open “Mix then Match”", "Mix then Match"), ("Open 日記 管理", "日記 管理"),
     ])
     func exactTitlesReachOnlyTheirNamedTarget(_ input: String, _ name: String) async throws {
         let f = FlightFixture()
