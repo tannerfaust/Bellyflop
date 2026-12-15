@@ -7,7 +7,7 @@ Open it from the Dock, the wave in the menu bar or **⌃⌥Space**. Drag the div
 | Shortcut | Result |
 | --- | --- |
 | ⌃⌥Space | Show or hide the bar. Choose another shortcut under Controls. |
-| Return | Submit the draft. At the halfway budget pause, a Stop command cancels. Otherwise Return continues and keeps the draft. App actions and sharing still require their own buttons. |
+| Return | Submit the draft. At the halfway budget pause, continue without losing the draft. App actions and sharing still require their own buttons. |
 | ⌘D | Toggle the microphone while the bar has focus. |
 | ⌘, | Open Controls. |
 | Esc twice within a second | Cancel work and stop listening. Global keyboard monitoring requires Accessibility. |
@@ -38,11 +38,15 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 | `Type Привет, мир!` | Propose typing the exact line without replacing the clipboard. |
 | `Clear drawings` | Dismiss all current annotations. |
 
-Both watches stop if a new observation comes from another app or display. Choose `Watch for` when you know the full label. Use `Watch until` for a condition that needs interpretation.
+Both watches stop if a new observation comes from another app or display. Choose `Watch for` when you know the full label. Use `Watch until` for a condition that needs interpretation. Its limit counts observations. Skipping duplicate requests can reach the limit sooner.
 
 For screen commands, grant Screen Recording and separately choose **Text** or **Vision**. Text uses Apple Vision OCR locally. Vision sends the selected model a JPEG as well. **Off** still includes the active app name in model prompts. App input needs **Accessibility**. You can open the app’s location in Finder from Access if the system asks you to add it. Relaunch after granting access if macOS requests it.
 
 ## Take over
+
+At the halfway budget pause, typing **Stop** and pressing Return cancels work. Other drafts stay in the bar while the task continues.
+
+When the bar labels an answer **Model report**, check the result in the other app before acting on it. A click on Save can reach the app even if the disk is full. **Model question** means the assistant needs clarification.
 
 Moving your pointer or typing in another app pauses a running task. **Resume** starts a fresh observation and rechecks the action. You can use it until the first input begins. After that, use **Edit request** to avoid repeating a partially completed edit. Review buttons remain reachable while you move the pointer. Starting a new phrase withdraws a pending action.
 

@@ -19,6 +19,18 @@ Bellyflop stores each key in macOS Keychain under the provider and a hash of the
 
 Native Ollama rejects cloud tags and checks for remote aliases through `/api/show` before sending prompts or screenshots. For a separately managed daemon, [disable cloud features](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) as well. Cancelling a pull disconnects the request. Ollama manages partial files and may keep downloading if another client requested the same layers.
 
+## Complete replies
+
+Bellyflop checks the following before interpreting planner actions or classifier verdicts. A non-null provider error, including one returned with HTTP 200, stops the request. A reported output count above the requested limit also fails. A token limit cannot cap provider charges.
+
+| Protocol | Accepted finish |
+| --- | --- |
+| [Ollama chat](https://docs.ollama.com/api/chat) | `done` is true and `done_reason` is `stop`. If the reason is absent, the generation count must be positive and below the output limit. |
+| [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) | Exactly one choice with `finish_reason` set to `stop`. Servers that omit it fail the check. |
+| [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons) | `stop_reason` is `end_turn` and the response has usable text. |
+
+Run `swift test --filter InteropTests` to exercise local response fixtures. Test a server with sample data before sharing screen context.
+
 ## Faster replies on compatible servers
 
 If a model spends its whole reply thinking, open **Models**, choose **Planner** or **Classifier**, and change **Reasoning**. LM Studio and OpenAI compatible connections have separate settings for each role.

@@ -4,6 +4,10 @@ Bellyflop operates with the macOS permissions you grant it. This preview should 
 
 ## Data flow
 
+The managed server starts with [Ollama’s MLX disk cache](https://docs.ollama.com/faq#how-do-i-control-the-mlx-conversation-cache) disabled. This setting applies to new managed processes. It does not erase existing files or affect other servers.
+
+Practice uses a separate session with sample content. It omits your saved instructions and classifier rules. The selected providers can still receive sample data and charge for requests.
+
 | Destination | Data |
 | --- | --- |
 | In-memory session | Up to 32 recent entries, counters, draft and current task. Screen pixels and audio buffers are temporary. The last request can be restored for editing. |
@@ -16,10 +20,6 @@ Bellyflop operates with the macOS permissions you grant it. This preview should 
 | Downloads | GitHub for the pinned Ollama runtime, the model registry for Ollama pulls and Hugging Face for optional Whisper Base. Building with Whisper downloads its pinned source archive. |
 
 Bellyflop includes no analytics or crash uploader. Model servers can log requests. A server on localhost may forward data. Only connect to servers you trust. Hosted providers have their own retention and billing policies. Use the managed Ollama option with downloaded local models and a local or disabled classifier for local inference.
-
-The managed server starts with [Ollama’s MLX disk cache](https://docs.ollama.com/faq#how-do-i-control-the-mlx-conversation-cache) disabled. This setting applies to new managed processes. It does not erase existing files or affect other servers.
-
-Practice uses a separate session with sample content. It omits your saved instructions and classifier rules. The selected providers can still receive sample data and charge for requests.
 
 Bellyflop asks before sharing a session with remote model servers. Changing the planner, classifier or screen context resets that session. Deliberate connection checks and model tests in Settings contact the selected server directly. History can include OCR output, answers and dictated content. A later prompt can include that history. Reset it before switching tasks. Use **Session → New session**. Do not put secrets into custom instructions or URLs.
 
