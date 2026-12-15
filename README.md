@@ -24,7 +24,7 @@ Bellyflop is an independent, MIT-licensed alternative to [Skydive](https://opena
 
 ## Start in a minute
 
-1. Get the [Apple silicon build](https://github.com/tannerfaust/Bellyflop/releases/tag/v0.1.0) or build locally. The preview ZIP is ad hoc signed and has no Apple notarization. If macOS blocks it, use the source build below.
+1. Get the [Mac build](https://github.com/tannerfaust/Bellyflop/releases/tag/v0.1.0) or build locally. Choose `arm64` for Apple silicon or `x86_64` for Intel. The preview ZIP is ad hoc signed and has no Apple notarization. If macOS blocks it, use the source build below.
 2. Launch Bellyflop and choose **Open command bar**. Type `Open Calculator`, `What is 17 times 19?` or `Note Take a break`. Use `Clear drawings` to remove the note.
 3. Open **Models**. Install the suggested Qwen3.5 2B model, select a model on an existing server or save an API key to Keychain. **Test model** checks a sample reply.
 4. Visit **Practice**. The model chooses a swatch and applies it in a simulated window. Try with and without an image. Your screen and microphone stay off.
@@ -32,7 +32,7 @@ Bellyflop is an independent, MIT-licensed alternative to [Skydive](https://opena
 
 ## Build on your Mac
 
-Target macOS 14 or later. The preview is tested on Apple silicon. Use full Xcode with Swift 6 and CMake for the included whisper.cpp helper. The script verifies a pinned source archive and builds it locally. No administrator access is needed.
+Target macOS 14 or later. The interactive preview was tested on Apple silicon. Intel builds run through automated checks. [Ollama on Intel](https://docs.ollama.com/macos) uses the CPU. Use full Xcode with Swift 6 and CMake for the included whisper.cpp helper. The script verifies a pinned source archive and builds it locally. No administrator access is needed.
 
 ```sh
 git clone https://github.com/tannerfaust/Bellyflop.git
