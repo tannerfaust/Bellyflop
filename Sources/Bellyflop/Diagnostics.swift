@@ -153,6 +153,26 @@ import SwiftUI
                     view, width: 508, height: height, url: directory.appending(path: name + ".png"),
                     dark: !name.hasSuffix("Light") && name != "Draft")
             }
+            let selection = AppModel(preview: true)
+            selection.installed = false
+            selection.preferences.mode = .review
+            selection.preferences.sight = .text
+            weak var editor: NSTextView?
+            try await write(
+                PanelView(app: selection) { editor }, width: 508, height: 161,
+                url: directory.appending(path: "SelectionLight.png")
+            ) { window in
+                guard let field = window.firstResponder as? NSTextView else {
+                    throw FlightError.message("Missing preview editor")
+                }
+                editor = field
+                let words = "Put Tuesday at noon in my reply"
+                selection.editDraft(words)
+                _ = selection.offerLocalEdit(for: Command.parse(words))
+                try await Task.sleep(for: .milliseconds(150))
+                window.contentView?.layoutSubtreeIfNeeded()
+                field.setSelectedRange((words as NSString).range(of: "Tuesday at noon"))
+            }
             exit(0)
         } catch {
             print(error.localizedDescription)
@@ -160,7 +180,10 @@ import SwiftUI
         }
     }
 
-    static func write<V: View>(_ root: V, width: CGFloat, height: CGFloat, url: URL, dark: Bool = false)
+    static func write<V: View>(
+        _ root: V, width: CGFloat, height: CGFloat, url: URL, dark: Bool = false,
+        prepare: ((NSWindow) async throws -> Void)? = nil
+    )
         async throws
     {
         let frame = NSRect(x: 0, y: 0, width: width, height: height)
@@ -175,6 +198,10 @@ import SwiftUI
         window.setContentSize(frame.size)
         view.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(120))
+        if let prepare {
+            try await prepare(window)
+            try await Task.sleep(for: .milliseconds(120))
+        }
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             throw FlightError.message("Unable to render \(url.lastPathComponent).")
