@@ -61,15 +61,19 @@ private final class PendingInput: LiveMicrophoneSource {
 
     @Test func mutedOrSuppressedAudioDoesNotDisableTypingOrImplySharingStopped() {
         let app = AppModel(preview: true)
-        app.draft = "What changed?"
+        app.draft = "Find: unfinished"
         for muted in [true, false] {
             let session = LiveSession.sample(muted: muted, working: true)
             defer { session.end() }
             app.live = session
             if !muted { session.updatePlaybackGate(playing: true, at: .now) }
+            #expect(app.draft.isEmpty && !app.canSubmitDraft)
+            app.editDraft("What changed?")
             #expect(app.canSubmitDraft && !session.acceptsVoice)
             #expect(session.displayStatus == (muted ? "Mic off · Screen on" : "Voice paused · Screen on"))
+            app.editDraft("")
+            app.live = nil
+            #expect(app.draft == "Find: unfinished")
         }
-        app.live = nil
     }
 }
