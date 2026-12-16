@@ -123,6 +123,23 @@ public enum Command: Equatable, Sendable {
         return trimmed.lowercased().hasPrefix("please ") ? String(trimmed.dropFirst(7)).trimmed : trimmed
     }
 
+    private static let questionPrefixes = ["can you ", "could you ", "would you "]
+
+    /// The Open picker expects the name exactly as entered. Keep punctuation,
+    /// including a final question mark, until the user delimits the title.
+    /// Returning nil means the user changed to another command.
+    public static func literalLaunchTitle(in input: String) -> String? {
+        var raw = instruction(input)
+        if let prefix = questionPrefixes.first(where: { raw.lowercased().hasPrefix($0) }) {
+            raw = instruction(String(raw.dropFirst(prefix.count)))
+        }
+        guard let verb = raw.split(maxSplits: 1, whereSeparator: { $0.isWhitespace }).first,
+            ["launch", "open"].contains(verb.lowercased())
+        else { return nil }
+        let title = String(raw.dropFirst(verb.count)).trimmed
+        return quotedTitle(title) ?? title
+    }
+
     private static let stops: Set<String> = [
         "stop", "stop now", "stop please", "stop, please", "stop listening", "cancel",
         "bellyflop stop", "стоп", "остановись",
@@ -132,7 +149,7 @@ public enum Command: Equatable, Sendable {
     public static func isStopPhrase(_ input: String) -> Bool {
         let text = instruction(input).folded
         if stops.contains(text) { return true }
-        for prefix in ["can you ", "could you ", "would you "] where text.hasPrefix(prefix) {
+        for prefix in questionPrefixes where text.hasPrefix(prefix) {
             return stops.contains(instruction(String(text.dropFirst(prefix.count))))
         }
         return false
@@ -282,7 +299,7 @@ public enum Command: Equatable, Sendable {
         var raw = instruction(input)
         // A question mark belongs to the request only for a polite wrapper.
         // Explicit "Type …" preserves the payload, including punctuation.
-        if let prefix = ["can you ", "could you ", "would you "].first(where: {
+        if let prefix = questionPrefixes.first(where: {
             raw.lowercased().hasPrefix($0)
         }) {
             var request = instruction(String(raw.dropFirst(prefix.count)))

@@ -65,9 +65,8 @@ enum Page: String, CaseIterable, Identifiable {
     var preparingLaunch = false
     var draft = "" {
         didSet {
-            if preparingLaunch && draft != "Launch" && !draft.hasPrefix(Starter.open.draft) {
-                preparingLaunch = false
-            }
+            // A prefix may disappear temporarily during editing or composition.
+            if draft.isEmpty { preparingLaunch = false }
             previewTask?.cancel()
             previewTask = nil
             preview = nil
@@ -362,7 +361,10 @@ enum Page: String, CaseIterable, Identifiable {
         let command = Command.parse(goal)
         if input == nil, speechTurn != .active, offerLocalEdit(for: command) { return }
         guide.finish()
-        lastOrigin = input != nil ? .spoken : (preparingLaunch ? .launchStarter : .typed)
+        lastOrigin =
+            input != nil
+            ? .spoken
+            : (preparingLaunch && Command.literalLaunchTitle(in: goal) != nil ? .launchStarter : .typed)
         if input == nil {
             draft = ""
             // Keep listening, but callbacks for this phrase can no longer

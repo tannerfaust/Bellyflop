@@ -354,12 +354,9 @@ extension AppModel {
     var needsExactTitle: Bool {
         guard preparingLaunch else { return false }
         guard draft.utf8.prefix(8001).count <= 8000 else { return true }
-        let title = draft.dropFirst(Starter.open.draft.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return false }
+        guard let title = Command.literalLaunchTitle(in: draft) else { return false }
         guard case .act(.open(let name)) = preview?.command ?? Command.parse(draft) else { return true }
-        return ![name, "“" + name + "”", "\"" + name + "\""].contains(where: {
-            $0.utf8.elementsEqual(title.utf8)
-        })
+        return !name.utf8.elementsEqual(title.utf8)
     }
 
     private func starterPrompt(_ starter: Starter) -> String? {

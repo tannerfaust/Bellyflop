@@ -404,6 +404,61 @@ import Testing
         #expect(app.canSubmitDraft)
     }
 
+    @Test(arguments: [
+        "\"A Stone\"", "“A Stone”", "‘A Stone’", "«A Stone»", "「A Stone」", "『A Stone』", "„A Stone“",
+    ])
+    func launchStarterAcceptsAllQuotedAppNames(_ title: String) async throws {
+        app.installed = false
+        app.editDraft("I need that other application")
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .open }))
+        app.editDraft(app.draft + title)
+        await app.previewTask?.value
+        #expect(Command.parse(app.draft) == .act(.open("A Stone")))
+        try #require(app.canSubmitDraft && pad.steps.isEmpty && pad.requests.isEmpty)
+        app.submitDraft()
+        #expect(try await next() == .done("Open A Stone"))
+        #expect(pad.steps == [.open("A Stone")] && pad.requests.isEmpty)
+    }
+
+    @Test(arguments: [
+        " Launch Calendar!", "launch Calendar!", "LaUnCh BAR-7.doc", "Launch Calendar!",
+        "Please launch Calendar!", "Could you launch Calendar!", "Launch\tBAR-7.doc",
+    ])
+    func editingTheLaunchPrefixKeepsTheExactTitleGuard(_ text: String) async throws {
+        app.installed = false
+        app.editDraft("I need that other application")
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .open }))
+        app.editDraft("LaunchCalendar!")
+        app.editDraft(text)
+        app.installed = true
+        try #require(!app.canSubmitDraft)
+        await app.previewTask?.value
+        app.submitDraft()
+        #expect(app.draft == text && !app.canSubmitDraft)
+        #expect(pad.steps.isEmpty && pad.requests.isEmpty && pad.observations == 0)
+        app.editDraft("   lAUnch «Calendar!»")
+        try #require(app.canSubmitDraft)
+        app.submitDraft()
+        #expect(try await next() == .done("Open Calendar!"))
+        #expect(pad.steps == [.open("Calendar!")] && pad.requests.isEmpty)
+    }
+
+    @Test func replacingALaunchStillAllowsAnotherTaskAndAnExplicitReset() throws {
+        app.installed = false
+        app.editDraft("I need that other application")
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .open }))
+        for request in ["Help", "Stop", "17 × 19", "Type Launch Calendar!"] {
+            app.editDraft(request)
+            #expect(app.canSubmitDraft)
+        }
+        app.editDraft("")
+        app.editDraft("Launch Calendar!")
+        #expect(app.canSubmitDraft)
+    }
+
     @Test(arguments: ["Calendar!", "Forecast!", "Safari please"])
     func launchStarterNeverNormalizesAnExactTitle(_ name: String) async throws {
         app.installed = false
