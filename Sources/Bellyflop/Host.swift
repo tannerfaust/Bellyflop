@@ -135,7 +135,11 @@ enum BarShortcut: Equatable {
         state.activityChanged = { [weak self] in self?.updateStatus() }
         state.resize = { [weak self] height in self?.resize(height) }
         state.runner.yieldFocus = { [weak self] in self?.releaseFocus() }
-        let view = NSHostingView(rootView: PanelView(app: state))
+        let view = NSHostingView(
+            rootView: PanelView(app: state) { [weak panel] in
+                guard let panel, panel.isKeyWindow else { return nil }
+                return panel.firstResponder as? NSTextView
+            })
         view.sizingOptions = []
         panel.contentView = view
         panel.didDrop = { [weak self] in self?.snap() }

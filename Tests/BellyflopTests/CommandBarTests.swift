@@ -666,6 +666,56 @@ import Testing
         app.runner.stop()
     }
 
+    @Test func typingCorrectionNamesOnlyTheCheckerBeforeResubmission() async throws {
+        app.preferences.planner = Route(.openAI)
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.compatible)
+        app.preferences.classifier.url = "https://check.example/v1"
+        app.preferences.classifier.model = "test-checker"
+        app.editDraft("Type: first")
+        app.submitDraft()
+        guard case .approval(let grant) = try await next() else {
+            Issue.record("Missing grant")
+            return
+        }
+        try #require(grant.kind == .sharing && pad.requests.isEmpty)
+        app.runner.approve(grant)
+        guard case .approval(let original) = try await next() else {
+            Issue.record("Missing typing review")
+            return
+        }
+        app.editDraft("Type: revised")
+        let hint = try #require(app.draftHint)
+        let link = app.barModelLink(hint)
+        #expect(!app.ordinaryBar && !app.canEditTyping(original) && app.builtIns.isEmpty)
+        #expect(link.label == "Checks · check.example" && link.remote && link.classifier)
+        #expect(hint.checkAnnouncement == "Return may send your draft to check.example for review.")
+        #expect(pad.requests.count == 1 && pad.steps.isEmpty)
+        app.submitDraft()
+        guard case .approval(let replacement) = try await next() else {
+            Issue.record("Missing revised review")
+            return
+        }
+        #expect(replacement.kind == .action && replacement.id != original.id)
+        #expect(pad.requests.count == 2 && pad.requests.last?.prompt.contains("revised") == true)
+        app.runner.stop()
+    }
+
+    @Test func warningKeepsTheTypedDisclosureButBudgetAndCompositionSuppressIt() {
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.openAI)
+        app.voiceIssue = AppModel.missingWhisper
+        app.editDraft("Type: revised")
+        #expect(app.draftHint?.actionChecker == "api.openai.com")
+        #expect(!app.ordinaryBar && app.builtIns.isEmpty && app.offeredEdit == nil)
+        app.composing = true
+        #expect(app.draftHint == nil)
+        app.composing = false
+        app.phase = .approval(Approval("Budget", "Limit", kind: .budget))
+        #expect(app.draftHint == nil && app.draft == "Type: revised")
+        #expect(pad.requests.isEmpty && pad.steps.isEmpty)
+    }
+
     @Test func longUnknownRequestNeverDependsOnTheSuggestionLimit() async throws {
         app.modelsRoute = app.preferences.planner
         app.preferences.sight = .vision
@@ -794,6 +844,96 @@ import Testing
         app.runner.approve(fresh)
         #expect(try await next() == .done("Typed the requested text."))
         #expect(pad.steps == [.type("Open Calendar")] && pad.requests.isEmpty)
+    }
+
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"),
+        arguments: [true, false], [true, false])
+    func nativeUndoSubmitsOnlyTheVisibleText(correction: Bool, send: Bool) async throws {
+        _ = NSApplication.shared
+        let check = correction && send
+        if check {
+            app.preferences.useClassifier = true
+            app.preferences.classifier = Route(.openAI)
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 508, height: 280),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = NSHostingView(
+            rootView: PanelView(app: app) { [weak window] in window?.firstResponder as? NSTextView }
+                .environment(\.accessibilityEnabled, true))
+        view.sizingOptions = []
+        window.contentView = view
+        func settle() async throws {
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+            view.layoutSubtreeIfNeeded()
+            try #require(!window.isKeyWindow && !window.isVisible)
+        }
+        try await settle()
+        let initial = try #require(window.firstResponder as? NSTextView)
+        initial.insertText("Type: original", replacementRange: initial.selectedRange())
+        try await settle()
+        initial.breakUndoCoalescing()
+        if correction {
+            app.submitDraft()
+            if check {
+                guard case .approval(let grant) = try await next(), grant.kind == .sharing else {
+                    Issue.record("Missing initial checker consent")
+                    return
+                }
+                app.runner.approve(grant)
+            }
+            guard case .approval(let request) = try await next() else {
+                Issue.record("Missing typing review")
+                return
+            }
+            try await settle()
+            app.editTyping(request)
+            try #require(try await next() == .idle)
+            try await settle()
+        }
+        let field = try #require(window.firstResponder as? NSTextView)
+        let undo = try #require(field.undoManager)
+        field.selectAll(nil)
+        let discarded = correction ? "CarrotDiscarded" : "Open Notes"
+        field.insertText(discarded, replacementRange: field.selectedRange())
+        try await settle()
+        field.breakUndoCoalescing()
+        try #require(undo.canUndo)
+        undo.undo()
+        try await settle()
+        try #require(field.string == (correction ? "original" : "Type: original"))
+        #expect(app.fieldText == field.string)
+        try #require(undo.canRedo)
+        undo.redo()
+        try await settle()
+        #expect(field.string == discarded && field.string == app.fieldText)
+        let selector = NSSelectorFromString("undo:")
+        try #require(window.responds(to: selector))
+        window.perform(selector, with: nil)
+        try await settle()
+        try #require(field.string == (correction ? "original" : "Type: original"))
+        if send {
+            let buttons = (view.accessibilityChildren() ?? []).map { $0 as AnyObject }
+                .filter { $0.accessibilityRole?() == .button }
+            let button = try #require(
+                buttons.first { ($0.accessibilityTitle?() ?? $0.accessibilityLabel?()) == "Send" })
+            try #require(button.accessibilityPerformPress?() == true)
+        } else {
+            field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        }
+        try await settle()
+        guard case .approval(let review) = app.phase else {
+            Issue.record("Expected the visible text for review")
+            return
+        }
+        #expect(review.detail == Action.type("original").summary)
+        #expect(pad.requests.count == (check ? 2 : 0) && pad.steps.isEmpty)
+        #expect(!pad.requests.contains { $0.prompt.contains(discarded) })
+        app.stop()
     }
 
     @Test func correctingTextStaysLiteralUntilAnExplicitExit() async throws {
@@ -1628,7 +1768,8 @@ import Testing
             styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let view = NSHostingView(rootView: PanelView(app: app))
+        let view = NSHostingView(
+            rootView: PanelView(app: app) { [weak window] in window?.firstResponder as? NSTextView })
         view.sizingOptions = []
         window.contentView = view
         app.focus = { [weak app] in app?.focusID += 1 }
@@ -1687,6 +1828,39 @@ import Testing
         try #require(view.performKeyEquivalent(with: undo))
         try await settle()
         #expect(editor.string == original && app.draft == original)
+        for digit in [2, 3] {
+            let key = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [.command, .option], timestamp: 3,
+                    windowNumber: window.windowNumber, context: nil, characters: String(digit),
+                    charactersIgnoringModifiers: String(digit), isARepeat: false,
+                    keyCode: UInt16(digit == 2 ? kVK_ANSI_2 : kVK_ANSI_3)))
+            editor.setSelectedRange(NSRange(location: 0, length: original.utf16.count))
+            try await settle()
+            _ = view.performKeyEquivalent(with: key)
+            try #require(app.draft == original)
+            editor.setSelectedRange((original as NSString).range(of: "tomorrow’s"))
+            try await settle()
+            try #require(view.performKeyEquivalent(with: key))
+            try await settle()
+            let prefix = digit == 2 ? "Type " : "Find: "
+            #expect(editor.string == prefix + "tomorrow’s")
+            try #require(view.performKeyEquivalent(with: undo))
+            try await settle()
+            _ = view.performKeyEquivalent(with: key)
+            #expect(app.draft.utf8.elementsEqual(original.utf8) && !app.builtIns.isEmpty)
+        }
         #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test func selectedArgumentsRequireWholeCharactersAndPreserveBytes() {
+        let word = "🍣e\u{301}"
+        app.draft = "a \(word) b"
+        let valid = (app.draft as NSString).range(of: word)
+        #expect(app.selectedArgument(valid)?.utf8.elementsEqual(word.utf8) == true)
+        for offset in 0..<valid.length {
+            #expect(app.selectedArgument(NSRange(location: valid.location + offset, length: 1)) == nil)
+        }
+        #expect(app.selectedArgument(NSRange(location: 1, length: valid.length + 1)) == nil)
     }
 }

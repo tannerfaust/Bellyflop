@@ -17,7 +17,10 @@ import Testing
         app.applyEdit(undo)
         #expect(app.draft == offer.text)
         app.editDraft("OpenBright")
-        for text in ["Open Bright!", "Could you launch Bright?", "Open Find", "Launch Bright on my Mac"] {
+        for text in [
+            "Open Bright!", "Could you launch Bright?", "Open Find", "Launch Bright on my Mac", "!Open Search",
+            "Ópen Find", "...   Open Find?",
+        ] {
             app.editDraft(text)
             #expect(app.needsExactTitle && !app.canSubmitDraft)
             app.applyEdit(offer)
@@ -25,10 +28,29 @@ import Testing
         }
         app.editDraft("Launch “Bright!”")
         #expect(app.canSubmitDraft)
+        for input in ["Find on page", "Press command F", "Help", "Stop"] {
+            app.editDraft(input)
+            #expect(app.canSubmitDraft)
+        }
         app.editDraft("")
         app.editDraft("Open Find")
         #expect(app.canSubmitDraft)
         #expect(Command.parse(app.draft) == .act(.key("cmd+f")))
+    }
+
+    @Test func nestedUndoRetainsThePreviousTitleRule() async throws {
+        let app = AppModel(preview: true)
+        app.editDraft("Bring up Safari")
+        await app.previewTask?.value
+        app.applyEdit(try #require(app.offeredEdit))
+        let next = "Switch to Preview"
+        app.editDraft(next)
+        await app.previewTask?.value
+        app.applyEdit(try #require(app.offeredEdit))
+        app.applyEdit(try #require(app.offeredEdit))
+        #expect(app.draft == next && app.preparingLaunch)
+        app.editDraft("Open Bright!")
+        #expect(!app.canSubmitDraft)
     }
 
     @Test func undoRestoresTheOriginalRequestAndInvalidatesTheButton() async throws {

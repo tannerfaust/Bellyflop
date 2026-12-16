@@ -8,10 +8,64 @@ struct PanelView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var scale
     @Environment(\.colorSchemeContrast) private var contrast
+    var commandEditor: () -> NSTextView? = { nil }
     private var stroke: Color { scheme.strong.opacity(contrast == .increased ? 0.46 : 0.145) }
     private var surface: RoundedRectangle { RoundedRectangle(cornerRadius: 19, style: .continuous) }
     private var canSubmit: Bool { app.canSubmitDraft }
     private var busy: Bool { app.phase.active || app.phase == .paused || app.live != nil }
+
+    // AppKit can restore the visible text without calling SwiftUI's binding setter.
+    // Only accept Undo/Redo from the current command editor and its own manager.
+    private func restoredText(_ notification: Notification, id: UUID) {
+        guard id == app.draftID, let editor = commandEditor(), editor.isFieldEditor,
+            let field = editor.delegate as? NSTextField, field.currentEditor() === editor,
+            let manager = notification.object as? UndoManager, editor.undoManager === manager,
+            !editor.hasMarkedText(), !app.composing, !editor.string.utf8.elementsEqual(app.fieldText.utf8)
+        else { return }
+        // Let the field publish through its normal editing path. A direct
+        // programmatic binding write here clears AppKit's Redo stack.
+        editor.didChangeText()
+    }
+
+    private func matchesField(_ id: UUID) -> Bool {
+        guard id == app.draftID else { return false }
+        guard let editor = commandEditor() else { return true }
+        return editor.string.utf8.elementsEqual(app.fieldText.utf8)
+    }
+
+    private var placeholder: String {
+        if app.textOnlyEditor { return "Text to type…" }
+        if let live = app.live { return live.acceptsVoice ? "Speak or type…" : "Type a request…" }
+        return busy ? "Change direction…" : "Ask Bellyflop…"
+    }
+
+    private func commandField(_ editor: UUID) -> some View {
+        TextField(
+            "",
+            text: Binding(
+                get: { editor == app.draftID ? app.fieldText : "" },
+                set: { if editor == app.draftID { app.editField($0) } }
+            )
+        )
+        .font(.system(size: 16, weight: .regular)).textFieldStyle(.plain)
+        .background(alignment: .leading) {
+            if app.fieldText.isEmpty {
+                Text(placeholder)
+                    .font(.system(size: 16)).foregroundStyle(scheme.detail)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .focused($editing, equals: editor).onSubmit { if matchesField(editor) { app.submitDraft() } }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) {
+            restoredText($0, id: editor)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) {
+            restoredText($0, id: editor)
+        }
+        .accessibilityLabel(app.textOnlyEditor ? "Text to type" : "Command")
+        .id(editor)
+    }
+
     var body: some View {
         let editor = app.draftID
         VStack(alignment: .leading, spacing: 0) {
@@ -22,29 +76,7 @@ struct PanelView: View {
                 if app.textOnlyEditor {
                     Text("Type:").font(.system(size: 16, weight: .medium)).foregroundStyle(scheme.detail)
                 }
-                TextField(
-                    "",
-                    text: Binding(
-                        get: { editor == app.draftID ? app.fieldText : "" },
-                        set: { if editor == app.draftID { app.editField($0) } }
-                    )
-                )
-                .font(.system(size: 16, weight: .regular)).textFieldStyle(.plain)
-                .background(alignment: .leading) {
-                    if app.fieldText.isEmpty {
-                        Text(
-                            app.textOnlyEditor
-                                ? "Text to type…"
-                                : app.live.map { $0.acceptsVoice ? "Speak or type…" : "Type a request…" }
-                                    ?? (busy ? "Change direction…" : "Ask Bellyflop…")
-                        )
-                        .font(.system(size: 16)).foregroundStyle(scheme.detail)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
-                .focused($editing, equals: editor).onSubmit { if editor == app.draftID { app.submitDraft() } }
-                .accessibilityLabel(app.textOnlyEditor ? "Text to type" : "Command")
-                .id(editor)
+                commandField(editor)
                 if app.live == nil && !app.confirmingLive {
                     if !app.listening && !app.starting && !busy {
                         Button {
@@ -77,7 +109,7 @@ struct PanelView: View {
                 }
                 if !busy || (canSubmit && app.pendingBudget == nil) {
                     Button {
-                        if editor == app.draftID { app.submit() }
+                        if matchesField(editor) { app.submit() }
                     } label: {
                         Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(
                             canSubmit ? scheme.reversed : scheme.detail.opacity(0.64)
@@ -91,7 +123,7 @@ struct PanelView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 12)
-            .onChange(of: app.editAnnouncement ?? hint?.findAnnouncement) { _, message in
+            .onChange(of: app.editAnnouncement ?? hint?.checkAnnouncement) { _, message in
                 guard !app.previewing, let message, NSWorkspace.shared.isVoiceOverEnabled
                 else { return }
                 AccessibilityNotification.Announcement(message).post()
@@ -172,11 +204,14 @@ struct PanelView: View {
                     }
                     Spacer(minLength: 0)
                     let link = app.barModelLink(hint)
-                    let correcting = hint?.findChecker != nil && !app.ordinaryBar
+                    let correcting = hint?.checker != nil && !app.ordinaryBar
+                    let search = hint?.findChecker != nil
+                    let content = search ? "search" : "draft text"
+                    let disclosure = search ? "Can see search before review" : "Return may send your draft"
                     let settings = busy ? "Stop and open Classifier settings." : "Open Classifier settings."
                     let details =
-                        hint?.findChecker.map {
-                            "\($0) can receive your search, app name, rules and proposed action before review. "
+                        hint?.checker.map {
+                            "\($0) can receive your \(content), app name, rules and proposed action before review. "
                                 + settings
                         } ?? (link.classifier ? settings : "Models and routing")
                     Button {
@@ -188,7 +223,7 @@ struct PanelView: View {
                                 Text(verbatim: link.label)
                                     .lineLimit(link.remote && !correcting ? 2 : 1).truncationMode(.middle)
                                     .multilineTextAlignment(.trailing)
-                                if correcting { Text("Can see search before review") }
+                                if correcting { Text(disclosure) }
                             }
                         }.foregroundStyle(link.remote ? scheme.notice : scheme.detail)
                     }.buttonStyle(.plain)
@@ -239,7 +274,21 @@ struct PanelView: View {
                     if let undo = app.offeredEdit, undo.undo {
                         editButton(undo)
                     }
-                    Text(verbatim: hint.text).foregroundStyle(scheme.detail)
+                    if app.offeredEdit == nil, hint.recovery == nil,
+                        let type = choices.first(where: { $0.starter == .type }),
+                        let find = choices.first(where: { $0.starter == .find }),
+                        find.text == AppModel.Starter.find.draft,
+                        let editor = commandEditor(), editor.isFieldEditor,
+                        let field = editor.delegate as? NSTextField, let window = editor.window
+                    {
+                        SelectionActions(
+                            app: app, type: type, find: find, current: commandEditor, editor: editor,
+                            field: field, window: window
+                        )
+                        .id(type.id)
+                    } else {
+                        Text(verbatim: hint.text).foregroundStyle(scheme.detail)
+                    }
                     Spacer(minLength: 0)
                     if let recovery = hint.recovery, recovery != .models { recoveryButton(recovery) }
                 }
@@ -512,5 +561,71 @@ private struct Grip: NSViewRepresentable {
             (window as? Deck)?.didDrop()
         }
         override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    }
+}
+
+/// Selection is optional. Bind only to this menu's field editor, never to the
+/// general pasteboard or another window. No selected words are kept in state.
+private struct SelectionActions: View {
+    @Environment(\.colorScheme) private var scheme
+    let app: AppModel
+    let type: DraftEdit
+    let find: DraftEdit
+    let current: () -> NSTextView?
+    let editor: NSTextView
+    let field: NSTextField
+    let window: NSWindow
+    private struct Pick {
+        let id = UUID()
+        let range: NSRange
+    }
+    @State private var pick: Pick?
+
+    private var active: Bool {
+        current() === editor && window.firstResponder === editor && field.currentEditor() === editor
+            && editor.window === window && !editor.hasMarkedText() && !app.composing
+            && editor.selectedRanges.count == 1 && editor.string.utf8.elementsEqual(app.draft.utf8)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let pick {
+                action("Type", type, pick)
+                action("Find", find, pick)
+                Text("Fills the bar only.").foregroundStyle(scheme.detail)
+            } else {
+                Text("Nothing sent. Select words to reuse them in Type or Find.").foregroundStyle(scheme.detail)
+            }
+        }
+        .frame(minHeight: 25)
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification, object: editor)
+        ) { _ in
+            let range = editor.selectedRange()
+            pick = active && app.selectedArgument(range) != nil ? Pick(range: range) : nil
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSControl.textDidEndEditingNotification, object: field)
+        ) { _ in pick = nil }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: window))
+        { _ in pick = nil }
+    }
+
+    private func action(_ title: String, _ edit: DraftEdit, _ value: Pick) -> some View {
+        let number = String(edit.shortcut)
+        return Button {
+            guard pick?.id == value.id, active, editor.selectedRange() == value.range else { return }
+            app.applyEdit(edit, selection: value.range)
+        } label: {
+            HStack(spacing: 4) {
+                Text(title + " selection").fontWeight(.medium)
+                Text("⌥⌘" + number).font(.system(size: 10.5)).foregroundStyle(scheme.detail)
+            }.padding(.horizontal, 8).frame(height: 25).fixedSize()
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(.primary.opacity(0.2)))
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(KeyEquivalent(Character(number)), modifiers: [.command, .option])
+        .accessibilityLabel(title + " selected text")
+        .accessibilityHint("Fills the bar without sending. Command zero restores your request.")
     }
 }

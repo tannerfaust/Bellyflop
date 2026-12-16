@@ -9,6 +9,7 @@ struct DraftEdit: Identifiable, Equatable, Sendable {
     var undo = false
     var starter: AppModel.Starter?
     var shortcut = 0
+    var restoreExactTitle = false
 
     /// Only filling a field continues a starter. Never revive an old button
     /// after text changes or an input method commits marked text.
@@ -16,7 +17,7 @@ struct DraftEdit: Identifiable, Equatable, Sendable {
         guard undo, let starter, starter.takesInput else { return nil }
         let legacyFind = starter == .find && draft.hasPrefix("Search for ")
         guard draft.hasPrefix(starter.draft) || legacyFind else { return nil }
-        return DraftEdit(text: text, undo: true, starter: starter)
+        return DraftEdit(text: text, undo: true, starter: starter, restoreExactTitle: restoreExactTitle)
     }
 }
 
@@ -77,7 +78,9 @@ struct BarHint: Equatable {
     let text: String
     var recovery: Recovery?
     var findChecker: String?
-    var findAnnouncement: String? { findChecker == nil ? nil : text }
+    var actionChecker: String?
+    var checker: String? { findChecker ?? actionChecker }
+    var checkAnnouncement: String? { checker == nil ? nil : text }
 }
 
 /// Count operations, not consent prompts. Assist may open Find directly,
@@ -349,16 +352,48 @@ extension AppModel {
         return "Command Return to edit \(label). " + original
     }
 
-    func applyEdit(_ edit: DraftEdit) {
+    /// Skip select-all and values that would lose characters in a one-line command.
+    func selectedArgument(_ range: NSRange) -> String? {
+        guard range.length > 0, range.length < draft.utf16.count,
+            let bounds = Range(range, in: draft),
+            bounds.lowerBound.samePosition(in: draft) != nil,
+            bounds.upperBound.samePosition(in: draft) != nil
+        else { return nil }
+        let text = String(draft[bounds])
+        guard text == text.trimmingCharacters(in: .whitespacesAndNewlines),
+            text != draft.trimmingCharacters(in: .whitespacesAndNewlines),
+            (try? Action.type(text).validate()) != nil
+        else { return nil }
+        return text
+    }
+
+    func applyEdit(_ edit: DraftEdit, selection: NSRange? = nil) {
         guard offeredEdit == edit || builtIns.contains(edit) else { return }
         let before = draft
-        draft = edit.text
-        // A launch suggestion can be edited just like the Open starter.
+        // Undo must restore the previous draft's title rule, even after a second edit.
+        let wasPreparingLaunch = preparingLaunch
+        if let selection {
+            guard builtIns.contains(edit), let starter = edit.starter,
+                let argument = selectedArgument(selection)
+            else { return }
+            let candidate = starter.draft + argument
+            switch (starter, Command.parse(candidate)) {
+            case (.type, .act(.type(let text))), (.find, .find(let text)):
+                guard text.utf8.elementsEqual(argument.utf8) else { return }
+            default: return
+            }
+            draft = candidate
+        } else {
+            draft = edit.text
+        }
         preparingLaunch =
-            !edit.undo && (edit.starter == .open || Command.literalLaunchTitle(in: edit.text) != nil)
+            edit.undo
+            ? edit.restoreExactTitle
+            : edit.starter == .open || Command.literalLaunchTitle(in: edit.text) != nil
         preview = .read(draft, mode: preferences.mode, suggest: false)
         if !edit.undo {
-            preview?.edit = DraftEdit(text: before, undo: true, starter: edit.starter)
+            preview?.edit = DraftEdit(
+                text: before, undo: true, starter: edit.starter, restoreExactTitle: wasPreparingLaunch)
         } else if edit.starter != nil, let command = preview?.command {
             _ = offerLocalEdit(for: command)
         }
@@ -406,7 +441,7 @@ extension AppModel {
     private var checksOnly: Bool { preferences.useClassifier && !preferences.planner.remote }
 
     func barModelLink(_ hint: BarHint?) -> (label: String, remote: Bool, classifier: Bool) {
-        if let checker = hint?.findChecker {
+        if let checker = hint?.checker {
             return ("Checks · " + checker, preferences.classifier.remote, true)
         }
         if hint?.recovery == .classifier && builtIns.isEmpty && localAlternative == nil {
@@ -441,8 +476,14 @@ extension AppModel {
     var needsExactTitle: Bool {
         guard preparingLaunch else { return false }
         guard draft.utf8.prefix(8001).count <= 8000 else { return true }
+        let command = preview?.command ?? Command.parse(draft)
+        // “!Open Search” can still parse as Command-F after folding.
+        // Keep explicit “Find on page” and “Press Command F” available.
+        if command == .act(.key("cmd+f")) {
+            return draft.range(of: "open", options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
         guard let title = Command.literalLaunchTitle(in: draft) else { return false }
-        guard case .act(.open(let name)) = preview?.command ?? Command.parse(draft) else { return true }
+        guard case .act(.open(let name)) = command else { return true }
         return !name.utf8.elementsEqual(title.utf8)
     }
 
@@ -468,9 +509,16 @@ extension AppModel {
         if !ordinaryBar {
             guard live == nil, !confirmingLive, pendingBudget == nil, !composing,
                 preferences.useClassifier, preferences.mode != .guide,
-                draft.utf8.prefix(8001).count <= 8000, case .find = Command.parse(draft)
+                draft.utf8.prefix(8001).count <= 8000, canSubmitDraft
             else { return nil }
-            return findCheckHint
+            let command = Command.parse(draft)
+            if case .find = command { return findCheckHint }
+            let route = preferences.classifier
+            guard command.controlsApp, requirement(for: command) == nil, route.remote, !needsSetup(route)
+            else { return nil }
+            if case .act(let action) = command, (try? action.validate()) == nil { return nil }
+            let host = route.host
+            return BarHint(text: "Return may send your draft to \(host) for review.", actionChecker: host)
         }
         guard draft.utf8.prefix(8001).count <= 8000 else {
             return BarHint(text: "Shorten your request to 8,000 bytes.")
