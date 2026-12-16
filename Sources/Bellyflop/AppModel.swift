@@ -9,6 +9,7 @@ import enum Flight.Command
 import struct Flight.EarlierLabels
 import enum Flight.Phase
 import class Flight.Runner
+import struct Flight.Settings
 import class Flight.VoiceGuide
 import struct Flight.VoiceTarget
 
@@ -350,10 +351,16 @@ enum Page: String, CaseIterable, Identifiable {
         runner.approve(pendingBudget)
     }
 
+    private var commandSettings: Settings {
+        var settings = preferences.settings
+        settings.allowLabelFallback = !needsSetup(preferences.planner)
+        return settings
+    }
+
     func resume() {
         guide.finish()
         inference.config = preferences
-        runner.resume(settings: preferences.settings)
+        runner.resume(settings: commandSettings)
     }
 
     func submit(_ input: String? = nil, earlier: EarlierLabels? = nil) {
@@ -410,7 +417,7 @@ enum Page: String, CaseIterable, Identifiable {
             if voiceIssue == Self.missingTarget { voiceIssue = "" }
         }
         runner.submit(
-            goal, settings: preferences.settings, earlier: preferences.canSampleSpeech ? earlier : nil,
+            goal, settings: commandSettings, earlier: preferences.canSampleSpeech ? earlier : nil,
             expectedTarget: target)
     }
 

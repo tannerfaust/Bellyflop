@@ -438,6 +438,7 @@ extension AppModel {
             return hint
         case .watchUntil: return modelHint(preferences.planner)
         case .locate(_, .some):
+            if needsSetup(preferences.planner) { return BarHint(text: "Checks visible text on this Mac.") }
             return BarHint(text: "Checks visible text first. May ask AI if there’s no match.")
         case .locate(_, nil): return BarHint(text: "Return looks for the label, then asks before clicking.")
         case .read, .watch: return BarHint(text: "Reads visible text on this Mac.")

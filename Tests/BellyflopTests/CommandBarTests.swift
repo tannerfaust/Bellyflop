@@ -348,6 +348,48 @@ import Testing
         #expect(pad.steps == [.open("Safari")] && pad.screenReads == 0 && pad.requests.isEmpty)
     }
 
+    @Test(arguments: [Mode.guide, .review, .assist], [Connection.managed, .anthropic])
+    func labelMissWithoutPlannerKeepsTheRequest(_ mode: Mode, _ connection: Connection) async throws {
+        app.installed = false
+        app.preferences.planner = Route(connection)
+        app.preferences.mode = mode
+        app.preferences.sight = .vision
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.openAI)
+        pad.rejectPlanner = true
+        let request = "  Point to Cafe\u{301}  "
+        app.editDraft(request)
+        await app.previewTask?.value
+        #expect(app.draftHint?.text.contains("on this Mac") == true)
+        app.submitDraft()
+        guard case .failed(let message) = try await next() else {
+            Issue.record("The label is missing")
+            return
+        }
+        #expect(message.contains("visible") && app.failureRecovery == nil)
+        #expect(pad.screenReads == 1 && pad.requests.isEmpty && pad.steps.isEmpty)
+        #expect(app.runner.history.isEmpty && app.runner.calls == 0)
+        app.restoreDraft()
+        try #require(try await next() == .idle)
+        #expect(app.draft.utf8.elementsEqual(request.utf8))
+        #expect(pad.screenReads == 1 && pad.steps.isEmpty)
+        app.editDraft("Point to Export")
+        app.submitDraft()
+        #expect(try await next() == .done("Found “Export”."))
+        #expect(pad.screenReads == 2 && pad.requests.isEmpty)
+        #expect(pad.steps == [.mark(Mark(.pointer, at: Point(371, 62), text: "Export"))])
+    }
+
+    @Test func configuredLabelPlannerStillHandlesAnUnquotedMiss() async throws {
+        app.preferences.planner = Route(.ollama)
+        app.installed = false
+        app.preferences.sight = .text
+        app.editDraft("Point to the archive")
+        app.submitDraft()
+        #expect(try await next() == .done("Ready"))
+        #expect(pad.screenReads == 2 && pad.requests.count == 1 && pad.steps.isEmpty)
+    }
+
     @Test(arguments: [Mode.guide, .review])
     func unresolvedPointKeepsAnEmptyPrefixSafeAndDrawsOnlyAfterReturn(_ mode: Mode) async throws {
         app.installed = false

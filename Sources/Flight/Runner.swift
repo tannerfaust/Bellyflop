@@ -7,6 +7,8 @@ public struct Settings: Sendable {
     public var mode = Mode.review
     public var pace = Pace.balanced
     public var sight = Sight.off
+    /// Leave enabled unless the client knows the planner needs setup.
+    public var allowLabelFallback = true
     public var preferences = ""
     public var classifier = false
     public var rules = ""
@@ -541,6 +543,9 @@ public enum Policy {
             // A local label miss can lead to a remote planner. Discard the
             // old stream before asking permission for a new observation.
             computer.endObservation()
+            guard settings.allowLabelFallback else {
+                throw FlightError.message("No visible match. Try the exact on-screen text.")
+            }
         case .edit(let change):
             try Task.checkCancellation()
             switch change {
