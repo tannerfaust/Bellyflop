@@ -53,6 +53,21 @@ import Testing
         #expect(!app.canSubmitDraft)
     }
 
+    @Test func bindingDuringNativeUndoRetainsOnlyTheClearedLaunchRule() async throws {
+        let app = AppModel(preview: true)
+        app.editField("Bring up Safari")
+        await app.previewTask?.value
+        app.applyEdit(try #require(app.offeredEdit))
+        app.editField("Launch Calendar!")
+        app.editField("")
+        app.editField("Launch Calendar!", restoring: true)
+        #expect(app.needsExactTitle && !app.canSubmitDraft)
+        app.editField("")
+        app.editField("Open Notes")
+        app.editField("Open Search", restoring: true)
+        #expect(!app.preparingLaunch && app.canSubmitDraft)
+    }
+
     @Test func undoRestoresTheOriginalRequestAndInvalidatesTheButton() async throws {
         let app = AppModel(preview: true)
         let input = "  Please switch to Safari  "

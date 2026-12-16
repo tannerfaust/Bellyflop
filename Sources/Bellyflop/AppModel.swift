@@ -465,7 +465,11 @@ enum Page: String, CaseIterable, Identifiable {
         }
         guard input != nil || canSubmitDraft else { return }
         let command = Command.parse(goal)
-        if input == nil, speechTurn != .active, offerLocalEdit(for: command) { return }
+        if input == nil, speechTurn != .active, offerLocalEdit(for: command) {
+            // Return can resign the editor. Keep the original available for selection.
+            focus()
+            return
+        }
         guide.finish()
         lastOrigin =
             input != nil

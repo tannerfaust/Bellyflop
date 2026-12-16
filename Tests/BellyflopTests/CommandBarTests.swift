@@ -2017,6 +2017,80 @@ import Testing
         #expect(pad.observations == 0 && pad.requests.isEmpty)
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"))
+    func rejectLaunchAndTypeOnlyTheNewSelection() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 508, height: 300),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = NSHostingView(
+            rootView: PanelView(app: app) { [weak window] in window?.firstResponder }
+                .environment(\.accessibilityEnabled, true))
+        view.sizingOptions = []
+        app.installed = false
+        app.focus = { [weak app] in app?.focusID += 1 }
+        window.contentView = view
+        func button(_ name: String) -> AnyObject? {
+            (view.accessibilityChildren() ?? []).map { $0 as AnyObject }.first {
+                ($0.accessibilityTitle?() ?? $0.accessibilityLabel?()) == name
+            }
+        }
+        func waitForPanel(line: Int = #line, _ ready: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            repeat {
+                view.layoutSubtreeIfNeeded()
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(6))
+            } while ContinuousClock.now < deadline
+            let labels = (view.accessibilityChildren() ?? []).compactMap { item -> String? in
+                let button = item as AnyObject
+                return button.accessibilityTitle?() ?? button.accessibilityLabel?()
+            }
+            try #require(ready(), "Panel at line \(line) displayed \(labels)")
+        }
+        try await waitForPanel { window.firstResponder is NSTextView }
+        let original = "Bring up Calendar"
+        let field = try #require(window.firstResponder as? NSTextView)
+        field.insertText(original, replacementRange: field.selectedRange())
+        let start = ContinuousClock.now
+        field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try await waitForPanel {
+            button("Use “Open Calendar”") != nil && button(AppModel.Starter.type.rawValue) != nil
+                && window.firstResponder is NSTextView
+        }
+        let presented = ContinuousClock.now
+        let editor = try #require(window.firstResponder as? NSTextView)
+        try #require(editor.string == original && app.draft == original)
+        editor.setSelectedRange((original as NSString).range(of: "Bring"))
+        try await waitForPanel { button("Type selected text") != nil }
+        let old = try #require(button("Type selected text"))
+        editor.setSelectedRange((original as NSString).range(of: "Calendar"))
+        try await waitForPanel { button("Type selected text") !== old && button("Type selected text") != nil }
+        _ = old.accessibilityPerformPress?()
+        try #require(app.draft == original)
+        try #require(button("Type selected text")?.accessibilityPerformPress?() == true)
+        try await waitForPanel { editor.string == "Type Calendar" && button("Send") != nil }
+        try #require(pad.steps.isEmpty && pad.requests.isEmpty && pad.observations == 0)
+        let send = ContinuousClock.now
+        try #require(button("Send")?.accessibilityPerformPress?() == true)
+        guard case .approval(let request) = try await next() else {
+            Issue.record("Expected a fresh typing approval")
+            return
+        }
+        try #require(request.detail == Action.type("Calendar").summary && pad.steps.isEmpty)
+        try await waitForPanel { button(request.button) != nil }
+        let review = ContinuousClock.now
+        try #require(button(request.button)?.accessibilityPerformPress?() == true)
+        #expect(try await next() == .done("Typed the requested text."))
+        print(
+            "Hidden panel · choices", start.duration(to: presented), "review", send.duration(to: review),
+            "delivery", review.duration(to: .now))
+        #expect(!window.isVisible && !window.isKeyWindow)
+        #expect(pad.steps == [.type("Calendar")] && pad.requests.isEmpty)
+    }
+
     @Test func selectedArgumentsRequireWholeCharactersAndPreserveBytes() {
         let word = "🍣e\u{301}"
         app.draft = "a \(word) b"

@@ -149,7 +149,8 @@ extension AppModel {
         return String(decoding: draft.utf8.dropFirst(Self.typingPrefix.utf8.count), as: UTF8.self)
     }
 
-    func editField(_ value: String) {
+    func editField(_ value: String, restoring: Bool = false) {
+        if restoring { restoringField(value) }
         editDraft(textOnlyEditor ? Self.typingPrefix + value : value)
     }
 
@@ -296,7 +297,10 @@ extension AppModel {
         if command.controlsApp || draft.utf8.count > 8000 || preview?.choices.isEmpty == false { return true }
         let prior = offeredEdit
         if let prior, !prior.undo {
-            if preview?.alternative == nil { preview?.alternative = Command.parse(prior.text) }
+            if preview?.alternative == nil {
+                preview?.alternative = Command.parse(prior.text)
+                preview?.choices = starterChoices()
+            }
             return true
         }
         withdrawEdit()
@@ -304,6 +308,7 @@ extension AppModel {
             var value = DraftPreview.read(draft, mode: preferences.mode, suggest: true), let edit = value.edit
         {
             value.alternative = Command.parse(edit.text)
+            value.choices = starterChoices()
             preview = value
             return true
         }
@@ -331,7 +336,7 @@ extension AppModel {
     }
 
     var editAnnouncement: String? {
-        if !builtIns.isEmpty { return draftHint?.text }
+        if !builtIns.isEmpty, localAlternative == nil { return draftHint?.text }
         if let edit = offeredEdit, edit.undo, let starter = edit.starter, draft == starter.draft {
             return (draftHint?.text ?? "") + " Command zero restores your request."
         }
@@ -393,7 +398,7 @@ extension AppModel {
         if !edit.undo {
             preview?.edit = DraftEdit(
                 text: before, undo: true, starter: edit.starter, restoreExactTitle: wasPreparingLaunch)
-        } else if edit.starter != nil, let command = preview?.command {
+        } else if let command = preview?.command, edit.starter != nil || needsSetup(preferences.planner) {
             _ = offerLocalEdit(for: command)
         }
         focus()
@@ -543,7 +548,7 @@ extension AppModel {
         if command == .model, Command.isQuotedExample(draft) {
             return BarHint(text: "Add an instruction, or remove the quotation marks to run the command.")
         }
-        if !builtIns.isEmpty {
+        if !builtIns.isEmpty, localAlternative == nil {
             if checksNeedSetup {
                 return BarHint(text: "Nothing sent. Action checks need a model.", recovery: .classifier)
             }

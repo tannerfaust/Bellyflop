@@ -29,7 +29,9 @@ Type `Move down a bit` in Review. The bar shows which model Return would ask. If
 
 If your planner needs setup, press Return on an unfamiliar request to see commands you can prepare locally. Nothing runs when you pick one. For example, choose **Point**, enter the label and press Return. **Open** prepares an exact app launch. If prompted, put the whole name in quotes. **Find** keeps a phrase like `terms and conditions` together. Use **Undo** to restore what you wrote.
 
-When the bar offers to reuse words, select just the part of your request you want. **Type selection** and **Find selection** put those words into a new draft. Check the result before pressing Return. The regular Type and Find buttons still work with no selection.
+You can pick another command even when the bar suggests one. For example, if `Bring up Calendar` offers **Open Calendar**, select just `Calendar` and choose **Type selection** (⌥⌘2) or **Find selection** (⌥⌘3). Check the new draft before pressing Return. **Undo** (⌘0) restores the original request. The regular Type and Find buttons still work with no selection.
+
+If the field changes while you submit, Bellyflop keeps the visible words for a fresh review. Check them and press Return again. During **Edit text**, even words like `Open Calendar` stay literal until you choose **Show command**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/Choices.png">
@@ -149,7 +151,7 @@ While speaking, look for **Reading labels**. Ask “What was the progress percen
 
 1. **Models → Planner** picks the model for open-ended instructions. The local runtime is optional. It binds to 127.0.0.1 on port 21438 and stops on a normal quit. The first download needs roughly 4 GB free for the runtime, Qwen3.5 2B and installation files. Leave extra working space.
 2. **Models → Classifier** can use a different model to check actions. Give it rules such as “Review anything involving contacts.” Failure or malformed output stops the action. For Find, **Checks** shows the recipient. If sharing is already allowed, Return can send the search, app name, rules and proposed action to that checker before you approve the shortcut.
-3. Use **Refresh** for available IDs. If a chat endpoint cannot list models, enter its exact model ID. A missing or invalid reviewer setting holds the typed command in the bar. Choose **Set up checks**, then return to the draft. **Test model** can help verify compatibility. Testing a hosted model may incur a charge.
+3. Use **Refresh** for available IDs, especially after changing models outside Bellyflop or interrupting a list update. If a chat endpoint cannot list models, enter its exact model ID. A missing or invalid reviewer setting holds the typed command in the bar. Choose **Set up checks**, then return to the draft. **Test model** can help verify compatibility. Testing a hosted model may incur a charge.
 4. **Practice** uses a simulated palette without your saved instructions or classifier rules. Check the recipients before sharing sample data. With **Include sample image**, Apple Vision reads the labels from the drawing and the planner gets the picture too. Check that the ring lands on Coral and then Apply. A failed check means the model did not finish the task. No live app is affected.
 5. **Session** shows recent actions and provider-reported tokens. The request counter includes retries and classifier calls. Short notices appear as usage advances. At the regular command bar’s halfway pause the mic turns off. Press Return or click Continue to carry on, or use ⌘D to continue with voice. Limits apply to the command bar. Practice has its own small budget. Test requests are separate. Provider billing is authoritative.
 

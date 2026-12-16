@@ -99,7 +99,12 @@ struct PanelView: View {
             "",
             text: Binding(
                 get: { editor == app.draftID ? app.fieldText : "" },
-                set: { if editor == app.draftID { app.editField($0) } }
+                set: { text in
+                    guard editor == app.draftID else { return }
+                    // The binding can run before the Undo/Redo notification.
+                    let manager = commandEditor()?.undoManager
+                    app.editField(text, restoring: manager?.isUndoing == true || manager?.isRedoing == true)
+                }
             )
         )
         .font(.system(size: 16, weight: .regular)).textFieldStyle(.plain)
@@ -325,34 +330,8 @@ struct PanelView: View {
 
     @ViewBuilder private func suggestions(_ hint: BarHint?) -> some View {
         let choices = app.builtIns
-        if !choices.isEmpty, let hint {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 10) {
-                    if let undo = app.offeredEdit, undo.undo {
-                        editButton(undo)
-                    }
-                    if app.offeredEdit == nil, hint.recovery == nil,
-                        let type = choices.first(where: { $0.starter == .type }),
-                        let find = choices.first(where: { $0.starter == .find }),
-                        find.text == AppModel.Starter.find.draft,
-                        let editor = commandEditor(), editor.isFieldEditor,
-                        let field = editor.delegate as? NSTextField, let window = editor.window
-                    {
-                        SelectionActions(
-                            app: app, type: type, find: find, current: commandEditor, editor: editor,
-                            field: field, window: window
-                        )
-                        .id(type.id)
-                    } else {
-                        Text(verbatim: hint.text).foregroundStyle(scheme.detail)
-                    }
-                    Spacer(minLength: 0)
-                    if let recovery = hint.recovery, recovery != .models { recoveryButton(recovery) }
-                }
-                commandRow(choices)
-            }
-            .font(.system(size: 12)).padding(.horizontal, 16).padding(.bottom, 10)
-        } else if !app.draft.isEmpty {
+        let alternative = app.localAlternative != nil
+        if !app.draft.isEmpty && (choices.isEmpty || alternative) {
             HStack(spacing: 10) {
                 if app.textOnlyEditor {
                     let editor = app.draftID
@@ -364,7 +343,7 @@ struct PanelView: View {
                 if let edit = app.offeredEdit { editButton(edit) }
                 if let hint {
                     Text(verbatim: hint.text)
-                        .lineLimit(app.localAlternative == nil ? 2 : 3).truncationMode(.middle).help(hint.text)
+                        .lineLimit(alternative ? 3 : 2).truncationMode(.middle).help(hint.text)
                         .fixedSize(horizontal: false, vertical: true)
                     if let recovery = hint.recovery, recovery != .models { recoveryButton(recovery) }
                 }
@@ -372,7 +351,37 @@ struct PanelView: View {
             }
             .font(.system(size: 12)).foregroundStyle(scheme.detail)
             .frame(minHeight: 25).padding(.horizontal, 16).padding(.bottom, 8)
-        } else if app.phase == .idle {
+        }
+        if !choices.isEmpty, let hint {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 10) {
+                    if let undo = app.offeredEdit, undo.undo {
+                        editButton(undo)
+                    }
+                    if alternative || (app.offeredEdit == nil && hint.recovery == nil),
+                        let type = choices.first(where: { $0.starter == .type }),
+                        let find = choices.first(where: { $0.starter == .find }),
+                        find.text == AppModel.Starter.find.draft,
+                        let editor = commandEditor(), editor.isFieldEditor,
+                        let field = editor.delegate as? NSTextField, let window = editor.window
+                    {
+                        SelectionActions(
+                            app: app, type: type, find: find, current: commandEditor, editor: editor,
+                            field: field, window: window
+                        )
+                        .id(type.id)
+                    } else if !alternative {
+                        Text(verbatim: hint.text).foregroundStyle(scheme.detail)
+                    }
+                    Spacer(minLength: 0)
+                    if !alternative, let recovery = hint.recovery, recovery != .models {
+                        recoveryButton(recovery)
+                    }
+                }
+                commandRow(choices)
+            }
+            .font(.system(size: 12)).padding(.horizontal, 16).padding(.bottom, 10)
+        } else if app.draft.isEmpty, app.phase == .idle {
             HStack(spacing: 14) {
                 if app.preferences.mode == .guide {
                     Text("Guide only explains.")
@@ -432,7 +441,7 @@ struct PanelView: View {
     private func editButton(_ edit: DraftEdit) -> some View {
         let verb = app.localAlternative == nil ? "Edit" : "Use"
         let label = edit.undo ? "Undo" : "\(verb) “\(edit.text)”"
-        let restore = edit.undo && edit.starter != nil
+        let restore = edit.undo && (edit.starter != nil || app.needsSetup(app.preferences.planner))
         return Button {
             app.applyEdit(edit)
         } label: {
@@ -452,7 +461,8 @@ struct PanelView: View {
         .accessibilityLabel(edit.undo ? "Restore original draft" : label)
         .accessibilityHint(
             edit.undo
-                ? "Restores your draft without sending." : "Fills the bar without sending. Return submits it."
+                ? (restore ? "Command zero restores your draft." : "Restores your draft without sending.")
+                : "Fills the bar without sending. Return submits it."
         )
         .help(edit.undo ? "Restore your original request" : "Edit “\(edit.text)” without sending it (⌘↩)")
     }
@@ -655,6 +665,8 @@ private struct SelectionActions: View {
                 Text("Nothing sent. Select words to reuse them in Type or Find.").foregroundStyle(scheme.detail)
             }
         }
+        // Retained accessibility actions must still belong to the same selection.
+        .id(pick?.id)
         .frame(minHeight: 25)
         .onReceive(
             NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification, object: editor)
@@ -684,6 +696,7 @@ private struct SelectionActions: View {
         .buttonStyle(.plain)
         .keyboardShortcut(KeyEquivalent(Character(number)), modifiers: [.command, .option])
         .accessibilityLabel(title + " selected text")
-        .accessibilityHint("Fills the bar without sending. Command zero restores your request.")
+        .accessibilityHint(
+            "Option Command \(number) fills the bar without sending. Command zero restores your request.")
     }
 }

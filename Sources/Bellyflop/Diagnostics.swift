@@ -78,7 +78,8 @@ import SwiftUI
                 ("Bar", Phase.idle), ("BarLight", Phase.idle), ("Draft", Phase.idle),
                 ("Offer", .idle), ("OfferLight", .idle), ("OfferSetupLight", .idle),
                 ("Choices", .idle), ("ChoicesLight", .idle), ("ChoicesOffLight", .idle),
-                ("SafariLight", .idle), ("Classifier", .idle), ("ShortcutLight", .idle),
+                ("SafariLight", .idle), ("AlternativesLight", .idle), ("Classifier", .idle),
+                ("ShortcutLight", .idle),
                 ("Accepted", .idle), ("TypeLight", .idle), ("GuideLight", .idle),
                 ("PlannerLight", .idle), ("Hosted", .idle), ("AccessLight", .idle),
                 ("NextLight", .done("323")), ("FailedLight", .failed("Choose a model in Settings → Models.")),
@@ -107,6 +108,9 @@ import SwiftUI
                     app.preferences.sight = name == "ChoicesOffLight" ? .off : .text
                     app.editDraft("Organise my notes by subject")
                 case "SafariLight": app.editDraft("Bring up Safari")
+                case "AlternativesLight":
+                    app.installed = false
+                    app.editDraft("Bring up Calendar")
                 case "ShortcutLight": app.hotkeyIssue = "Shortcut unavailable."
                 case "Classifier":
                     app.preferences.useClassifier = true
@@ -128,7 +132,7 @@ import SwiftUI
                 default: break
                 }
                 await app.previewTask?.value
-                if name.hasPrefix("Choices") {
+                if name.hasPrefix("Choices") || name == "AlternativesLight" {
                     _ = app.offerLocalEdit(for: Command.parse(app.draft))
                 }
                 if name == "Accepted", let edit = app.offeredEdit { app.applyEdit(edit) }
