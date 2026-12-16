@@ -172,6 +172,19 @@ import Testing
         #expect(typed.earlier == nil)
     }
 
+    @Test func partialSpeechCanOnlyRequestAReplyOrWait() throws {
+        for stage in [LiveWindow.Stage.preview, .final] {
+            let window = LiveWindow(turn: 2, stage: stage, pcm: packet, jpeg: red, earlier: blue)
+            let data = try LivePrompt.request(window, guide: false, instructions: "", history: [])
+            let text = String(decoding: data, as: UTF8.self)
+            #expect(text.contains(#""heard""#) && text.contains(#""ignore""#))
+            #expect(text.contains(#""answer""#))
+            for field in [#""click""#, #""pointer""#, #""x2""#] {
+                #expect(text.contains(field) == (stage == .final))
+            }
+        }
+    }
+
     @Test func requestUsesOriginalWaveformAndCurrentAndEarlierImages() throws {
         let window = LiveWindow(turn: 2, stage: .preview, pcm: packet, jpeg: red, earlier: blue)
         let data = try LivePrompt.request(window, guide: true, instructions: "", history: [])
