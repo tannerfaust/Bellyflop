@@ -304,6 +304,9 @@ private struct RouteForm: View {
             }
             let client = try await value.client(app.inference.runtime)
             let available = try await client.models()
+            if available.isEmpty, value.connection.kind != .ollama {
+                return ("No models listed. Enter a chat model ID. Test model is optional.", available)
+            }
             let summary =
                 available.isEmpty
                 ? "Connected. No models installed."

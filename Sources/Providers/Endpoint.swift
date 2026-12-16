@@ -89,7 +89,14 @@ enum ProviderError: LocalizedError, Equatable {
     case modelCheckTimedOut, modelCheckInterrupted, replyTimedOut, replyInterrupted
     case reasoningLimit(canDisable: Bool)
     case status(Int)
+    case modelListUnavailable(Int)
     case keychain(Int32)
+
+    /// Failure to enumerate IDs does not establish whether a known model accepts chat.
+    var forModelList: Self {
+        guard case .status(let code) = self, [404, 405, 501].contains(code) else { return self }
+        return .modelListUnavailable(code)
+    }
 
     var errorDescription: String? {
         switch self {
@@ -121,6 +128,8 @@ enum ProviderError: LocalizedError, Equatable {
             "Connection lost while waiting for a reply. Check server activity before resending."
         case .pullFailed: "Download interrupted. Check the model tag, connection and available disk space."
         case .refused: "The model declined this request."
+        case .modelListUnavailable(let code):
+            "Couldn’t list models (HTTP \(code)). Check the base URL or enter a chat model ID. Test model is optional."
         case .status(let code):
             switch code {
             case 300..<400: "Redirect blocked. Enter the provider’s final base URL."

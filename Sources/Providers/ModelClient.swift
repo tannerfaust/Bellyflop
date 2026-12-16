@@ -211,8 +211,12 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             let result: OllamaList = try await server.fetch(server.request("api/tags"), for: .modelCheck)
             names = result.models.filter { !$0.remote }.compactMap { $0.name ?? $0.model }
         case .anthropic, .openAI:
-            let result: ModelList = try await server.fetch(server.request("models"), for: .modelCheck)
-            names = result.data.map(\.id)
+            do {
+                let result: ModelList = try await server.fetch(server.request("models"), for: .modelCheck)
+                names = result.data.map(\.id)
+            } catch let error as ProviderError {
+                throw error.forModelList
+            }
         }
         return Set(names.compactMap { try? server.endpoint.modelID($0) }).sorted()
     }
