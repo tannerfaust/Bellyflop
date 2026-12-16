@@ -77,6 +77,7 @@ import SwiftUI
             for (name, phase) in [
                 ("Bar", Phase.idle), ("BarLight", Phase.idle), ("Draft", Phase.idle),
                 ("Offer", .idle), ("OfferLight", .idle), ("OfferSetupLight", .idle),
+                ("Choices", .idle), ("ChoicesLight", .idle), ("ChoicesOffLight", .idle),
                 ("SafariLight", .idle), ("Classifier", .idle), ("ShortcutLight", .idle),
                 ("Accepted", .idle), ("TypeLight", .idle), ("GuideLight", .idle),
                 ("PlannerLight", .idle), ("Hosted", .idle), ("AccessLight", .idle),
@@ -95,6 +96,11 @@ import SwiftUI
                 app.installed = !["OfferSetupLight", "FailedLight"].contains(name)
                 if !name.hasSuffix("Light") { app.preferences.sight = .vision }
                 switch name {
+                case "Choices", "ChoicesLight", "ChoicesOffLight":
+                    app.installed = false
+                    app.preferences.mode = .review
+                    app.preferences.sight = name == "ChoicesOffLight" ? .off : .text
+                    app.editDraft("Organise my notes by subject")
                 case "SafariLight": app.editDraft("Bring up Safari")
                 case "ShortcutLight": app.hotkeyIssue = "Shortcut unavailable."
                 case "Classifier":
@@ -117,6 +123,9 @@ import SwiftUI
                 default: break
                 }
                 await app.previewTask?.value
+                if name.hasPrefix("Choices") {
+                    _ = app.offerLocalEdit(for: Command.parse(app.draft))
+                }
                 if name == "Accepted", let edit = app.offeredEdit { app.applyEdit(edit) }
                 if name == "LiveConsent" {
                     app.preferences.liveEngine = .local

@@ -9,11 +9,12 @@ struct DraftEdit: Identifiable, Equatable, Sendable {
     let text: String
     var undo = false
     var starter: AppModel.Starter?
+    var shortcut = 0
 
     /// Only filling a field continues a starter. Never revive an old button
     /// after text changes or an input method commits marked text.
     func continuingUndo(for draft: String) -> DraftEdit? {
-        guard undo, let starter, starter == .type || starter == .find else { return nil }
+        guard undo, let starter, starter.takesInput else { return nil }
         let legacyFind = starter == .find && draft.hasPrefix("Search for ")
         guard draft.hasPrefix(starter.draft) || legacyFind else { return nil }
         return DraftEdit(text: text, undo: true, starter: starter)
@@ -71,7 +72,7 @@ struct BarHint: Equatable {
         case access = "Screen settings"
         case permissions = "Open Access"
         case models = "Models"
-        case classifier = "Set up classifier"
+        case classifier = "Set up checks"
     }
 
     let text: String
@@ -130,6 +131,31 @@ extension AppModel {
         guard let choices = preview?.choices, !choices.isEmpty, ordinaryBar, !hasMarkedText(),
             needsSetup(preferences.planner)
         else { return [] }
+        return choices
+    }
+
+    private var checksNeedSetup: Bool {
+        preferences.mode != .guide && preferences.useClassifier && needsSetup(preferences.classifier)
+    }
+
+    /// Preserve the shortcut even if a different command is unavailable.
+    private func starterChoices() -> [DraftEdit] {
+        let guide = preferences.mode == .guide
+        let order: [Starter] =
+            guide
+            ? [.read, .calculate, .help, .point]
+            : [.open, .type, .find, .scroll, .read, .point, .scrollUp]
+        let blocked = checksNeedSetup
+        var choices: [DraftEdit] = []
+        for (index, starter) in order.enumerated() {
+            if starter == .read || starter == .point {
+                if preferences.sight == .off { continue }
+            } else if blocked {
+                continue
+            }
+            choices.append(DraftEdit(text: starter.draft, starter: starter, shortcut: index + 1))
+        }
+        if choices.isEmpty { choices.append(DraftEdit(text: Starter.help.draft, starter: .help, shortcut: 8)) }
         return choices
     }
 
@@ -220,10 +246,7 @@ extension AppModel {
             return true
         }
         // An ambiguous Find phrase may still have an Undo back to the request.
-        let starters: [Starter] =
-            preferences.mode == .guide
-            ? [.read, .calculate, .help] : Starter.initial + [.scroll, .read]
-        var choices = starters.map { DraftEdit(text: $0.draft, starter: $0) }
+        var choices = starterChoices()
         // Keep a compound search editable. This button only fills the bar.
         let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if let index = choices.firstIndex(where: { $0.starter == .find }),
@@ -231,7 +254,8 @@ extension AppModel {
         {
             let query = String(input.dropFirst("search for ".count)).trimmingCharacters(in: .whitespaces)
             if (try? Action.type(query).validate()) != nil {
-                choices[index] = DraftEdit(text: Starter.find.draft + query, starter: .find)
+                choices[index] = DraftEdit(
+                    text: Starter.find.draft + query, starter: .find, shortcut: choices[index].shortcut)
             }
         }
         preview = DraftPreview(command: command, edit: prior, choices: choices)
@@ -246,6 +270,9 @@ extension AppModel {
 
     var editAnnouncement: String? {
         if !builtIns.isEmpty { return draftHint?.text }
+        if let edit = offeredEdit, edit.undo, let starter = edit.starter, draft == starter.draft {
+            return (draftHint?.text ?? "") + " Command zero restores your request."
+        }
         guard let edit = offeredEdit, !edit.undo else { return nil }
         if let action = localAlternative {
             return "Command Return fills the bar with “\(edit.text)”. " + commandHint(action).text
@@ -260,6 +287,7 @@ extension AppModel {
         guard offeredEdit == edit || builtIns.contains(edit) else { return }
         let before = draft
         draft = edit.text
+        preparingLaunch = !edit.undo && edit.starter == .open
         preview = .read(draft, mode: preferences.mode, suggest: false)
         if !edit.undo {
             preview?.edit = DraftEdit(text: before, undo: true, starter: edit.starter)
@@ -302,6 +330,9 @@ extension AppModel {
                     : "Press Return to see built-in commands. Your text stays here.",
                 recovery: .models)
         }
+        if classifier && route.remote {
+            return BarHint(text: "Return shares the action and text with \(route.host) for review.")
+        }
         let name = route.connection == .managed ? route.barName : route.host
         return BarHint(text: classifier ? "Return checks the action with \(name)" : "Return asks \(name)")
     }
@@ -318,31 +349,65 @@ extension AppModel {
 
     private static let literalFind = "Use “Find:” before the exact words to search this app."
 
+    // A starter asks for a title. Conversational parsing can otherwise remove
+    // punctuation or a trailing “please” and launch a different application.
+    var needsExactTitle: Bool {
+        guard preparingLaunch else { return false }
+        guard draft.utf8.prefix(8001).count <= 8000 else { return true }
+        let title = draft.dropFirst(Starter.open.draft.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return false }
+        guard case .act(.open(let name)) = preview?.command ?? Command.parse(draft) else { return true }
+        return ![name, "“" + name + "”", "\"" + name + "\""].contains(where: {
+            $0.utf8.elementsEqual(title.utf8)
+        })
+    }
+
+    private func starterPrompt(_ starter: Starter) -> String? {
+        switch starter {
+        case .open: return "Add the exact app name."
+        case .point: return "Add the visible label to point to."
+        case .type:
+            guard let shortcut = registeredShortcut else {
+                return "Select a field, then click back here to add text."
+            }
+            return "Select the field, then return with " + shortcut + " to add text."
+        case .find: return "Add the words to find in the current app."
+        default: return nil
+        }
+    }
+
     var draftHint: BarHint? {
         guard ordinaryBar, !draft.isEmpty else { return nil }
         guard draft.utf8.prefix(8001).count <= 8000 else {
             return BarHint(text: "Shorten your request to 8,000 bytes.")
         }
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let starter = Starter.incomplete(trimmed), let prompt = starterPrompt(starter) {
+            if preferences.useClassifier, preferences.mode != .guide, starter != .point {
+                let hint = modelHint(preferences.classifier, classifier: true)
+                return BarHint(text: prompt + " " + hint.text, recovery: hint.recovery)
+            }
+            return BarHint(text: prompt)
+        }
+        if needsExactTitle { return BarHint(text: "Put the exact app name in quotes.") }
+        // A prior sharing grant can make the very next Return contact the checker.
+        if preview?.command == nil, preferences.useClassifier, preferences.mode != .guide,
+            Command.parse(draft).controlsApp
+        {
+            return modelHint(preferences.classifier, classifier: true)
+        }
         guard let command = preview?.command else { return nil }
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let text = trimmed.lowercased()
         if command == .model, Command.isQuotedExample(draft) {
             return BarHint(text: "Add an instruction, or remove the quotation marks to run the command.")
         }
         if !builtIns.isEmpty {
-            let hasSearch = builtIns.contains { $0.starter == .find && $0.text != Starter.find.draft }
-            let next =
-                hasSearch
-                ? "Choose Find in app to use the whole phrase." : "Choose a built-in command to edit."
-            return BarHint(text: "Nothing sent. " + next, recovery: .models)
-        }
-        if text == "type" || text == "type:" {
-            guard let shortcut = registeredShortcut else {
-                return BarHint(text: "Select the destination field, then click in this bar to add text.")
+            if checksNeedSetup {
+                return BarHint(text: "Nothing sent. Action checks need a model.", recovery: .classifier)
             }
-            return BarHint(text: "Select the field, then return with " + shortcut + " to add text.")
-        }
-        if text == "search for" || text == "find:" {
-            return BarHint(text: "Add the words to find in the current app.")
+            let hasSearch = builtIns.contains { $0.starter == .find && $0.text != Starter.find.draft }
+            if hasSearch { return BarHint(text: "Nothing sent. Choose Find to use the whole phrase.") }
+            return BarHint(text: "Nothing sent. Choose a command to edit.")
         }
         if let action = localAlternative {
             let hint = commandHint(action)
@@ -439,7 +504,10 @@ extension AppModel {
 
     func keepDraftForSettings() {
         // A settings change alone should never transcribe speech into the bar.
-        if canRestoreFailure && !lastRequestWasSpoken { draft = lastRequest }
+        if canRestoreFailure && lastOrigin != .spoken {
+            draft = lastRequest
+            preparingLaunch = lastOrigin == .launchStarter
+        }
     }
 
     func showModels(classifier: Bool = false) {

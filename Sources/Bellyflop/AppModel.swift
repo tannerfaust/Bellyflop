@@ -41,18 +41,16 @@ enum Page: String, CaseIterable, Identifiable {
     @ObservationIgnored lazy var runner = Runner(computer: desktop, model: inference)
     var preferences: Preferences {
         didSet {
-            if oldValue.mode != preferences.mode { withdrawEdit() }
+            let routingChanged =
+                oldValue.planner != preferences.planner || oldValue.classifier != preferences.classifier
+                || oldValue.useClassifier != preferences.useClassifier || oldValue.sight != preferences.sight
+            if oldValue.mode != preferences.mode || routingChanged { withdrawEdit() }
             guard oldValue != preferences, !previewing else { return }
             if (live != nil || confirmingLive) && oldValue.dock == preferences.dock { stop() }
             if !preferences.canSampleSpeech { guide.finish() }
-            if oldValue.planner != preferences.planner || oldValue.classifier != preferences.classifier
-                || oldValue.useClassifier != preferences.useClassifier || oldValue.sight != preferences.sight
-            {
+            if routingChanged {
                 keepDraftForSettings()
-                let pending = draft
-                reset()
-                draft = pending
-                preview = .read(pending, mode: preferences.mode, suggest: false)
+                resetSession()
             } else if runner.phase.active && oldValue.dock == preferences.dock {
                 stop()
             }
@@ -64,8 +62,12 @@ enum Page: String, CaseIterable, Identifiable {
     let previewing: Bool
     var page = Page.start
     var showActionChecks = false
+    var preparingLaunch = false
     var draft = "" {
         didSet {
+            if preparingLaunch && draft != "Launch" && !draft.hasPrefix(Starter.open.draft) {
+                preparingLaunch = false
+            }
             previewTask?.cancel()
             previewTask = nil
             preview = nil
@@ -114,7 +116,8 @@ enum Page: String, CaseIterable, Identifiable {
     static let missingTarget = "Select the destination field, then resend the request."
     var voiceIssue = ""
     var lastRequest = ""
-    @ObservationIgnored private(set) var lastRequestWasSpoken = false
+    enum RequestOrigin { case typed, launchStarter, spoken }
+    @ObservationIgnored private(set) var lastOrigin = RequestOrigin.typed
     var canResume = false
     var budgetNotice = ""
     @ObservationIgnored private var budgetTimer: Task<Void, Never>?
@@ -122,6 +125,18 @@ enum Page: String, CaseIterable, Identifiable {
         if case .approval(let request) = phase, request.kind == .budget { return request }
         return nil
     }
+    // Return continues a budget review even when the bar contains a newer draft.
+    func approvalDetail(_ request: Approval) -> String {
+        guard live == nil, !confirmingLive, pendingBudget?.id == request.id else { return request.detail }
+        let pending: String
+        switch Command.parse(runner.lastGoal) {
+        case .act(.type(let text)): pending = "Type “\(text)”"
+        case .find(let text): pending = "Find “\(text)”"
+        default: return request.detail
+        }
+        return "\(request.detail)\nCancel keeps your draft.\nPending · \(pending)"
+    }
+
     var modelStatus = ""
     var pulling = false
     var pullFraction: Double?
@@ -222,28 +237,65 @@ enum Page: String, CaseIterable, Identifiable {
 
     enum Starter: String, Sendable {
         case safari = "Open Safari"
+        case open = "Open app"
         case type = "Type text"
         case find = "Find in app"
         case scroll = "Scroll down"
+        case scrollUp = "Scroll up"
         case read = "Read screen"
+        case point = "Point to"
         case calculate = "17 × 19"
         case help = "Help"
 
         static let initial: [Self] = [.safari, .type, .find]
 
+        var takesInput: Bool { self == .open || self == .type || self == .find || self == .point }
+
+        /// The visible prefix outlives Undo when the panel is closed and reopened.
+        static func incomplete(_ trimmed: String) -> Self? {
+            guard trimmed.utf8.prefix(11).count < 11 else { return nil }
+            switch trimmed.lowercased() {
+            case "launch": return .open
+            case "type", "type:": return .type
+            case "search for", "find:": return .find
+            case "point to": return .point
+            default: return nil
+            }
+        }
+
         var draft: String {
             switch self {
+            // "Open Find" is a shortcut. "Launch Find" always means an app,
+            // even if stopping the previous task has withdrawn Undo.
+            case .open: "Launch "
+            case .point: "Point to "
             case .type: "Type "
             case .find: "Find: "
+            default: rawValue
+            }
+        }
+
+        var shortTitle: String {
+            switch self {
+            case .open: "Open"
+            case .type: "Type"
+            case .find: "Find"
+            case .point: "Point"
+            case .scroll: "Scroll ↓"
+            case .scrollUp: "Scroll ↑"
+            case .read: "Read"
             default: rawValue
             }
         }
         var icon: String {
             switch self {
             case .safari: "safari"
+            case .open: "macwindow"
+            case .point: "cursorarrow"
             case .type: "keyboard"
             case .find: "magnifyingglass"
             case .scroll: "arrow.down"
+            case .scrollUp: "arrow.up"
             case .read: "text.viewfinder"
             case .calculate: "multiply"
             case .help: "questionmark.circle"
@@ -262,7 +314,7 @@ enum Page: String, CaseIterable, Identifiable {
     var canSubmitDraft: Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
-        if live == nil && ["type", "type:", "search for", "find:"].contains(text.lowercased()) { return false }
+        if live == nil && (Starter.incomplete(text) != nil || needsExactTitle) { return false }
         return (!confirmingLive && live?.listening != false) || isStop(draft)
     }
 
@@ -306,10 +358,11 @@ enum Page: String, CaseIterable, Identifiable {
             live.submit(goal)
             return
         }
-        guard input != nil || (!composing && !hasMarkedText()) else { return }
+        guard input != nil || (!composing && !hasMarkedText() && canSubmitDraft) else { return }
         let command = Command.parse(goal)
         if input == nil, speechTurn != .active, offerLocalEdit(for: command) { return }
         guide.finish()
+        lastOrigin = input != nil ? .spoken : (preparingLaunch ? .launchStarter : .typed)
         if input == nil {
             draft = ""
             // Keep listening, but callbacks for this phrase can no longer
@@ -321,8 +374,7 @@ enum Page: String, CaseIterable, Identifiable {
             }
         }
         // The runner gets the normalized command. Editing restores what was typed.
-        lastRequestWasSpoken = input != nil
-        lastRequest = lastRequestWasSpoken ? goal : original
+        lastRequest = lastOrigin == .spoken ? goal : original
         inference.config = preferences
         var target: VoiceTarget?
         if command.needsKeyboardTarget && preferences.mode != .guide {
@@ -342,7 +394,10 @@ enum Page: String, CaseIterable, Identifiable {
 
     func restoreDraft() {
         stop()
-        if draft.isEmpty { editDraft(lastRequest) }
+        if draft.isEmpty {
+            editDraft(lastRequest)
+            preparingLaunch = lastOrigin == .launchStarter
+        }
         focus()
     }
 
@@ -360,12 +415,18 @@ enum Page: String, CaseIterable, Identifiable {
         runner.stop()
     }
     func reset() {
+        draft = ""
+        resetSession()
+    }
+    /// Changes to routing or accounts clear session grants but keep the draft
+    /// and its exact-title requirement. Only a new session clears both.
+    func resetSession() {
         stop()
         runner.reset()
         lastRequest = ""
-        lastRequestWasSpoken = false
-        draft = ""
+        lastOrigin = .typed
         changed(.idle)
+        preview = .read(draft, mode: preferences.mode, suggest: false)
     }
     func escape() {
         let now = ProcessInfo.processInfo.systemUptime

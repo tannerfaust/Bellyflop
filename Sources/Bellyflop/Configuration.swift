@@ -238,9 +238,7 @@ struct Preferences: Codable, Equatable {
         inference.modelChecks.invalidate()
         modelsRoute = nil
         modelList.removeAll()
-        let pending = draft
-        reset()
-        draft = pending
-        preview = .read(pending, mode: preferences.mode, suggest: false)
+        keepDraftForSettings()
+        resetSession()
     }
 }

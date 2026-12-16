@@ -21,22 +21,29 @@ Type `Move down a bit` in Review. The bar shows which model Return would ask. If
   <img src="images/OfferLight.png" width="508" alt="The editable Scroll down suggestion and the model that will receive the original request">
 </picture>
 
-If the app knows your planner needs setup, pressing Return on an unfamiliar request keeps it in the bar. Choose a built-in command to edit or use **Set up AI**. For example, after `Search for terms and conditions`, choose **Find in app** to keep the whole phrase. **Undo** restores the original. A request in quotation marks alone needs an instruction before it can run.
+If your planner needs setup, press Return on an unfamiliar request to see commands you can prepare locally. Nothing runs when you pick one. For example, choose **Point**, enter the label and press Return. **Open** prepares an exact app launch. If prompted, put the whole name in quotes. **Find** keeps a phrase like `terms and conditions` together. Use **Undo** to restore what you wrote.
 
-**Set up AI** opens Models and keeps your draft. Built-in commands such as `Open Safari` and `Scroll down` work without a planner. If you turned on a separate classifier, controls still need that model. Guide can suggest a pointer or screen reading. Switch to Review to control apps.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/Choices.png">
+  <img src="images/ChoicesLight.png" width="508" alt="A request kept in the command bar with seven editable choices and their keyboard shortcuts">
+</picture>
+
+**Set up AI** opens Models and keeps your draft. Read and Point need Text or Vision. Guide can explain or draw. Switch to Review to control apps. If action checks are enabled, finish setting up the classifier before using controls.
 
 | Shortcut | Result |
 | --- | --- |
 | ⌃⌥Space | Open or refocus the bar. Press again while focused to hide it. Change the shortcut in Controls. |
-| Return | Submit the draft. While an ordinary task waits or retries, Bellyflop stops if the app or display changes. After a navigation step, a hosted planner needs permission to share a different app or a different display with screen data. Check the destination before choosing **Share here**.
-
-At the halfway budget pause, continue without losing the draft. App actions and sharing still require their own buttons. |
+| Return | Submit the draft. At a budget pause, continue the pending task and keep the draft. Check the pending text first. |
 | ⌘Return | Replace the draft with the visible suggestion for editing. |
+| ⌘1 through ⌘8 | Choose the command with that number when the choices are visible. |
+| ⌘0 | Restore your original request when the numbered Undo shortcut is visible. |
 | ⇧⌘D | Start or stop Live in the bar. Each new session asks before sharing. |
 | ⌘D | Toggle the microphone while the bar has focus. In Live, screen sharing continues. |
 | ⌘, | Open Settings at Start. |
 | Esc twice within a second | Cancel work and stop listening. Global keyboard monitoring requires Accessibility. |
 | ⌘W | Close the focused bar or settings window. |
+
+If the app or display changes while a task waits, Bellyflop stops. After navigation, check the new destination before choosing **Share here** for a hosted planner.
 
 Start in another app before invoking the shortcut. If the bar overlaps a control, move it aside. Bellyflop observes the display under the pointer. A moving target, a focus change or a protected application can cause an action to stop.
 

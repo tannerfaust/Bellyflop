@@ -213,25 +213,10 @@ struct PanelView: View {
                         editButton(undo)
                     }
                     Text(verbatim: hint.text).foregroundStyle(scheme.detail)
-                    if app.offeredEdit == nil {
-                        Spacer()
-                        Text("⌘1–\(choices.count)").foregroundStyle(scheme.detail).accessibilityHidden(true)
-                    }
+                    Spacer(minLength: 0)
+                    if let recovery = hint.recovery, recovery != .models { recoveryButton(recovery) }
                 }
-                HStack(spacing: 7) {
-                    ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
-                        Button {
-                            app.applyEdit(choice)
-                        } label: {
-                            Text(verbatim: choice.starter?.rawValue ?? choice.text)
-                                .fontWeight(.medium).padding(.horizontal, 9).frame(height: 26)
-                                .background(scheme.strong.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
-                        .accessibilityHint("Fills the bar without sending. Undo restores your request.")
-                    }
-                }
+                commandRow(choices)
             }
             .font(.system(size: 12)).padding(.horizontal, 16).padding(.bottom, 10)
         } else if !app.draft.isEmpty {
@@ -272,22 +257,58 @@ struct PanelView: View {
         }
     }
 
+    private func commandRow(_ choices: [DraftEdit]) -> some View {
+        let compact = choices.count > 4
+        return HStack(spacing: 4) {
+            ForEach(choices) { choice in
+                let title = choice.starter?.rawValue ?? choice.text
+                let number = String(choice.shortcut)
+                let guide = app.preferences.mode == .guide
+                if (guide ? choice.shortcut == 2 : choice.shortcut == 7) && app.preferences.sight == .off {
+                    Text("Read & Point off")
+                        .font(.system(size: 11)).foregroundStyle(scheme.detail).frame(width: guide ? 110 : 123)
+                        .help("Choose Text or Vision to read or point to labels.")
+                }
+                Button {
+                    app.applyEdit(choice)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(verbatim: compact ? (choice.starter?.shortTitle ?? title) : title)
+                            .fontWeight(.medium)
+                        Text("⌘" + number).font(.system(size: 10.5)).foregroundStyle(scheme.detail)
+                    }.padding(.horizontal, compact ? 5 : 10).frame(height: 26).fixedSize()
+                        .background(scheme.strong.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .help(title + " (⌘" + number + ")")
+                .keyboardShortcut(KeyEquivalent(Character(number)), modifiers: .command)
+                .accessibilityLabel(title)
+                .accessibilityHint(
+                    "Command \(number) fills the bar without sending. Command zero restores your request.")
+            }
+        }
+    }
+
     private func editButton(_ edit: DraftEdit) -> some View {
         let verb = app.localAlternative == nil ? "Edit" : "Use"
         let label = edit.undo ? "Undo" : "\(verb) “\(edit.text)”"
+        let restore = edit.undo && edit.starter != nil
         return Button {
             app.applyEdit(edit)
         } label: {
             HStack(spacing: 7) {
                 Text(verbatim: label).lineLimit(1).truncationMode(.middle)
                     .fontWeight(.semibold).foregroundStyle(scheme.strong)
-                if !edit.undo {
+                if restore {
+                    Text("⌘0").font(.system(size: 11, weight: .medium)).fixedSize()
+                } else if !edit.undo {
                     Text("⌘↩").font(.system(size: 11, weight: .medium)).fixedSize()
                 }
             }.padding(.horizontal, 9).frame(height: 25)
                 .background(scheme.strong.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain).id(edit.id)
+        .keyboardShortcut(restore ? KeyboardShortcut("0", modifiers: .command) : nil)
         .accessibilityLabel(edit.undo ? "Restore original draft" : label)
         .accessibilityHint(
             edit.undo
@@ -328,7 +349,7 @@ struct PanelView: View {
                         Text(find.position).font(.callout).foregroundStyle(scheme.detail).fixedSize()
                     }
                 }
-                result(request.detail)
+                result(app.approvalDetail(request))
                 if request.kind == .budget {
                     Text(
                         app.live == nil

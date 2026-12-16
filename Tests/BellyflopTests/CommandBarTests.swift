@@ -20,7 +20,7 @@ import Testing
             observations += 1
             if image || ocr { screenReads += 1 }
             if image || ocr, let denial { throw FlightError.message(denial) }
-            return Observation(app: "Pad", pid: 43, displayID: 1)
+            return Observation(app: "Pad", pid: 43, displayID: 1, text: ocr ? "[371,62] Export" : "")
         }
         func observeFindField(after scene: Observation) async throws -> Observation {
             try #require(steps.last == .key("cmd+f"))
@@ -324,15 +324,192 @@ import Testing
         #expect(pad.observations == 0 && pad.requests.isEmpty && app.runner.calls == 0)
         #expect(app.offeredEdit == nil && pad.steps.isEmpty)
         let choices = app.builtIns
-        #expect(choices.map(\.text) == ["Open Safari", "Type ", "Find: ", "Scroll down", "Read screen"])
+        #expect(
+            choices.map(\.text) == [
+                "Launch ", "Type ", "Find: ", "Scroll down", "Read screen", "Point to ", "Scroll up",
+            ])
+        #expect(choices.map(\.shortcut) == Array(1...7))
         app.submitDraft()
         #expect(app.builtIns == choices && app.draft == original)
         #expect(app.editAnnouncement == app.draftHint?.text && app.editAnnouncement != nil)
         app.applyEdit(try #require(choices.first))
-        #expect(app.draft == "Open Safari" && pad.steps.isEmpty && app.builtIns.isEmpty)
+        #expect(app.draft == "Launch " && pad.steps.isEmpty && app.builtIns.isEmpty)
+        app.submitDraft()
+        #expect(app.draft == "Launch " && app.phase == .idle && pad.observations == 0)
+        app.editDraft(app.draft + "Safari")
         app.submitDraft()
         #expect(try await next() == .done("Open Safari"))
         #expect(pad.steps == [.open("Safari")] && pad.screenReads == 0 && pad.requests.isEmpty)
+    }
+
+    @Test(arguments: [Mode.guide, .review])
+    func unresolvedPointKeepsAnEmptyPrefixSafeAndDrawsOnlyAfterReturn(_ mode: Mode) async throws {
+        app.installed = false
+        app.preferences.mode = mode
+        app.preferences.sight = .text
+        let text = "  Mark the position of the Export label  "
+        app.editDraft(text)
+        app.submitDraft()
+        let point = try #require(app.builtIns.first { $0.text == "Point to " })
+        app.applyEdit(point)
+        app.submitDraft()
+        #expect(!app.canSubmitDraft && app.draft == "Point to ")
+        #expect(app.editAnnouncement?.contains("label") == true)
+        app.editDraft("Point to Export")
+        app.applyEdit(try #require(app.offeredEdit))
+        app.applyEdit(point)
+        #expect(app.draft.utf8.elementsEqual(text.utf8) && pad.observations == 0)
+        app.applyEdit(try #require(app.builtIns.first { $0.text == "Point to " }))
+        app.editDraft("Point to Export")
+        app.submitDraft()
+        #expect(try await next() == .done("Found “Export”."))
+        #expect(pad.steps == [.mark(Mark(.pointer, at: Point(371, 62), text: "Export"))])
+        #expect(pad.screenReads == 1 && pad.requests.isEmpty)
+    }
+
+    @Test(arguments: ["Find", "Search"])
+    func unresolvedOpenCannotSilentlyBecomeAnotherAction(_ name: String) async throws {
+        app.installed = false
+        app.preferences.mode = .assist
+        app.editDraft("I need a new workspace in Preview")
+        app.submitDraft()
+        let open = try #require(app.builtIns.first { $0.starter == .open })
+        app.applyEdit(open)
+        #expect(!app.canSubmitDraft)
+        app.editDraft(app.draft + name)
+        app.stop()
+        try #require(try await next() == .idle)
+        app.refreshBarHint()
+        try #require(app.offeredEdit == nil && pad.steps.isEmpty)
+        app.submit()
+        #expect(try await next() == .done("Open " + name))
+        #expect(pad.steps == [.open(name)] && pad.requests.isEmpty)
+        #expect(Command.parse("Open " + name) == .act(.key("cmd+f")))
+    }
+
+    @Test(arguments: ["Calendar!", "Forecast!", "Safari please"])
+    func changingModelKeysPreservesAnExactLaunchDraft(_ name: String) throws {
+        app.installed = false
+        app.editDraft("I need a new workspace in Preview")
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .open }))
+        app.editDraft(app.draft + name)
+        try #require(!app.canSubmitDraft)
+        app.changeModelKey {}
+        #expect(app.draft == "Launch " + name)
+        #expect(!app.canSubmitDraft)
+        #expect(app.builtIns.isEmpty && app.offeredEdit == nil)
+        #expect(pad.steps.isEmpty && pad.requests.isEmpty)
+        app.editDraft("Launch “" + name + "”")
+        #expect(app.canSubmitDraft)
+    }
+
+    @Test(arguments: ["Calendar!", "Forecast!", "Safari please"])
+    func launchStarterNeverNormalizesAnExactTitle(_ name: String) async throws {
+        app.installed = false
+        app.editDraft("I need that other application")
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .open }))
+        app.editDraft(app.draft + name)
+        app.stop()
+        try #require(try await next() == .idle)
+        app.preferences.mode = .assist
+        app.refreshBarHint()
+        try #require(!app.canSubmitDraft && app.draftHint?.text.contains("quotes") == true)
+        app.submit()
+        #expect(app.phase == .idle && pad.steps.isEmpty && pad.requests.isEmpty)
+        app.editDraft("Launch “" + name + "”")
+        try #require(app.canSubmitDraft)
+        app.submitDraft()
+        #expect(try await next() == .done("Open " + name))
+        #expect(pad.steps == [.open(name)] && pad.requests.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func retryingALaunchStillAsksForTheExactName(afterSettings: Bool) async throws {
+        app.installed = false
+        app.editDraft("I need a new workspace in Preview")
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .open }))
+        app.editDraft(app.draft + "Calendar")
+        pad.denial = "No matching app."
+        app.submitDraft()
+        try #require(try await next() == .failed("No matching app."))
+        if afterSettings { app.keepDraftForSettings() } else { app.restoreDraft() }
+        app.editDraft(app.draft + "!")
+        #expect(app.draft == "Launch Calendar!" && !app.canSubmitDraft)
+        #expect(pad.requests.isEmpty && pad.steps.isEmpty)
+    }
+
+    @Test(arguments: [AppModel.Starter.open, .point])
+    func emptyStarterStillPromptsForInputAfterStop(_ starter: AppModel.Starter) async throws {
+        app.installed = false
+        app.preferences.sight = .vision
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.openAI)
+        app.editDraft("Organise this workspace")
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == starter }))
+        app.stop()
+        app.refreshBarHint()
+        await app.previewTask?.value
+        app.editDraft(String(starter.draft.dropLast()))
+        let hint = try #require(app.draftHint)
+        #expect(hint.text.contains(starter == .open ? "app name" : "visible label"))
+        #expect(hint.text.contains("api.openai.com") == (starter == .open))
+        app.submit()
+        #expect(!app.canSubmitDraft && app.offeredEdit == nil && app.builtIns.isEmpty)
+        #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test(arguments: [AppModel.Starter.calculate, .help])
+    func guideKeepsLocalAnswersWithAnUnconfiguredChecker(_ starter: AppModel.Starter) async throws {
+        app.installed = false
+        app.preferences.mode = .guide
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.studio)
+        app.editDraft("Describe the afternoon schedule")
+        app.submitDraft()
+        #expect(app.builtIns.map(\.shortcut) == [2, 3])
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == starter }))
+        app.submitDraft()
+        #expect(try await next() == .done(starter == .help ? Command.help : "323"))
+        #expect(pad.observations == 0 && pad.requests.isEmpty && pad.steps.isEmpty)
+    }
+
+    @Test func unresolvedShortcutsIncludeOnlyAvailableCommands() throws {
+        app.installed = false
+        app.editDraft("Describe the afternoon schedule")
+        app.submitDraft()
+        #expect(!app.builtIns.contains { $0.text == "Read screen" || $0.text == "Point to " })
+        let old = try #require(app.builtIns.first { $0.starter == .type })
+        app.preferences.useClassifier = true
+        app.applyEdit(old)
+        #expect(app.draft == "Describe the afternoon schedule")
+        app.submitDraft()
+        #expect(app.builtIns.contains { $0.text == "Help" })
+        #expect(!app.builtIns.contains { $0.starter == .type })
+        #expect(app.draftHint?.recovery == .classifier && pad.requests.isEmpty)
+        let blocked = app.builtIns
+        app.submitDraft()
+        #expect(app.builtIns == blocked && pad.observations == 0)
+    }
+
+    @Test func remoteCheckerIsNamedBeforeFirstOrSubsequentReturn() async throws {
+        app.installed = false
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.openAI)
+        app.editDraft("Describe the afternoon schedule")
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .type }))
+        for draft in ["Type ", "Type Blue", "Type Blue violet"] {
+            app.editDraft(draft)
+            #expect(app.draftHint?.text.contains("api.openai.com") == true)
+            #expect(app.draftHint?.text.contains("Blue") == false)
+        }
+        await app.previewTask?.value
+        #expect(app.draftHint?.text.contains("api.openai.com") == true)
+        #expect(pad.observations == 0 && pad.requests.isEmpty && pad.steps.isEmpty)
     }
 
     @Test func longUnknownRequestNeverDependsOnTheSuggestionLimit() async throws {
@@ -413,7 +590,8 @@ import Testing
         app.preferences.mode = .guide
         app.editDraft("Bring up Safari")
         app.submitDraft()
-        #expect(app.builtIns.map(\.text) == ["Read screen", "17 × 19", "Help"])
+        #expect(app.builtIns.map(\.text) == ["17 × 19", "Help"])
+        #expect(app.builtIns.map(\.shortcut) == [2, 3])
         app.applyEdit(try #require(app.builtIns.first { $0.starter == .calculate }))
         #expect(app.draft == "17 × 19" && app.phase == .idle)
         app.submitDraft()
@@ -437,7 +615,7 @@ import Testing
         await pending?.value
         app.submitDraft()
         #expect(app.draft == query && pad.requests.isEmpty && pad.observations == 0)
-        #expect(app.draftHint?.text.contains("Find in app") == true)
+        #expect(app.draftHint?.text.contains("Choose Find") == true)
         let undo = try #require(app.offeredEdit)
         #expect(undo.undo)
         app.applyEdit(undo)
@@ -881,7 +1059,7 @@ import Testing
         app.editDraft("Bring up Safari")
         app.submitDraft()
         if classifier {
-            #expect(app.draftHint?.text.contains("checks the action with api.openai.com") == true)
+            #expect(app.draftHint?.text.contains("shares the action and text with api.openai.com") == true)
             app.applyEdit(try #require(app.offeredEdit))
             #expect(pad.observations == 0 && pad.requests.isEmpty)
             app.submitDraft()
@@ -1087,7 +1265,12 @@ import Testing
         editor.insertText("Café", replacementRange: editor.selectedRange())
         try await settle()
         #expect(editor.string == "Find: Café")
-        app.applyEdit(try #require(app.offeredEdit))
+        let undo = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 2,
+                windowNumber: window.windowNumber, context: nil, characters: "0",
+                charactersIgnoringModifiers: "0", isARepeat: false, keyCode: UInt16(kVK_ANSI_0)))
+        try #require(view.performKeyEquivalent(with: undo))
         try await settle()
         #expect(editor.string == original && app.draft == original)
         #expect(pad.observations == 0 && pad.requests.isEmpty)
