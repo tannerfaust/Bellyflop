@@ -89,6 +89,8 @@ enum ProviderError: LocalizedError, Equatable {
     case modelCheckTimedOut, modelCheckInterrupted, replyTimedOut, replyInterrupted
     case reasoningLimit(canDisable: Bool)
     case status(Int)
+    case busy(Int, seconds: Int?)
+    case modelCheckGatewayTimeout, replyGatewayTimeout
     case modelListUnavailable(Int)
     case keychain(Int32)
 
@@ -96,6 +98,12 @@ enum ProviderError: LocalizedError, Equatable {
     var forModelList: Self {
         guard case .status(let code) = self, [404, 405, 501].contains(code) else { return self }
         return .modelListUnavailable(code)
+    }
+
+    private static func waitMessage(code: Int, seconds: Int) -> String {
+        let reason = code == 429 ? "Provider limit reached" : "Server temporarily unavailable"
+        let delay = seconds == 1 ? "1 second" : "\(seconds) seconds"
+        return "\(reason) (HTTP \(code)). The server suggests waiting \(delay)."
     }
 
     var errorDescription: String? {
@@ -130,6 +138,14 @@ enum ProviderError: LocalizedError, Equatable {
         case .refused: "The model declined this request."
         case .modelListUnavailable(let code):
             "Couldn’t list models (HTTP \(code)). Check the base URL or enter a chat model ID. Test model is optional."
+        case .modelCheckGatewayTimeout:
+            "Gateway timeout (HTTP 504). This model check sent no prompt. Check the server, then try Refresh."
+        case .replyGatewayTimeout:
+            "Gateway timeout (HTTP 504). The server may still be working. Check its activity before resending."
+        case .busy(let code, nil):
+            "Server temporarily unavailable (HTTP \(code)). Try again later."
+        case .busy(let code, let seconds?):
+            Self.waitMessage(code: code, seconds: seconds)
         case .status(let code):
             switch code {
             case 300..<400: "Redirect blocked. Enter the provider’s final base URL."

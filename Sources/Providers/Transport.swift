@@ -71,6 +71,23 @@ struct Transport: Sendable {
     enum Query {
         case modelCheck, generation
 
+        func failure(for response: HTTPURLResponse) -> ProviderError {
+            let code = response.statusCode
+            if code == 504 {
+                return self == .modelCheck ? .modelCheckGatewayTimeout : .replyGatewayTimeout
+            }
+            let overloaded = code == 529 && response.url?.host == "api.anthropic.com"
+            guard code == 429 || code == 503 || overloaded else { return .status(code) }
+            // Show a bounded delay only. Never reflect header text or replay a request.
+            if let value = response.value(forHTTPHeaderField: "Retry-After"),
+                value.utf8.count <= 5, value.utf8.allSatisfy({ (48...57).contains($0) }),
+                let seconds = Int(value), (1...86_400).contains(seconds)
+            {
+                return .busy(code, seconds: seconds)
+            }
+            return code == 429 ? .status(code) : .busy(code, seconds: nil)
+        }
+
         func failure(for code: URLError.Code) -> ProviderError {
             switch (self, code) {
             case (.modelCheck, .timedOut): .modelCheckTimedOut
@@ -113,7 +130,9 @@ struct Transport: Sendable {
             let task = bytes.task
             defer { task.cancel() }
             guard let http = response as? HTTPURLResponse else { throw ProviderError.malformed }
-            guard (200..<300).contains(http.statusCode) else { throw ProviderError.status(http.statusCode) }
+            guard (200..<300).contains(http.statusCode) else {
+                throw query?.failure(for: http) ?? ProviderError.status(http.statusCode)
+            }
             // An event stream can keep the JSON reader waiting for a document that never arrives.
             if query != nil, http.mimeType?.lowercased() == "text/event-stream" {
                 throw ProviderError.unexpectedStream
