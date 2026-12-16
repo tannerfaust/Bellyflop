@@ -138,7 +138,7 @@ enum BarShortcut: Equatable {
         let view = NSHostingView(
             rootView: PanelView(app: state) { [weak panel] in
                 guard let panel, panel.isKeyWindow else { return nil }
-                return panel.firstResponder as? NSTextView
+                return panel.firstResponder
             })
         view.sizingOptions = []
         panel.contentView = view

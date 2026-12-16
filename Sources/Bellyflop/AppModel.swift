@@ -351,6 +351,20 @@ enum Page: String, CaseIterable, Identifiable {
         focus()
     }
 
+    /// A lost editor callback must never dispatch the discarded request.
+    /// Restore the visible draft for a fresh submission. Stop still cancels immediately.
+    func reconcileField(_ visible: String) {
+        if !textOnlyEditor && isStop(visible) {
+            draft = ""
+            stop()
+            return
+        }
+        guard !composing && !hasMarkedText() else { return }
+        restoringField(visible)
+        editField(visible)
+        focus()
+    }
+
     var canSubmitDraft: Bool {
         if textOnlyEditor && typingIssue != nil { return false }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)

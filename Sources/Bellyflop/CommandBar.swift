@@ -139,7 +139,6 @@ extension AppModel {
         stop()
         editDraft(text)
         editingTypedText = true
-        focus()
     }
 
     // Select All in a correction must never select the operation itself.

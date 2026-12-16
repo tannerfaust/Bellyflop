@@ -8,7 +8,8 @@ struct PanelView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var scale
     @Environment(\.colorSchemeContrast) private var contrast
-    var commandEditor: () -> NSTextView? = { nil }
+    var commandResponder: () -> NSResponder? = { nil }
+    private func commandEditor() -> NSTextView? { commandResponder() as? NSTextView }
     private var stroke: Color { scheme.strong.opacity(contrast == .increased ? 0.46 : 0.145) }
     private var surface: RoundedRectangle { RoundedRectangle(cornerRadius: 19, style: .continuous) }
     private var canSubmit: Bool { app.canSubmitDraft }
@@ -19,6 +20,7 @@ struct PanelView: View {
     private func restoredText(_ notification: Notification, id: UUID) {
         guard id == app.draftID, let editor = commandEditor(), editor.isFieldEditor,
             let field = editor.delegate as? NSTextField, field.currentEditor() === editor,
+            ownsEditor(editor),
             let manager = notification.object as? UndoManager, editor.undoManager === manager,
             !editor.hasMarkedText(), !app.composing, !editor.string.utf8.elementsEqual(app.fieldText.utf8)
         else { return }
@@ -28,10 +30,62 @@ struct PanelView: View {
         editor.didChangeText()
     }
 
+    // Resolve only the single editable field within this panel. During Return
+    // AppKit can give the panel first responder before SwiftUI calls onSubmit.
+    private func onlyField(in window: NSWindow) -> NSTextField? {
+        guard let root = window.contentView else { return nil }
+        func fields(_ view: NSView) -> [NSTextField] {
+            guard view.window === window, !view.isHidden else { return [] }
+            if let field = view as? NSTextField { return field.isEditable ? [field] : [] }
+            return view.subviews.flatMap { fields($0) }
+        }
+        let candidates = fields(root)
+        return candidates.count == 1 ? candidates.first : nil
+    }
+
+    private func ownsEditor(_ editor: NSTextView) -> Bool {
+        guard let window = editor.window, window.firstResponder === editor else { return false }
+        return onlyField(in: window)?.currentEditor() === editor
+    }
+
     private func matchesField(_ id: UUID) -> Bool {
         guard id == app.draftID else { return false }
-        guard let editor = commandEditor() else { return true }
-        return editor.string.utf8.elementsEqual(app.fieldText.utf8)
+        let visible: String
+        switch commandResponder() {
+        case let editor as NSTextView:
+            guard ownsEditor(editor), !editor.hasMarkedText() else { return false }
+            visible = editor.string
+        case let window as NSWindow:
+            guard window.firstResponder === window, let field = onlyField(in: window),
+                field.currentEditor() == nil
+            else { return false }
+            visible = field.stringValue
+        default:
+            return false
+        }
+        guard !visible.utf8.elementsEqual(app.fieldText.utf8) else { return true }
+        app.reconcileField(visible)
+        return false
+    }
+
+    // Focus the new field before the next key arrives. Reusing the old
+    // editor would let native Undo bring the original command back.
+    private func editText(_ request: Approval, from owner: NSTextField?) {
+        guard let owner, let editor = commandEditor(), owner.currentEditor() === editor,
+            let window = owner.window, ownsEditor(editor), !editor.hasMarkedText(),
+            editor.string.isEmpty, app.canEditTyping(request)
+        else { return }
+        app.editTyping(request)
+        let id = app.draftID
+        window.contentView?.layoutSubtreeIfNeeded()
+        guard id == app.draftID, app.textOnlyEditor, commandResponder() === window,
+            window.firstResponder === window, let field = onlyField(in: window), field !== owner,
+            field.stringValue.utf8.elementsEqual(app.fieldText.utf8), field.isEnabled,
+            !app.composing, window.makeFirstResponder(field),
+            let fresh = commandEditor(), field.currentEditor() === fresh, !fresh.hasMarkedText(),
+            id == app.draftID, fresh.string.utf8.elementsEqual(app.fieldText.utf8)
+        else { return }
+        fresh.setSelectedRange(NSRange(location: 0, length: fresh.string.utf16.count))
     }
 
     private var placeholder: String {
@@ -56,7 +110,9 @@ struct PanelView: View {
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
-        .focused($editing, equals: editor).onSubmit { if matchesField(editor) { app.submitDraft() } }
+        .focused($editing, equals: editor).onSubmit {
+            if matchesField(editor) { app.submitDraft() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) {
             restoredText($0, id: editor)
         }
@@ -300,7 +356,7 @@ struct PanelView: View {
             HStack(spacing: 10) {
                 if app.textOnlyEditor {
                     let editor = app.draftID
-                    Button("Show command") { app.showCommand(editor) }
+                    Button("Show command") { if matchesField(editor) { app.showCommand(editor) } }
                         .buttonStyle(.plain).fontWeight(.medium).foregroundStyle(scheme.strong)
                         .fixedSize().disabled(app.composing)
                         .help("Edit the whole command, including Type")
@@ -444,8 +500,9 @@ struct PanelView: View {
                 HStack {
                     Button(app.live == nil ? "Cancel" : "Stop Live") { app.stop() }.buttonStyle(.plain)
                     if app.canEditTyping(request) {
-                        Button {
-                            app.editTyping(request)
+                        let owner = commandEditor()?.delegate as? NSTextField
+                        Button { [weak owner] in
+                            editText(request, from: owner)
                         } label: {
                             Text("Edit text").fontWeight(.medium).padding(.horizontal, 8)
                                 .frame(height: 28).contentShape(Rectangle())

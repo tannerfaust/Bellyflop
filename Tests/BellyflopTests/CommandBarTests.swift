@@ -797,15 +797,19 @@ import Testing
         app.stop()
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"))
-    func replacingTheWholeTypingFieldNeverRunsANewCommand() async throws {
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"),
+        arguments: [true, false])
+    func replacingTheWholeTypingFieldNeverRunsANewCommand(returnKey: Bool) async throws {
         _ = NSApplication.shared
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 508, height: 280),
             styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let view = NSHostingView(rootView: PanelView(app: app))
+        let view = NSHostingView(
+            rootView: PanelView(app: app) { [weak window] in window?.firstResponder }
+                .environment(\.accessibilityEnabled, true))
         view.sizingOptions = []
         window.contentView = view
         func currentField() async throws -> NSTextView {
@@ -815,17 +819,47 @@ import Testing
             try #require(!window.isKeyWindow && !window.isVisible)
             return try #require(window.firstResponder as? NSTextView)
         }
-        app.editDraft("Type: Old text")
-        _ = try await currentField()
-        app.submitDraft()
+        let payload = "Cafe\u{301} 🍣"
+        app.editDraft("Type: " + payload)
+        let first = try await currentField()
+        if returnKey {
+            first.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        } else {
+            app.submitDraft()
+        }
         guard case .approval(let request) = try await next() else {
             Issue.record("Missing review")
             return
         }
-        app.editTyping(request)
+        app.focusID += 1
+        let original = try await currentField()
+        let buttons = (view.accessibilityChildren() ?? []).map { $0 as AnyObject }
+            .filter { $0.accessibilityRole?() == .button }
+        let button = try #require(
+            buttons.first { ($0.accessibilityTitle?() ?? $0.accessibilityLabel?()) == "Edit text" })
+        let owner = try #require(original.delegate as? NSTextField)
+        let other = NSTextField(string: "")
+        view.addSubview(other)
+        try #require(window.makeFirstResponder(other))
+        try #require(button.accessibilityPerformPress?() == true)
+        try #require(app.phase == .approval(request) && app.draft.isEmpty)
+        try #require(other.currentEditor() === window.firstResponder)
+        try #require(window.makeFirstResponder(owner))
+        other.removeFromSuperview()
+        _ = try await currentField()
+        try #require(button.accessibilityPerformPress?() == true)
+        let editor = try #require(window.firstResponder as? NSTextView)
+        try #require(editor.delegate !== owner && app.phase == .idle)
+        #expect(editor.string.utf8.elementsEqual(payload.utf8))
+        #expect(editor.selectedRange() == NSRange(location: 0, length: payload.utf16.count))
+        // Insert immediately, before another SwiftUI update or manual selection.
+        editor.insertText("7", replacementRange: editor.selectedRange())
+        editor.insertText("5", replacementRange: editor.selectedRange())
         try #require(try await next() == .idle)
-        let editor = try await currentField()
-        try #require(editor.string == "Old text")
+        _ = try await currentField()
+        try #require(editor.string == "75" && app.draft == "Type: 75")
+        app.runner.approve(request)
+        #expect(pad.steps.isEmpty)
         for replacement in ["Rewrite this", "Type: 74", "Open Calendar"] {
             editor.selectAll(nil)
             editor.insertText(replacement, replacementRange: editor.selectedRange())
@@ -846,6 +880,23 @@ import Testing
         #expect(pad.steps == [.type("Open Calendar")] && pad.requests.isEmpty)
     }
 
+    @Test func missedEditsKeepCompositionAndLiteralStopSeparate() async throws {
+        app.editDraft("Type: old")
+        app.submitDraft()
+        guard case .approval(let approval) = try await next() else {
+            Issue.record("Missing review")
+            return
+        }
+        app.editTyping(approval)
+        app.hasMarkedText = { true }
+        app.reconcileField("中")
+        #expect(app.fieldText == "old")
+        app.hasMarkedText = { false }
+        app.reconcileField("Stop")
+        #expect(app.draft == "Type: Stop" && app.textOnlyEditor)
+        #expect(pad.steps.isEmpty && pad.requests.isEmpty)
+    }
+
     @Test(
         .enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"),
         arguments: [true, false], [true, false])
@@ -862,7 +913,7 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let view = NSHostingView(
-            rootView: PanelView(app: app) { [weak window] in window?.firstResponder as? NSTextView }
+            rootView: PanelView(app: app) { [weak window] in window?.firstResponder }
                 .environment(\.accessibilityEnabled, true))
         view.sizingOptions = []
         window.contentView = view
@@ -936,6 +987,71 @@ import Testing
         app.stop()
     }
 
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"),
+        arguments: ["return", "send", "resign", "prepared"], [false, true])
+    func fieldDisagreementCannotLaunchAnApp(_ path: String, stale: Bool) async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 508, height: 230),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = NSHostingView(
+            rootView: PanelView(app: app) { [weak window] in window?.firstResponder }
+                .environment(\.accessibilityEnabled, true))
+        view.sizingOptions = []
+        window.contentView = view
+        func settle() async throws {
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(85))
+            view.layoutSubtreeIfNeeded()
+            try #require(!window.isKeyWindow && !window.isVisible)
+        }
+        func pressSend() throws {
+            let buttons = (view.accessibilityChildren() ?? []).map { $0 as AnyObject }
+            let send = try #require(
+                buttons.first { ($0.accessibilityTitle?() ?? $0.accessibilityLabel?()) == "Send" })
+            try #require(send.accessibilityPerformPress?() == true)
+        }
+        try await settle()
+        let editor = try #require(window.firstResponder as? NSTextView)
+        if path == "prepared" {
+            app.prepare(.safari)
+        } else {
+            editor.insertText("Launch Carrot", replacementRange: editor.selectedRange())
+        }
+        try await settle()
+        try #require(app.draft == (path == "prepared" ? "Open Safari" : "Launch Carrot"))
+        // Omit the binding notification to exercise the final comparison alone.
+        if stale { editor.string = "Type: keep" }
+        if path == "resign" {
+            try #require(window.makeFirstResponder(nil))
+            try await settle()
+        }
+        if path == "return" || path == "prepared" {
+            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        } else {
+            try pressSend()
+        }
+        try await settle()
+        #expect(pad.requests.isEmpty)
+        if stale {
+            #expect(pad.steps.isEmpty && pad.observations == 0 && app.phase == .idle)
+            try #require(app.draft == "Type: keep")
+            try pressSend()
+            try await settle()
+            guard case .approval(let next) = app.phase else {
+                Issue.record("The visible request should be available for a fresh review")
+                return
+            }
+            #expect(next.detail == Action.type("keep").summary && pad.steps.isEmpty && pad.requests.isEmpty)
+            app.stop()
+        } else {
+            #expect(pad.steps == [.open(path == "prepared" ? "Safari" : "Carrot")])
+        }
+    }
+
     @Test func correctingTextStaysLiteralUntilAnExplicitExit() async throws {
         app.editDraft("Type: Old")
         app.submitDraft()
@@ -1000,8 +1116,10 @@ import Testing
         app.editDraft("Launch “Notes”")
         let detail = app.approvalDetail(budget)
         #expect(detail.contains("Open “Calendar!”") && !detail.contains("Notes"))
-        app.stop()
-        #expect(app.draft == "Launch “Notes”" && pad.steps.isEmpty && pad.requests.count == 1)
+        app.reconcileField("Type: keep")
+        #expect(app.draft == "Type: keep" && app.pendingBudget == budget)
+        app.reconcileField("Stop")
+        #expect(app.draft.isEmpty && app.pendingBudget == nil && pad.steps.isEmpty && pad.requests.count == 1)
     }
 
     @Test func editingPendingTextWithdrawsOnlyItsOwnApproval() async throws {
@@ -1770,7 +1888,7 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let view = NSHostingView(
-            rootView: PanelView(app: app) { [weak window] in window?.firstResponder as? NSTextView })
+            rootView: PanelView(app: app) { [weak window] in window?.firstResponder })
         view.sizingOptions = []
         window.contentView = view
         func settle() async throws {
@@ -1815,7 +1933,7 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let view = NSHostingView(
-            rootView: PanelView(app: app) { [weak window] in window?.firstResponder as? NSTextView })
+            rootView: PanelView(app: app) { [weak window] in window?.firstResponder })
         view.sizingOptions = []
         window.contentView = view
         app.focus = { [weak app] in app?.focusID += 1 }
