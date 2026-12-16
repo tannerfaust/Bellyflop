@@ -210,7 +210,15 @@ public final class MacDesktop: Computer {
         return scene
     }
 
+    public func checkFindOrigin(on scene: Observation, afterWait: Bool) throws {
+        try checkKeyboardTarget(on: scene, typing: false, afterWait: afterWait)
+    }
+
     public func checkTypingTarget(on scene: Observation) throws {
+        try checkKeyboardTarget(on: scene, typing: true, afterWait: true)
+    }
+
+    private func checkKeyboardTarget(on scene: Observation, typing: Bool, afterWait: Bool) throws {
         guard active, let observed, observed.screen.id == scene.displayID,
             observed.focus.app.processIdentifier == scene.pid
         else { throw DesktopError.stale }
@@ -220,12 +228,14 @@ public final class MacDesktop: Computer {
         else { throw DesktopError.protectedApp }
         guard AXIsProcessTrusted() else { throw DesktopError.inaccessible }
         guard !scene.secure, !target.secure else { throw DesktopError.secure }
-        let current = try Focus()
+        // The first Find observation already captured focus. Never replace its anchor.
+        guard typing || target.window != nil else { throw DesktopError.stale }
+        let current = afterWait ? try Focus() : target
         guard !current.secure else { throw DesktopError.secure }
         guard current.app.processIdentifier == scene.pid, current.window == target.window,
             current.element == target.element
         else { throw DesktopError.stale }
-        guard current.acceptsText else { throw DesktopError.noEditor }
+        guard !typing || current.acceptsText else { throw DesktopError.noEditor }
         if NSScreen.screens.count > 1 { try current.verifyKeyboardDisplay(observed.screen) }
     }
 

@@ -470,13 +470,12 @@ public enum Policy {
     }
 
     private func predict(
-        _ request: Request, settings: Settings, liveReview: Bool = false, typingTarget: Observation? = nil
+        _ request: Request, settings: Settings, liveReview: Bool = false,
+        recheck: () throws -> Void = {}
     ) async throws -> String {
         let purpose: Purpose = liveReview ? .liveCheck : request.review ? .check : .planning
-        if try await authorize(settings, for: purpose), let typingTarget {
-            // Focus can move during consent. Recheck before sending any text or charging a call.
-            try computer.checkTypingTarget(on: typingTarget)
-        }
+        // Focus can move during consent. Recheck before sharing text or charging a call.
+        if try await authorize(settings, for: purpose) { try recheck() }
         calls += 1
         phase = .running(request.review ? "Checking the next step…" : "Thinking…")
         try Task.checkCancellation()
@@ -818,13 +817,20 @@ public enum Policy {
         try action.validate()
         var decision = Policy.decision(action, mode: settings.mode, direct: direct)
         if decision == .block { throw Self.guideOnly }
-        let typingTarget: Observation? = if case .type = action { frame } else { nil }
-        if let typingTarget { try computer.checkTypingTarget(on: typingTarget) }
+        func checkDestination(afterWait: Bool) throws {
+            if case .type = action {
+                try computer.checkTypingTarget(on: frame)
+            } else if followedBySearchText {
+                try computer.checkFindOrigin(on: frame, afterWait: afterWait)
+            }
+        }
+        try checkDestination(afterWait: false)
         if action.controlsMac && settings.classifier {
             let review = Planner.classification(
                 goal: goal, action: action, app: frame.app, rules: settings.rules)
-            let reply = try await predict(
-                review, settings: settings, liveReview: live, typingTarget: typingTarget)
+            let reply = try await predict(review, settings: settings, liveReview: live) {
+                try checkDestination(afterWait: true)
+            }
             guard let result = try? Planner.verdict(reply) else {
                 failedModel = .classifier
                 throw FlightError.message("The classifier returned an invalid verdict.")
@@ -835,7 +841,7 @@ public enum Policy {
             if result == .review { decision = .review }
         }
         if decision == .review {
-            if settings.classifier, let typingTarget { try computer.checkTypingTarget(on: typingTarget) }
+            if settings.classifier { try checkDestination(afterWait: true) }
             let label =
                 clickLabel ?? action.target.map { String(computer.label(at: $0, in: frame).prefix(80)) } ?? ""
             let target = label.isEmpty ? "" : " near “\(label)”"
