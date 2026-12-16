@@ -21,7 +21,7 @@ From another app, press **⌃⌥Space**, then **⇧⌘D**. Read the sharing prom
 
 - **On this Mac** runs Gemma 4 E2B on Apple silicon. It processes the sound of your voice and changing screen images together. It can answer before you finish speaking. No API key needed.
 - **Gemini Live** streams to Google with your own API key. Check [setup, usage and pricing](docs/Providers.md#gemini-live) first.
-- **Guide** can point things out or explain changes while you’re quiet. For edits, Live asks before each control step. Switching apps or displays ends sharing.
+- **Guide** can point things out or explain changes while you’re quiet. In Review and Assist, Live asks before each control step. Switching apps or displays ends sharing.
 
 **Preview release.** Check the app, target and proposed action before you approve. The model can mishear speech, miss a screen change or suggest a wrong step.
 
@@ -40,6 +40,8 @@ From another app, press **⌃⌥Space**, then **⇧⌘D**. Read the sharing prom
 4. Visit **Practice**. The model chooses a swatch and applies it in a simulated window. Try with and without an image. Your screen and microphone stay off.
 5. Under **Access**, grant only the permissions you want. Choose **Text** for on-device OCR or **Vision** to add a picture. Screen context starts off. Press **⌘D** in the bar for regular voice.
 6. For Live, open **Live → On this Mac → Install** (3.4 GB), or set up Gemini Live. The regular planner and speech models are optional for Live. [First session](docs/Guide.md#live).
+
+Try the [offline practice form](Scripts/Web/Form.html) in Safari after cloning the repo. Say “Put Jordan Lee in Full name and New York in City.” Bellyflop uses the labels to find those fields even if the page puts other controls between them. See [which controls work](docs/Guide.md#your-first-minute).
 
 ## Build on your Mac
 

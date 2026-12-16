@@ -32,6 +32,7 @@ extension Action {
         switch self {
         case .open(let app): "Open \(app)"
         case .visit(let visit): "Open \(visit.url.absoluteString) in \(visit.browser.rawValue)"
+        case .named(let step): step.summary
         case .move(let p): "Move to \(p.label)"
         case .click(let p, let count, let right):
             "\(right ? "Right-click" : count == 2 ? "Double-click" : "Click") at \(p.label)"
@@ -48,7 +49,7 @@ extension Action {
     }
     public var controlsMac: Bool {
         switch self {
-        case .open, .visit, .move, .click, .drag, .scroll, .type, .key: true
+        case .open, .visit, .named, .move, .click, .drag, .scroll, .type, .key: true
         default: false
         }
     }
@@ -73,6 +74,9 @@ extension Action {
             else { throw invalid }
         case .scroll(let n, _):
             guard (-2400...2400).contains(n), n != 0 else { throw invalid }
+        case .named(let step):
+            guard (1...80).contains(step.label.trimmed.count) else { throw invalid }
+            if case .enter(let entry) = step { try Action.type(entry.value).validate() }
         case .wait(let ms):
             guard (100...5000).contains(ms) else { throw invalid }
         case .type(let text):
@@ -113,6 +117,7 @@ public enum Command: Equatable, Sendable {
     case locate(String, Mark.Kind?)
     case find(String)
     case fill([FormEntry])
+    case workflow([NamedStep])
     case watch(String)
     case watchUntil(String)
     case edit(MarkEdit)
@@ -120,7 +125,7 @@ public enum Command: Equatable, Sendable {
 
     public var needsKeyboardTarget: Bool {
         switch self {
-        case .act(.type), .act(.key), .find, .fill: true
+        case .act(.type), .act(.key), .find, .fill, .workflow: true
         default: false
         }
     }
@@ -345,6 +350,7 @@ public enum Command: Equatable, Sendable {
         }
         if let visit = BrowserVisit.parse(raw) { return .act(.visit(visit)) }
         if let form = FormEntry.command(raw) { return form }
+        if let steps = NamedStep.parse(raw) { return .workflow(steps) }
         let s = raw.folded
         if stops.contains(s) { return .stop }
         // Folding removes quotes around labels. It must not turn a quoted

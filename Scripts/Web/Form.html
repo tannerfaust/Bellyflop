@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bellyflop · Practice form</title>
+<style>
+  *{box-sizing:border-box}
+  body{background:#f4f5f4;color:#162922;font:16px/1.5 system-ui;margin:0}
+  main{width:min(860px,92vw);margin:clamp(30px,12vh,130px) auto;display:grid;grid-template-columns:1fr 1fr;gap:44px}
+  article{padding:24px 8px}small{font-weight:600;letter-spacing:.08em;color:#426356}
+  h1{font-size:clamp(26px,4vw,40px);line-height:1.12;letter-spacing:-.04em;margin:16px 0 20px}
+  blockquote{margin:24px 0;padding-left:14px;border-left:3px solid #317359;font-weight:520;font-size:18px}
+  p{color:#496057}section{background:white;border:1px solid #d8dfdb;border-radius:16px;padding:26px}
+  label{font-size:14px;font-weight:600;display:block}
+  input:not([type=checkbox]){padding:8px 12px;width:100%;font:inherit;border:1px solid #bac7c1;border-radius:8px;margin:4px 0 14px}
+  input[type=checkbox]{accent-color:#245c48;vertical-align:middle;margin:0 5px 2px 0}
+  button{background:#215944;color:white;font:inherit;font-weight:550;border:none;border-radius:9px;padding:10px 15px;cursor:pointer;margin-top:20px}
+  button+button{background:transparent;color:#215944}output{display:block;color:#215944;margin-top:14px}
+  @media(max-width:680px){main{grid-template-columns:1fr;gap:4px;margin:8px auto}article{padding-bottom:0}blockquote{font-size:16px}}
+</style>
+<main>
+  <article>
+    <small>BELLYFLOP / PRACTICE</small>
+    <h1>Try a request in your own words.</h1>
+    <p>Open the command bar over this page. Type or say something like this.</p>
+    <blockquote>Put Jordan Lee in Full name and New York in City, check the Newsletter box, then click Preview details.</blockquote>
+    <p>This page stays offline. It sends nothing and signs you up for nothing. Use sample data. Your Bellyflop model settings still apply.</p>
+  </article>
+  <section aria-label="Sample details">
+    <label for="who">Full name</label><input id="who" autocomplete="off">
+    <label for="extra">Reference (optional)</label><input id="extra" autocomplete="off">
+    <label for="town">City</label><input id="town" autocomplete="off">
+    <label><input type="checkbox" id="subscribe"> Newsletter</label>
+    <button id="preview" type="button">Preview details</button>
+    <button id="reset" type="button">Reset</button>
+    <output aria-live="polite" id="result"></output>
+  </section>
+</main>
+<script>
+  const field = id => document.getElementById(id)
+  const result = field('result')
+  document.oninput = () => {result.textContent = ''}
+  field('preview').onclick = () => {
+    const name = field('who').value, city = field('town').value
+    result.textContent = name && city
+      ? [name, city, field('subscribe').checked ? 'Newsletter selected' : 'Newsletter off',
+         field('extra').value ? 'Reference filled' : 'Reference blank'].join(' · ')
+      : 'Enter a name and city to preview.'
+  }
+  field('reset').onclick = () => {
+    document.querySelectorAll('input').forEach(input => {
+      if (input.type === 'checkbox') input.checked = false
+      else input.value = ''
+    })
+    result.textContent = ''
+  }
+</script>
+</html>

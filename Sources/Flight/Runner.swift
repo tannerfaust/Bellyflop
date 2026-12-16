@@ -84,6 +84,7 @@ public enum Policy {
         guard action.controlsMac else { return .allow }
         guard mode != .guide else { return .block }
         if case .visit = action, !direct { return .block }
+        if case .named = action, !direct { return .block }
         if mode == .fullAccess { return .allow }
         switch action {
         case .visit: return .review
@@ -237,6 +238,14 @@ public enum Policy {
                 throw FlightError.message(
                     "Find needs two classifier requests. Start a new session to continue.")
             }
+        case .workflow(let steps):
+            guard steps.count <= settings.maxSteps,
+                !settings.classifier || settings.maxCalls >= calls + steps.count
+            else {
+                throw FlightError.message(
+                    "This request needs \(steps.count) steps. Check the session limits first.")
+            }
+            for step in steps { try Action.named(step).validate() }
         case .fill(let fields):
             let required = 2 * fields.count - 1
             guard required <= settings.maxSteps,
@@ -553,7 +562,8 @@ public enum Policy {
         }
         let prior = history
         switch command {
-        case .act(.type), .find, .fill: break  // Keep typed content and searches out of future prompts.
+        // Keep typed content and searches out of future prompts.
+        case .act(.type), .find, .fill, .workflow: break
         default: pendingHistoryGoal = goal
         }
         switch command {
@@ -567,6 +577,18 @@ public enum Policy {
                 return "Sent \(visit.url.absoluteString) to \(visit.browser.rawValue)."
             }
             return a.summary
+        case .workflow(let steps):
+            for (index, step) in steps.enumerated() {
+                let frame = try await directScene()
+                do {
+                    try computer.prepareNamedStep(step, on: frame)
+                    try await perform(.named(step), goal, frame, settings, direct: true)
+                } catch is CancellationError { throw CancellationError() } catch {
+                    throw FlightError.message(
+                        "Step \(index + 1) of \(steps.count) · \(error.localizedDescription)")
+                }
+            }
+            return "Performed \(steps.count) \(steps.count == 1 ? "step" : "steps"). Check the result."
         case .fill(let fields):
             var frame = try await directScene()
             for (index, field) in fields.enumerated() {
@@ -945,6 +967,8 @@ public enum Policy {
         try Task.checkCancellation()
         if live {
             // Live input and results never enter a future planner request.
+        } else if case .named = action {
+            remember("Performed: Named control")
         } else if case .type = action {
             remember("Performed: Typed text")
         } else {

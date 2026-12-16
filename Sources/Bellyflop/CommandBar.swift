@@ -54,7 +54,7 @@ extension Command {
     fileprivate var controlsApp: Bool {
         switch self {
         case .act(let action): action.controlsMac
-        case .find, .fill, .locate(_, nil), .clickPrevious: true
+        case .find, .fill, .workflow, .locate(_, nil), .clickPrevious: true
         default: false
         }
     }
@@ -566,6 +566,14 @@ extension AppModel {
 
     private func commandHint(_ command: Command, text: String = "") -> BarHint {
         if let hint = requirement(for: command) { return hint }
+        if case .workflow(let steps) = command,
+            !preferences.useClassifier
+                || (!preferences.classifier.remote && !needsSetup(preferences.classifier))
+        {
+            let names = steps.map(\.label).joined(separator: " → ")
+            let verb = preferences.mode == .fullAccess ? "Run" : "Review"
+            return BarHint(text: "\(verb) · \(names)")
+        }
         if preferences.mode == .fullAccess && command.controlsApp {
             if preferences.useClassifier
                 && (preferences.classifier.remote || needsSetup(preferences.classifier))
@@ -622,6 +630,8 @@ extension AppModel {
                     ? "No model. Review Find, then the search text."
                     : "No model. Opens Find, then asks before typing.")
         case .act(.answer(Command.findControlHelp)): return BarHint(text: Command.findControlHelp)
+        case .workflow(let steps):
+            return BarHint(text: "Matches \(steps.count) named controls in this window.")
         case .fill(let fields):
             return BarHint(
                 text: "Select the empty \(fields[0].label) field first. Each field is checked in Tab order.")

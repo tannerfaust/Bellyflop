@@ -41,6 +41,10 @@ final class TestComputer: Computer {
         return VoiceTarget(pid: pid, displayID: displayID)
     }
     var noField = false
+    var blockStep: NamedStep?
+    func prepareNamedStep(_ step: NamedStep, on scene: Observation) throws {
+        if step == blockStep { throw FlightError.message("Missing control") }
+    }
     var formCheck: ((String, Int) throws -> Void)?
     func checkFormField(_ label: String, characters: Int, on scene: Observation) throws {
         guard let formCheck else { throw FlightError.message("Unexpected form input.") }

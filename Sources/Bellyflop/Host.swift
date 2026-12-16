@@ -211,6 +211,23 @@ enum BarShortcut: Equatable {
         state.inference.runtime.stop()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    // App launchers and Accessibility clients can activate a visible command
+    // panel's process. Keep the last external app in front, just as a click
+    // on the nonactivating panel does. Never redirect a running task.
+    private var panelOrigin: NSRunningApplication?
+    @objc private func activationChanged(_ note: Notification) {
+        guard panel.isVisible, settings?.isVisible != true,
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+            NSWorkspace.shared.frontmostApplication == app
+        else { return }
+        if app.processIdentifier != getpid() {
+            panelOrigin = app
+        } else if !state.phase.active, let origin = panelOrigin, !origin.isTerminated {
+            origin.activate()
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if settings?.isVisible != true { toggle() }
         return false
@@ -347,6 +364,14 @@ enum BarShortcut: Equatable {
         }
         settings?.orderOut(nil)
         if NSApp.isActive { NSApp.deactivate() }
+        let center = NSWorkspace.shared.notificationCenter
+        center.removeObserver(self, name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        center.addObserver(
+            self, selector: #selector(activationChanged(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        if let origin = NSWorkspace.shared.frontmostApplication, origin.processIdentifier != getpid() {
+            panelOrigin = origin
+        }
         lastScreen = mouseScreen
         position()
         panel.orderFrontRegardless()
@@ -366,6 +391,7 @@ enum BarShortcut: Equatable {
         endPractice()
         state.stop()
         state.desktop.clear()
+        panelOrigin = nil
         panel.orderOut(nil)
     }
     private func resize(_ height: CGFloat) {

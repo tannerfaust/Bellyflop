@@ -171,7 +171,7 @@ struct Focus {
         return false
     }
 
-    private static func frame(of target: AXUIElement?) -> CGRect? {
+    static func frame(of target: AXUIElement?) -> CGRect? {
         guard let target else { return nil }
         AXUIElementSetMessagingTimeout(target, 0.06)
         func attribute(_ key: String) -> AXValue? {

@@ -155,6 +155,9 @@ struct PreferencesView: View {
             } else {
                 example("app", "Open Calculator", "Launch an app by name")
                 example(
+                    "rectangle.and.pencil.and.ellipsis", "Put London in City",
+                    "Match an empty field by its label")
+                example(
                     "keyboard", "Type Hello",
                     app.preferences.mode == .fullAccess
                         ? "Types immediately in the selected field"

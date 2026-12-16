@@ -18,6 +18,7 @@ public final class MacDesktop: Computer {
     // confirmed field pinned across those observations until text is sent.
     private var findFocus: Focus?
     private var formFocus: (label: String, focus: Focus)?
+    private var named: NamedControl?
     private var active = false
     private var generation = 0
 
@@ -38,6 +39,7 @@ public final class MacDesktop: Computer {
         submittedFocus = nil
         findFocus = nil
         formFocus = nil
+        named = nil
         feed.stop()
         overlay.hideCursor()
     }
@@ -159,14 +161,36 @@ public final class MacDesktop: Computer {
         guard active else { throw DesktopError.inactive }
         let token = generation
         let display = try DisplaySpace.underPointer()
-        let focus = try Focus()
+        var focus = try Focus()
         let pid = focus.app.processIdentifier
         try verifyFindFocus(focus)
         if let pinned = submittedFocus {
             submittedFocus = nil
-            guard pinned.app.processIdentifier == pid, pinned.window == focus.window,
-                pinned.element == focus.element
-            else { throw DesktopError.stale }
+            guard pinned.app.processIdentifier == pid, pinned.window == focus.window else {
+                throw DesktopError.stale
+            }
+            if pinned.element == nil, pinned.window != nil, !focus.secure {
+                // WebKit can publish the focused element after its window.
+                // Require two consistent reads. Never replace a known target.
+                let deadline = ContinuousClock.now + .milliseconds(240)
+                repeat {
+                    try await Task.sleep(for: .milliseconds(30))
+                    guard active, generation == token else { throw CancellationError() }
+                    let next = try Focus()
+                    guard next.app == pinned.app, next.window == pinned.window,
+                        try DisplaySpace.underPointer() == display
+                    else { throw DesktopError.stale }
+                    guard !next.secure else { throw DesktopError.secure }
+                    if let element = focus.element {
+                        guard element == next.element else { throw DesktopError.stale }
+                        break
+                    }
+                    guard .now < deadline else { throw DesktopError.noEditor }
+                    focus = next
+                } while true
+            } else if pinned.element != focus.element {
+                throw DesktopError.stale
+            }
         }
         let name = focus.app.localizedName ?? "Unknown app"
         var pointer = CGEvent(source: nil)?.location ?? .zero
@@ -218,6 +242,18 @@ public final class MacDesktop: Computer {
 
     public func checkTypingTarget(on scene: Observation) throws {
         try checkKeyboardTarget(on: scene, typing: true, afterWait: true)
+    }
+
+    public func prepareNamedStep(_ step: NamedStep, on scene: Observation) throws {
+        guard active, let observed, scene.isSameCapture(as: observed.source.scene) else {
+            throw DesktopError.stale
+        }
+        try checkKeyboardTarget(on: scene, typing: false, afterWait: true)
+        let next = try NamedControl.resolve(step, focus: observed.focus, display: observed.screen)
+        if let named, named.window != next.window || named.document != next.document {
+            throw DesktopError.stale
+        }
+        named = next
     }
 
     public func checkFormField(_ label: String, characters: Int, on scene: Observation) throws {
@@ -414,6 +450,18 @@ public final class MacDesktop: Computer {
         } while NSApp?.keyWindow != nil && .now < deadline
         try preflight()
         switch action {
+        case .named(let step):
+            guard let named, named.step == step else { throw DesktopError.stale }
+            let now = try Focus()
+            guard now.window == named.window else { throw DesktopError.stale }
+            try await named.run(now, check: check) { field, value in
+                for units in KeyPress.chunks(value) {
+                    try check()
+                    try field.validate(scene, typing: true, selectionMayChange: false, keyboardDisplay: display)
+                    for event in try input.keys(text: units) { event.post(tap: .cghidEventTap) }
+                    try await Task.sleep(for: .milliseconds(24))
+                }
+            }
         case .move(let p):
             try await move(to: display.position(p))
 

@@ -33,6 +33,25 @@ import Testing
         }
     }
 
+    @Test func explicitHTTPSPathsKeepCaseAndDoNotIncludePrivateQueryStrings() throws {
+        let link = "https://docs.example.design/Projects/Notes_v2.1"
+        for phrase in ["Go to \(link) in Firefox", "Open Firefox then visit \(link)"] {
+            guard case .act(.visit(let visit)) = Command.parse(phrase) else {
+                Issue.record("Missing link")
+                continue
+            }
+            #expect(visit.url.absoluteString == link)
+        }
+        #expect(
+            BrowserVisit.followUp("Now go to \(link) there", after: "Open Firefox") == "Open \(link) in Firefox"
+        )
+        for suffix in ["?key=secret", "#data", "/../hidden", "%2fmore", "//other.com", " and then sign up"] {
+            if case .act(.visit) = Command.parse("Open \(link)\(suffix) in Safari") {
+                Issue.record("Unexpected path")
+            }
+        }
+    }
+
     @Test func ambiguousOrUntrustedInputDoesNotNavigate() {
         for phrase in [
             "Don't open Safari and YouTube there", "Open Safari and YouTube there if I say go",

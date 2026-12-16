@@ -1,6 +1,6 @@
 import Foundation
 
-/// An explicit browser and one HTTPS home page. Only the user's command
+/// An explicit browser and one HTTPS destination. Only the user's command
 /// parser can construct this action. Planner and screen text cannot supply URLs.
 public struct BrowserVisit: Equatable, Sendable {
     public enum Browser: String, Sendable {
@@ -33,22 +33,37 @@ public struct BrowserVisit: Equatable, Sendable {
     ]
 
     private init?(browser: String, site: String) {
-        guard let browser = Browser(browser) else { return nil }
+        guard let browser = Browser(browser.lowercased()) else { return nil }
         let host: String
-        if let known = Self.sites[site] {
+        var path = "/"
+        if let known = Self.sites[site.lowercased()] {
             host = known
         } else {
             var domain = site
-            if domain.hasPrefix("https://") { domain.removeFirst(8) }
+            if domain.lowercased().hasPrefix("https://") {
+                domain.removeFirst(8)
+                if let slash = domain.firstIndex(of: "/") {
+                    path = String(domain[slash...])
+                    domain = String(domain[..<slash])
+                    guard !path.contains("//"),
+                        path.split(separator: "/").allSatisfy({
+                            $0.wholeMatch(of: #/[A-Za-z0-9_~-][A-Za-z0-9._~-]*/#) != nil
+                        })
+                    else { return nil }
+                }
+            }
             if domain.hasSuffix("/") { domain.removeLast() }
-            host = domain
+            host = domain.lowercased()
         }
         guard host.utf8.count <= 253,
             host.wholeMatch(
                 of:
-                    #/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|edu|gov|io|co|uk|de|fr|ca|au|ai|dev)/#
+                    #/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}/#
             ) != nil,
-            let url = URL(string: "https://\(host)/"), url.host == host
+            let suffix = host.split(separator: ".").last,
+            !["local", "localhost", "internal", "invalid", "home", "test", "onion", "arpa", "lan"].contains(
+                suffix),
+            let url = URL(string: "https://\(host)\(path)"), url.host == host
         else { return nil }
         self.browser = browser
         self.url = url
@@ -56,9 +71,9 @@ public struct BrowserVisit: Equatable, Sendable {
 
     private static func phrase(_ text: String) -> String? {
         guard text.utf8.prefix(321).count <= 320, !text.contains(where: \.isNewline) else { return nil }
-        var words = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         if let last = words.last, ".?!".contains(last) { words.removeLast() }
-        for suffix in [", please", " please"] where words.hasSuffix(suffix) {
+        for suffix in [", please", " please"] where words.lowercased().hasSuffix(suffix) {
             words.removeLast(suffix.count)
             break
         }
@@ -71,12 +86,13 @@ public struct BrowserVisit: Equatable, Sendable {
         // never become an unconditional navigation.
         if let match = phrase.wholeMatch(
             of:
-                #/(?:open|launch|start) (.+?)(?:,? (?:and then|and|then|&)|[,.]) (?:open |visit |go to |navigate to |load |take me to )?(.+?)(?: there| in there| in it)?/#
+                #/(?i)(?:open|launch|start) (.+?)(?:,? (?:and then|and|then|&)|[,.]) (?:open |visit |go to |navigate to |load |take me to )?(.+?)(?: there| in there| in it)?/#
         ), let visit = Self(browser: String(match.1), site: String(match.2)) {
             return visit
         }
         if let match = phrase.wholeMatch(
-            of: #/(?:open|visit|go to|take me to|navigate to) (.+) (?:in|on|using|with) ([a-z]+(?: [a-z]+)?)/#
+            of:
+                #/(?i)(?:open|visit|go to|take me to|navigate to) (.+) (?:in|on|using|with) ([a-z]+(?: [a-z]+)?)/#
         ) {
             return Self(browser: String(match.2), site: String(match.1))
         }
@@ -89,7 +105,7 @@ public struct BrowserVisit: Equatable, Sendable {
         guard !previous.isEmpty, let words = phrase(Command.instruction(text)),
             let match = words.wholeMatch(
                 of:
-                    #/(?:now |and then |then |and )?(?:open |visit |go to |take me to |load )?(.+?) (?:there|in it|in there|instead)/#
+                    #/(?i)(?:now |and then |then |and )?(?:open |visit |go to |take me to |load )?(.+?) (?:there|in it|in there|instead)/#
             )
         else { return nil }
         let browser: String

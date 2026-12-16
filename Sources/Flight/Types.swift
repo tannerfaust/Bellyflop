@@ -34,6 +34,7 @@ public enum Pace: String, Codable, CaseIterable, Sendable { case deliberate, bal
 public enum Action: Equatable, Sendable {
     case open(String)
     case visit(BrowserVisit)
+    case named(NamedStep)
     case move(Point)
     case click(Point, count: Int, right: Bool)
     case drag(Point, Point)
@@ -77,6 +78,7 @@ public struct Observation: Sendable {
     func pinKeyboardTarget() throws -> VoiceTarget?
     func checkTypingTarget(on scene: Observation) throws
     func checkFormField(_ label: String, characters: Int, on scene: Observation) throws
+    func prepareNamedStep(_ step: NamedStep, on scene: Observation) throws
     /// Find starts on a document or page. No text field is required until after Command-F.
     func checkFindOrigin(on scene: Observation, afterWait: Bool) throws
     func observeFindField(after scene: Observation) async throws -> Observation
@@ -94,6 +96,9 @@ extension Computer {
     public func checkTypingTarget(on scene: Observation) throws {}
     public func checkFormField(_ label: String, characters: Int, on scene: Observation) throws {
         throw FlightError.message("This app does not expose labelled text fields.")
+    }
+    public func prepareNamedStep(_ step: NamedStep, on scene: Observation) throws {
+        throw FlightError.message("This app does not expose named controls.")
     }
     public func checkFindOrigin(on scene: Observation, afterWait: Bool) throws {}
     public func observeFindField(after scene: Observation) async throws -> Observation {

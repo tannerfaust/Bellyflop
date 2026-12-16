@@ -96,3 +96,9 @@ Use disposable content in a blank document. Avoid testing on a live inbox or che
 5. For a hosted model, use a dedicated test key and synthetic screen. Decline sharing first, then start a clean session and verify the recipient before consenting. Check provider-side usage.
 
 These results do not certify paid API accounts, notarization or interactive use on other hardware and macOS versions. [GitHub Actions](https://github.com/tannerfaust/Bellyflop/actions) checks the default suite and packaging on hosted Intel and Apple silicon Macs.
+
+## Command bar and offline web forms
+
+Run `BELLYFLOP_WEB_TEST=1 WEB_CASE=all Scripts/Web/run.sh` in an isolated Mac desktop session with existing Accessibility and event permissions. This opt-in test activates two temporary applications and posts real text to a local WebKit page. Leave the keyboard and pointer idle during each case. The page has no network resources or submission endpoint. The command bar runs in preview mode with its own preferences. The host checks the pad identity before submitting.
+
+The eight cases cover ordinary focus, reactivation, a four-step form, duplicate labels, occupied fields, review cards, replacement during approval and the final speech callback. The pad verifies the two field values, unchanged optional field, checkbox and button. Set `WEB_CASE=voice WEB_CLASSIFIER=1` instead to include the installed managed classifier. Quit other instances using its port first. This checks the speech callback with a transcript and does not record the microphone. A WebKit pass does not establish compatibility with Safari or Chromium browser chrome, sandboxed frames or custom controls.
