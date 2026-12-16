@@ -63,10 +63,24 @@ enum Page: String, CaseIterable, Identifiable {
     var page = Page.start
     var showActionChecks = false
     var preparingLaunch = false
-    var draft = "" {
-        didSet {
-            // A prefix may disappear temporarily during editing or composition.
-            if draft.isEmpty { preparingLaunch = false }
+    // Live and ordinary commands share a field but send to different places.
+    // Keep unsent text in memory with the destination that owned the edit.
+    private var commandDraft = ""
+    private var liveDrafts: [LiveEngine: String] = [:]
+    private(set) var draftID = UUID()
+    var draft: String {
+        get {
+            guard let live else { return commandDraft }
+            return liveDrafts[live.engine] ?? ""
+        }
+        set {
+            if let live {
+                liveDrafts[live.engine] = newValue
+            } else {
+                commandDraft = newValue
+                // A prefix may disappear temporarily during editing or composition.
+                if newValue.isEmpty { preparingLaunch = false }
+            }
             previewTask?.cancel()
             previewTask = nil
             preview = nil
@@ -81,7 +95,13 @@ enum Page: String, CaseIterable, Identifiable {
     }
     var transcript = ""
     var live: LiveSession? {
-        didSet { if live != nil { withdrawEdit() } }
+        didSet {
+            guard oldValue !== live else { return }
+            withdrawEdit()
+            preview = nil
+            composing = false
+            draftID = UUID()
+        }
     }
     var confirmingLive = false {
         didSet { if confirmingLive { withdrawEdit() } }
@@ -417,7 +437,10 @@ enum Page: String, CaseIterable, Identifiable {
         runner.stop()
     }
     func reset() {
-        draft = ""
+        commandDraft = ""
+        liveDrafts.removeAll()
+        preparingLaunch = false
+        draftID = UUID()
         resetSession()
     }
     /// Changes to routing or accounts clear session grants but keep the draft

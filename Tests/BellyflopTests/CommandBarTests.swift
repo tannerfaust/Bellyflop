@@ -257,9 +257,15 @@ import Testing
         #expect(app.offeredEdit == nil && app.previewTask == nil)
         app.confirmingLive = false
         app.live = LiveSession.sample()
+        #expect(app.draft.isEmpty)
         app.editDraft("Bring up Safari")
         #expect(app.offeredEdit == nil && app.previewTask == nil)
         app.live = nil
+        #expect(app.draft == "Move down a bit" && app.offeredEdit == nil)
+        app.applyEdit(edit)
+        #expect(app.draft == "Move down a bit")
+        // Re-enter the restored request to create a fresh suggestion.
+        app.editDraft("")
         let prior = try await offer()
         app.onVoice(.partial("Move down a bit"))
         app.applyEdit(prior)
@@ -1257,6 +1263,45 @@ import Testing
         #expect(app.barModelLabel(app.preferences.destinations) == "Checks · api.openai.com")
         #expect(app.draftHint?.text == "Return asks Qwen 3.5 2B")
         #expect(pad.observations == 0 && pad.requests.isEmpty)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"))
+    func offscreenEditorTracksTheDestinationAcrossLiveDisconnects() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 508, height: 280),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = NSHostingView(rootView: PanelView(app: app))
+        view.sizingOptions = []
+        window.contentView = view
+        func field(showing expected: String) async throws -> NSTextView {
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            view.layoutSubtreeIfNeeded()
+            try #require(!window.isVisible && !window.isKeyWindow)
+            let editor = try #require(window.firstResponder as? NSTextView)
+            try #require(editor.string.utf8.elementsEqual(expected.utf8))
+            try #require(app.draft.utf8.elementsEqual(expected.utf8))
+            return editor
+        }
+        let local = try await field(showing: "")
+        let command = "Find: Blue  sky"
+        local.insertText(command, replacementRange: local.selectedRange())
+        _ = try await field(showing: command)
+        app.live = LiveSession.sample(muted: true)
+        let live = try await field(showing: "")
+        let question = "What changed?"
+        live.insertText(question, replacementRange: live.selectedRange())
+        _ = try await field(showing: question)
+        app.live = nil
+        _ = try await field(showing: command)
+        app.live = LiveSession.sample(muted: true)
+        _ = try await field(showing: question)
+        app.live = nil
+        _ = try await field(showing: command)
+        #expect(pad.steps.isEmpty && pad.requests.isEmpty && pad.observations == 0)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"))

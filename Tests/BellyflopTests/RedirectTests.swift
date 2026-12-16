@@ -71,6 +71,59 @@ struct RedirectTests {
             ])
     }
 
+    /// Construct a session without starting capture, microphone or providers.
+    private func attach(_ engine: LiveEngine, to app: AppModel) -> LiveSession {
+        var prefs = Preferences()
+        prefs.liveEngine = engine
+        let session = LiveSession(target: .init(pid: 7, displayID: 9), prefs: prefs, startMuted: true)
+        session.onEnd = { [weak app] _ in app?.live = nil }
+        app.live = session
+        return session
+    }
+
+    @Test(arguments: LiveEngine.allCases)
+    func liveAndOrdinaryCommandsKeepSeparateDrafts(_ engine: LiveEngine) {
+        let app = makeApp()
+        defer { app.stop() }
+        app.installed = false
+        app.editDraft("I need that other application")
+        app.submitDraft()
+        guard let open = app.builtIns.first(where: { $0.starter == .open }) else {
+            Issue.record("No Open choice")
+            return
+        }
+        app.applyEdit(open)
+        app.editDraft("Launch Calendar!")
+        let first = attach(engine, to: app)
+        #expect(app.draft.isEmpty && !app.canSubmitDraft)
+        app.editDraft("Check café  17")
+        first.end("Target changed")
+        #expect(app.draft == "Launch Calendar!" && !app.canSubmitDraft)
+        _ = attach(engine == .local ? .google : .local, to: app)
+        #expect(app.draft.isEmpty)
+        app.editDraft("A different question")
+        app.stop()
+        #expect(app.draft == "Launch Calendar!" && !app.canSubmitDraft)
+        _ = attach(engine, to: app)
+        #expect(app.draft == "Check café  17")
+        app.reset()
+        #expect(app.draft.isEmpty && !app.preparingLaunch)
+        for next in LiveEngine.allCases {
+            _ = attach(next, to: app)
+            #expect(app.draft.isEmpty)
+            app.stop()
+        }
+        #expect(app.runner.calls == 0 && app.runner.lastGoal.isEmpty)
+    }
+
+    @Test func unfinishedLiveTextCannotBecomeAnOrdinaryActionOnDisconnect() {
+        let app = makeApp()
+        let live = attach(.local, to: app)
+        app.editDraft("Launch Calendar!")
+        live.end("Target changed")
+        #expect(app.draft.isEmpty && !app.canSubmitDraft && app.runner.lastGoal.isEmpty)
+    }
+
     @Test(arguments: ["Stop Live", "Stop listening!", "Please stop!", "Стоп"])
     func liveStopAtBudgetReviewEndsSharing(_ draft: String) {
         let app = makeApp()

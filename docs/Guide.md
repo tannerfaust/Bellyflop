@@ -84,6 +84,8 @@ For screen commands, grant Screen Recording and separately choose **Text** or **
 
 ## Live
 
+The ordinary command bar, **On this Mac** Live and **Gemini Live** each keep their own unsent text. Leaving Live restores the command you were editing. Return to the same Live engine to finish a question. **New session** clears all three drafts.
+
 <p><img src="images/Live.png" width="680" alt="Local Live settings, model verification and a microphone check"></p>
 
 1. Open **Settings → Live**. On Apple silicon, choose **On this Mac → Install**. With speakers and microphone access, **Test microphone and model** plays a short question and uses a generated sample picture. For a hosted session, see [Gemini Live setup](Providers.md#gemini-live).

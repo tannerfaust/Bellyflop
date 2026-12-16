@@ -4,7 +4,7 @@ import SwiftUI
 
 struct PanelView: View {
     @Bindable var app: AppModel
-    @FocusState private var editing: Bool
+    @FocusState private var editing: UUID?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var scale
     @Environment(\.colorSchemeContrast) private var contrast
@@ -13,24 +13,32 @@ struct PanelView: View {
     private var canSubmit: Bool { app.canSubmitDraft }
     private var busy: Bool { app.phase.active || app.phase == .paused || app.live != nil }
     var body: some View {
+        let editor = app.draftID
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 Dive().frame(width: 28, height: 28).overlay(Grip().frame(width: 32, height: 32)).help(
                     "Drag to a top corner or the center")
-                TextField("", text: Binding(get: { app.draft }, set: app.editDraft))
-                    .font(.system(size: 16, weight: .regular)).textFieldStyle(.plain)
-                    .background(alignment: .leading) {
-                        if app.draft.isEmpty {
-                            Text(
-                                app.live.map { $0.acceptsVoice ? "Speak or type…" : "Type a request…" }
-                                    ?? (busy ? "Change direction…" : "Ask Bellyflop…")
-                            )
-                            .font(.system(size: 16)).foregroundStyle(scheme.detail)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                        }
+                TextField(
+                    "",
+                    text: Binding(
+                        get: { editor == app.draftID ? app.draft : "" },
+                        set: { if editor == app.draftID { app.editDraft($0) } }
+                    )
+                )
+                .font(.system(size: 16, weight: .regular)).textFieldStyle(.plain)
+                .background(alignment: .leading) {
+                    if app.draft.isEmpty {
+                        Text(
+                            app.live.map { $0.acceptsVoice ? "Speak or type…" : "Type a request…" }
+                                ?? (busy ? "Change direction…" : "Ask Bellyflop…")
+                        )
+                        .font(.system(size: 16)).foregroundStyle(scheme.detail)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                     }
-                    .focused($editing).onSubmit { app.submitDraft() }
-                    .accessibilityLabel("Command")
+                }
+                .focused($editing, equals: editor).onSubmit { if editor == app.draftID { app.submitDraft() } }
+                .accessibilityLabel("Command")
+                .id(editor)
                 if app.live == nil && !app.confirmingLive {
                     if !app.listening && !app.starting && !busy {
                         Button {
@@ -63,7 +71,7 @@ struct PanelView: View {
                 }
                 if !busy || (canSubmit && app.pendingBudget == nil) {
                     Button {
-                        app.submit()
+                        if editor == app.draftID { app.submit() }
                     } label: {
                         Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(
                             canSubmit ? scheme.reversed : scheme.detail.opacity(0.64)
@@ -180,9 +188,10 @@ struct PanelView: View {
             app.resize(height)
         }
         .onChange(of: app.focusID, initial: true) { _, _ in
-            editing = true
+            editing = editor
             app.refreshBarHint()
         }
+        .onChange(of: editor) { _, current in editing = current }
         .onChange(of: app.ordinaryBar) { _, ready in
             if ready { app.refreshBarHint() }
         }
