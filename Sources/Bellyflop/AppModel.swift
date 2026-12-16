@@ -334,6 +334,7 @@ enum Page: String, CaseIterable, Identifiable {
     var canSubmitDraft: Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
+        if composing || hasMarkedText() { return isStop(text) }
         if live == nil && (Starter.incomplete(text) != nil || needsExactTitle) { return false }
         return (!confirmingLive && live?.listening != false) || isStop(draft)
     }
@@ -348,6 +349,7 @@ enum Page: String, CaseIterable, Identifiable {
             stop()
             return
         }
+        guard !composing && !hasMarkedText() else { return }
         runner.approve(pendingBudget)
     }
 
@@ -375,7 +377,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
         guard !confirmingLive else { return }
         if let live {
-            guard live.listening else { return }
+            guard live.listening, input != nil || canSubmitDraft else { return }
             guard goal.utf8.count <= 8000 else {
                 voiceIssue = "Shorten your request to 8,000 bytes."
                 return
@@ -384,7 +386,7 @@ enum Page: String, CaseIterable, Identifiable {
             live.submit(goal)
             return
         }
-        guard input != nil || (!composing && !hasMarkedText() && canSubmitDraft) else { return }
+        guard input != nil || canSubmitDraft else { return }
         let command = Command.parse(goal)
         if input == nil, speechTurn != .active, offerLocalEdit(for: command) { return }
         guide.finish()

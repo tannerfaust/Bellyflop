@@ -116,6 +116,28 @@ struct RedirectTests {
         #expect(app.runner.calls == 0 && app.runner.lastGoal.isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func liveWaitsForCompositionToFinishBeforeUsingTypedText(_ composing: Bool) {
+        let app = makeApp()
+        let live = LiveSession.sample(muted: true)
+        app.live = live
+        defer { live.end() }
+        let heard = live.heard
+        let text = "青い空"
+        app.editDraft(text)
+        app.composing = composing
+        app.hasMarkedText = { !composing }
+        #expect(!app.canSubmitDraft)
+        app.submitDraft()
+        app.submit()
+        #expect(live.heard == heard && app.draft == text && !live.working)
+        app.composing = false
+        app.hasMarkedText = { false }
+        #expect(app.canSubmitDraft)
+        app.submitDraft()
+        #expect(app.draft.isEmpty && live.heard == text)
+    }
+
     @Test func unfinishedLiveTextCannotBecomeAnOrdinaryActionOnDisconnect() {
         let app = makeApp()
         let live = attach(.local, to: app)
@@ -179,6 +201,10 @@ struct RedirectTests {
         app.submit("Second question")
         let pause = await results.next()
         try #require(app.pendingBudget != nil && pause == app.phase)
+        app.composing = true
+        app.draft = "空"
+        app.submitDraft()
+        #expect(app.phase == pause && app.runner.calls == 1 && app.draft == "空")
         app.draft = "Please stop!"
         app.submitDraft()
         #expect(await results.next() == .idle)
