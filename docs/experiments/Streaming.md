@@ -32,6 +32,17 @@ The [online video evaluation paper](https://arxiv.org/abs/2501.05510) separates 
 
 Guide now keeps the starting view, one intervening change and the current view for the duration of a spoken question. It can remember B in A → B → A even if the first preview arrives after the return to A. The final request orders images, a short description of their sequence and original speech following the [Gemma input guidance](https://huggingface.co/google/gemma-4-E2B-it#4-modality-order). The model chooses a moment or a comparison. A detail read gets the chosen image and question only, with no authority to control the Mac. It adds latency. The selected moment itself can still be wrong.
 
+## Changing-screen timing, 16 December 2026
+
+The local Gemma replay in `LiveProofTests.updatesDuringOngoingSpeech` feeds generated audio and two synthetic screens through the stream and the panel. Times start at the first audio packet. The screen changes at 1.98 s and speech ends at 7.32 s. The first unambiguous answer must arrive during speech and stay correct.
+
+| Same question | First text | First correct | Final answer | Wait after speech |
+| --- | ---: | ---: | ---: | ---: |
+| Previous prompt, one run | 6.74 s | 10.08 s | 10.08 s | 2.76 s |
+| Labeled frames and answer-only previews, three runs | 4.47–4.50 s | 5.30–5.32 s | 10.28–10.36 s | 2.95–3.04 s |
+
+The initial preview still mentioned both values. All three improved runs later identified the current value without reverting. The final response took slightly longer. These repeats measure one fixture on one Mac. They do not establish microphone latency, general accuracy or a typical response time.
+
 ## Proposed experiment
 
 1. **Interrupt locally.** Enable [AVAudioEngine voice processing](https://developer.apple.com/videos/play/wwdc2019/510/) before starting shared input and playback, including [synthesized buffers](https://developer.apple.com/documentation/avfaudio/avspeechsynthesizer/write%28_%3Atobuffercallback%3A%29). Compare [WebRTC APM](https://webrtc.googlesource.com/src/+/refs/heads/main/api/audio/audio_processing.h) ([BSD](https://webrtc.googlesource.com/src/+/refs/heads/main/LICENSE)) with paired 10 ms render and capture blocks. Before packetization, feed echo-cancelled audio to [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) in [512 samples at 16 kHz](https://github.com/snakers4/silero-vad/blob/v6.2/src/silero_vad/utils_vad.py#L55). Test cancelling playback after three consecutive positives (96 ms). Keep pre-roll. At silence run [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn) (BSD-2-Clause) on the last eight seconds, left-padded. Discard the verdict if speech resumes.
