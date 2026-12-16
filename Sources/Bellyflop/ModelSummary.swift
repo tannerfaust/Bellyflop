@@ -12,8 +12,9 @@ struct ModelSummary: Equatable {
             guard route.url == Runtime.base else {
                 return Self(name: "Local model", detail: "Check the address in Models")
             }
-            let name = route.model.isEmpty ? "Choose a model" : route.model
-            if route.model.isEmpty || !installed || models?.contains(route.model) == false {
+            let id = try? route.validatedModelID()
+            let name = id ?? "Choose a model"
+            guard let id, installed, models?.contains(id) != false else {
                 return Self(name: name, detail: "Set up on this Mac · No API key")
             }
             let state = models == nil ? "Selected" : "Installed"

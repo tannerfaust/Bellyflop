@@ -41,6 +41,7 @@ private struct RouteForm: View {
     @State private var secret = ""
     @State private var message = ""
     @State private var removal: Route?
+    @State private var completedRemoval: String?
     @State private var test: Task<Void, Never>?
     private var testing: Bool { test != nil }
     private var checks: ModelChecks { app.inference.modelChecks }
@@ -50,6 +51,10 @@ private struct RouteForm: View {
             return []
         }
         return app.modelList
+    }
+    private var available: Bool {
+        guard let id = try? route.validatedModelID() else { return false }
+        return app.listedModels(for: route)?.contains(id) == true
     }
 
     var body: some View {
@@ -119,7 +124,7 @@ private struct RouteForm: View {
                     Link("Model library ↗", destination: URL(string: "https://ollama.com/library")!)
                         .buttonStyle(.link)
                 }.font(.callout)
-                if names.contains(route.model) {
+                if available {
                     HStack {
                         Label(
                             managed ? "Installed on this Mac" : "Available on this server",
@@ -127,7 +132,7 @@ private struct RouteForm: View {
                         )
                         .font(.callout).foregroundStyle(.secondary)
                         Spacer()
-                        if managed {
+                        if managed && names.contains(route.model) {
                             Button("Remove model…") { removal = route }.buttonStyle(InlineAction()).font(
                                 .callout)
                         }
@@ -163,8 +168,7 @@ private struct RouteForm: View {
                 Button("Cancel") { cancelTest() }
             } else {
                 if route.connection.kind == .ollama {
-                    Button(names.contains(route.model) ? "Check for updates" : "Install model") {
-                        checks.invalidate()
+                    Button(available ? "Check for updates" : "Install model") {
                         app.install(route)
                     }
                     .buttonStyle(Primary(compact: true)).disabled(route.model.isEmpty)
@@ -197,8 +201,7 @@ private struct RouteForm: View {
                 guard let client = try? await check.route.client(app.inference.runtime),
                     let models = try? await client.models(), checks.accepts(check, for: route)
                 else { return }
-                app.modelsRoute = check.route
-                app.modelList = models
+                app.updateModels(models, for: check.route)
             }
             .onChange(of: route) { old, new in
                 cancelTest()
@@ -217,34 +220,41 @@ private struct RouteForm: View {
         guard let test else { return }
         test.cancel()
         self.test = nil
-        message = "Cancelled."
+        message = completedRemoval ?? "Cancelled."
+        completedRemoval = nil
     }
 
     private func run(
         _ routeSnapshot: Route, refreshing: Bool = true,
-        operation: @escaping @MainActor () async throws -> (message: String, models: [String]?)
+        operation: @escaping @MainActor (ModelChecks.Check) async throws -> (message: String, models: [String]?)
     ) {
         test?.cancel()
-        let check = checks.begin(routeSnapshot, refreshing: refreshing)
+        completedRemoval = nil
+        var check = checks.begin(routeSnapshot, refreshing: refreshing)
         test = Task {
             defer {
                 // A cancelled task may finish after the user starts a new check.
                 if !Task.isCancelled {
                     test = nil
+                    completedRemoval = nil
                     if !checks.accepts(check, for: route) { message = "" }
                 }
             }
             guard checks.accepts(check, for: route) else { return }
             let result: (message: String, models: [String]?)
             do {
-                result = try await operation()
+                result = try await operation(check)
+                // A successful managed Test is newer than any pending discovery.
+                if !refreshing, managed, checks.accepts(check, for: route) {
+                    check = checks.begin(route)
+                    app.recordManagedModel(check, present: true)
+                }
             } catch {
                 result = (error.localizedDescription, nil)
             }
             guard checks.accepts(check, for: route) else { return }
             if let models = result.models {
-                app.modelList = models
-                app.modelsRoute = routeSnapshot
+                app.updateModels(models, for: routeSnapshot)
             }
             message = result.message
         }
@@ -254,10 +264,19 @@ private struct RouteForm: View {
         guard managed, value == route, names.contains(value.model), !app.pulling else { return }
         message = "Removing \(value.model)…"
         app.modelStatus = ""
-        run(value) { [app] in
+        run(value) { [self] check in
             let client = try await value.client(app.inference.runtime)
+            guard checks.accepts(check, for: route) else { throw CancellationError() }
             try await client.remove(model: value.model)
-            return ("Removed \(value.model).", try await client.models())
+            guard checks.accepts(check, for: route) else { throw CancellationError() }
+            app.recordManagedModel(check, present: false)
+            let removed = "Model removed. Use Refresh to update the list."
+            completedRemoval = removed
+            guard let models = try? await client.models() else { return (removed, nil) }
+            if models.contains(value.model) {
+                return ("This model is still listed. Use Refresh to check again.", models)
+            }
+            return ("Removed \(value.model).", models)
         }
     }
 
@@ -282,7 +301,7 @@ private struct RouteForm: View {
     private func connect(infer: Bool) {
         let value = route
         message = infer ? "Checking JSON output…" : "Looking for models…"
-        run(value, refreshing: !infer) { [app, classifier] in
+        run(value, refreshing: !infer) { [app, classifier] _ in
             if infer {
                 let request =
                     classifier

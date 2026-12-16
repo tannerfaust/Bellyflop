@@ -256,8 +256,7 @@ struct Preferences: Codable, Equatable {
     func changeModelKey(_ write: () throws -> Void) rethrows {
         try write()
         inference.modelChecks.invalidate()
-        modelsRoute = nil
-        modelList.removeAll()
+        updateModels([], for: nil)
         keepDraftForSettings()
         resetSession()
     }

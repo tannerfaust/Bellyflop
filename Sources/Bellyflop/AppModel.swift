@@ -184,6 +184,40 @@ enum Page: String, CaseIterable, Identifiable {
     var speechInstallIssue = ""
     var modelList: [String] = []
     var modelsRoute: Route?
+    private var managedModels: [String]?
+
+    // A different account can replace the displayed list without changing local installations.
+    func updateModels(_ names: [String], for route: Route?) {
+        if route?.connection == .managed {
+            managedModels = nil
+        } else if modelsRoute?.connection == .managed, modelsRoute?.url == Runtime.base {
+            managedModels = modelList
+        }
+        modelsRoute = route
+        modelList = names
+    }
+
+    func listedModels(for route: Route) -> [String]? {
+        if modelsRoute?.connection == route.connection, modelsRoute?.url == route.url { return modelList }
+        return route.connection == .managed && route.url == Runtime.base ? managedModels : nil
+    }
+
+    // A completed operation is evidence about one ID, even if the next listing fails.
+    // Only a full listing can populate the picker and enable removal.
+    func recordManagedModel(_ check: ModelChecks.Check, present: Bool) {
+        let route = check.route
+        guard route.connection == .managed, inference.modelChecks.accepts(check, for: route),
+            let id = try? route.validatedModelID(), var names = listedModels(for: route),
+            names.contains(id) != present
+        else { return }
+        if present { names.append(id) } else { names.removeAll { $0 == id } }
+        if modelsRoute?.connection == .managed {
+            modelsRoute = nil
+            modelList.removeAll()
+        }
+        managedModels = names
+    }
+
     @ObservationIgnored var openSettings: (Page) -> Void = { _ in }
     @ObservationIgnored var openPanel: () -> Void = {}
     @ObservationIgnored var hidePanel: () -> Void = {}
@@ -770,6 +804,8 @@ enum Page: String, CaseIterable, Identifiable {
     }
     func install(_ route: Route) {
         guard !pulling else { return }
+        let checks = inference.modelChecks
+        let check = checks.begin(route)
         pulling = true
         pullFraction = nil
         modelStatus = "Preparing \(route.title)…"
@@ -796,9 +832,17 @@ enum Page: String, CaseIterable, Identifiable {
                         self.modelStatus = "Installing \(route.model)  ·  \(update.status)"
                     }
                 }
-                modelList = try await client.models()
-                modelsRoute = route
-                modelStatus = "\(route.model) is ready on this Mac."
+                recordManagedModel(check, present: true)
+                guard let models = try? await client.models(), checks.accepts(check, for: route) else {
+                    modelStatus = "Download finished. Use Refresh to check the model list."
+                    return
+                }
+                updateModels(models, for: route)
+                if route.connection != .managed || models.contains(model) {
+                    modelStatus = "\(route.model) is ready on this Mac."
+                } else {
+                    modelStatus = "Download finished. Select a listed model ID or use Refresh."
+                }
             } catch { modelStatus = Task.isCancelled ? "Download cancelled." : error.localizedDescription }
         }
     }

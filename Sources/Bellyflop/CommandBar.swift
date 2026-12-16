@@ -403,8 +403,7 @@ extension AppModel {
         guard let id = try? route.validatedModelID() else { return true }
         guard route.connection == .managed else { return false }
         guard installed else { return true }
-        return modelsRoute?.url == route.url && modelsRoute?.connection == route.connection
-            && !modelList.contains(id)
+        return listedModels(for: route)?.contains(id) == false
     }
 
     func barModelLabel(_ destinations: [String]) -> String {

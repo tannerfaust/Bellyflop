@@ -191,8 +191,7 @@ struct PreferencesView: View {
     }
 
     private func summary(_ route: Route) -> ModelSummary {
-        let current = app.modelsRoute?.connection == route.connection && app.modelsRoute?.url == route.url
-        return .route(route, installed: app.installed, models: current ? app.modelList : nil)
+        .route(route, installed: app.installed, models: app.listedModels(for: route))
     }
 
     private func modelRow(
