@@ -537,34 +537,92 @@ private enum Intent: Sendable {
     private static let fields = Set(
         ["in", "into"].flatMap { preposition in
             ["this", "the current", "the active", "the focused"].flatMap { location in
-                ["field", "text field", "text box"].map { [preposition, location, $0].joined(separator: " ") }
+                ["field", "text field", "text box", "input field", "input"].map {
+                    [preposition, location, $0].joined(separator: " ")
+                }
             }
         })
 
+    // A first-pass refusal for credential labels, code-like values and
+    // spreadsheet formulas. Compare a normalized copy, never rewrite the slot.
+    private static let sensitive: Set<Substring> = [
+        "password", "passcode", "passphrase", "pwd", "pin", "token", "otp", "secret", "key", "apikey",
+        "bearer", "authorization", "cvv", "code", "seed", "credential", "credentials",
+    ]
+
+    private static func eligibleEntry(_ value: String) -> Bool {
+        guard !value.isEmpty, value == value.trimmed, singleLiteral(value) else { return false }
+        let check = value.precomposedStringWithCompatibilityMapping.lowercased()
+        guard let first = check.unicodeScalars.first, !"=+-@−".unicodeScalars.contains(first) else {
+            return false
+        }
+        let words = check.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        guard sensitive.isDisjoint(with: words), !words.joined(separator: " ").contains("pass phrase")
+        else { return false }
+        let digits = check.filter(\.isNumber).count
+        if digits >= 4 && !check.contains(where: \.isLetter) { return false }
+        if digits > 0 && check.count >= 16 && !check.contains(where: \.isWhitespace) { return false }
+        return true
+    }
+
     static func insertion(_ request: String) -> String? {
-        let verb = request.prefix { $0 != " " }.lowercased()
-        guard ["enter", "insert", "put", "place"].contains(verb),
-            let start = request.firstIndex(where: { Command.titleQuotes[$0] != nil || $0 == "'" }),
-            let close = Command.titleQuotes[request[start]] ?? (request[start] == "'" ? "'" : nil),
-            let end = request.lastIndex(of: close), start < end,
-            request[request.index(after: end)...].first == " "
+        guard
+            let start = request.indices.first(where: {
+                Command.titleQuotes[request[$0]] != nil || (request[$0] == "'" && request[..<$0].last == " ")
+            }), request[..<start].last == " "
         else { return nil }
-        let head = request[..<start].lowercased()
-        guard head == verb + " " || head == verb + " the text " else { return nil }
+        // A contraction in “where I'm typing” is outside the literal.
+        let close = Command.titleQuotes[request[start]] ?? "'"
+        guard
+            let end = request.indices.last(where: { index in
+                request[index] == close
+                    && (request[request.index(after: index)...].first.map { " ,.?!".contains($0) } ?? true)
+            }), start < end
+        else { return nil }
         let value = String(request[request.index(after: start)..<end])
-        guard !value.isEmpty, value == value.trimmed, singleLiteral(value) else { return nil }
-        var tail = String(request[request.index(after: end)...]).trimmed.lowercased()
+        guard eligibleEntry(value) else { return nil }
+        let head = String(request[..<start]).trimmed.lowercased()
+        var tail = request[request.index(after: end)...].lowercased()
         if let last = tail.last, ".?!".contains(last) { tail.removeLast() }
         if tail.hasSuffix(", please") { tail.removeLast(", please".count) }
-        if tail == "here" || tail == "right here" {
-            return verb == "enter" || verb == "insert" ? value : nil
+        guard tail.isEmpty || tail.first == " " else { return nil }
+        let after = tail.trimmed
+        // The destination may precede the verb or follow the quoted text.
+        let parts = head.split(separator: " ")
+        guard
+            let verb = parts.firstIndex(where: {
+                ["enter", "insert", "put", "place", "write", "type", "key"].contains($0)
+            })
+        else { return nil }
+        var place = after
+        if verb > 0 {
+            guard after.isEmpty else { return nil }
+            var front = parts[..<verb]
+            if front.last == "please" { front = front.dropLast() }
+            place = front.joined(separator: " ")
+            if place.last == "," { place.removeLast() }
+        }
+        var qualifier = parts[(verb + 1)...]
+        if parts[verb] == "key" {
+            guard qualifier.first == "in" else { return nil }
+            qualifier = qualifier.dropFirst()
+        }
+        switch qualifier.joined(separator: " ") {
+        case "", "the text", "the words", "the phrase", "the literal", "exactly", "this exact text": break
+        case "the word": guard !value.contains(where: { $0.isWhitespace }) else { return nil }
+        case "the number": guard value.allSatisfy(\.isNumber) else { return nil }
+        default: return nil
+        }
+        if place == "here" || place == "right here" {
+            return ["enter", "insert", "type", "key"].contains(parts[verb]) ? value : nil
         }
         guard
-            fields.contains(tail)
+            fields.contains(place)
                 || [
                     "at the cursor", "at my cursor", "at the caret", "at the insertion point",
-                    "where my cursor is",
-                ].contains(tail)
+                    "at the current cursor position", "where my cursor is", "where i am typing",
+                    "where i'm typing", "where i’m typing",
+                ].contains(place)
         else { return nil }
         return value
     }
