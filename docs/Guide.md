@@ -81,6 +81,7 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 | `Scroll down` | Scroll at the pointer, or near the center if the pointer is over the bar. |
 | `Find: Terms and conditions` | Use the entire phrase as search text. Words such as “and” and “then” stay in the query. |
 | `Search for Coral` | Open Find in this app and propose typing `Coral` in the new search field. |
+| `Find on page` | Open Find in the current app without entering any words. For an app named Find Bar, use `Open “Find Bar”`. |
 | `Press ⌘F` or `Press cmd+f` | Propose a shortcut in the target app. Key names like `Page Down` and `Shift Tab` also work. Shortcuts use US physical keys. |
 | `Type Привет, мир!` | Propose typing the exact line without replacing the clipboard. |
 | `Clear drawings` | Dismiss all current annotations. |

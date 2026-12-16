@@ -2091,6 +2091,18 @@ import Testing
         #expect(pad.steps == [.type("Calendar")] && pad.requests.isEmpty)
     }
 
+    @Test func ambiguousFindControlExplainsBothChoicesWithoutReadingTheScreen() async throws {
+        app.installed = false
+        app.preferences.useClassifier = true
+        app.editDraft("Open the search bar")
+        await app.previewTask?.value
+        let hint = try #require(app.draftHint)
+        #expect(hint.text.contains("Find on page") && hint.text.contains("quotes"))
+        app.submitDraft()
+        #expect(try await next() == .done(hint.text))
+        #expect(pad.observations == 0 && pad.steps.isEmpty && pad.requests.isEmpty)
+    }
+
     @Test func selectedArgumentsRequireWholeCharactersAndPreserveBytes() {
         let word = "🍣e\u{301}"
         app.draft = "a \(word) b"

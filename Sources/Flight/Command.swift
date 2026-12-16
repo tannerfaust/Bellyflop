@@ -204,6 +204,23 @@ public enum Command: Equatable, Sendable {
         "firefox", "google chrome", "visual studio code", "system settings", "quicktime player",
     ]
 
+    public static let findControlHelp = "Use “Find on page” to search here. Put app names in quotes."
+
+    /// “Open Find Bar” can refer to a control or an app. Quoted titles
+    /// and explicit Launch commands keep their exact app meaning.
+    private static func describesFindControl(_ input: String) -> Bool {
+        guard input.utf8.prefix(97).count <= 96 else { return false }
+        var words = input.lowercased().split(whereSeparator: { $0.isWhitespace })[...]
+        if words.first == "up" { words = words.dropFirst() }
+        if words.first == "the" { words = words.dropFirst() }
+        let punctuation = CharacterSet(charactersIn: ".,?!")
+        if words.last?.trimmingCharacters(in: punctuation) == "please" { words = words.dropLast() }
+        guard words.count == 2, words.first == "find" || words.first == "search", let last = words.last
+        else { return false }
+        return ["bar", "box", "panel", "dialog", "field", "window"].contains(
+            last.trimmingCharacters(in: punctuation))
+    }
+
     /// Separate a named application from an object, condition or time.
     private static func launchName(_ input: String) -> String? {
         guard input.count <= 75, !input.contains(where: { $0.isNewline }) else { return nil }
@@ -340,7 +357,9 @@ public enum Command: Equatable, Sendable {
         }
         if ["open find", "find on page", "open search"].contains(s) { return .act(.key("cmd+f")) }
         // launchName rejects sequences but allows “then” inside a single quoted title.
-        if let t = tail("open ") ?? tail("launch "), let name = launchName(t) {
+        let opening = tail("open ")
+        if let opening, describesFindControl(opening) { return .act(.answer(findControlHelp)) }
+        if let t = opening ?? tail("launch "), let name = launchName(t) {
             return .act(.open(name))
         }
         if let location = quotedLocation(raw) { return location }

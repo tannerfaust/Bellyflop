@@ -2,6 +2,26 @@ import Flight
 import Testing
 
 struct ConversationalLaunchTests {
+    @Test func ambiguousFindControlsDoNotLaunchAppsOrPressKeys() {
+        for input in [
+            "Open Find Bar", "Open the Find Box", "Open Find Panel", "Open Find Dialog",
+            "Open search bar", "Open the search field.", "Could you open the Find bar?",
+            "Open the find window", "Open Search Bar, please", "Open up Find Bar",
+        ] {
+            guard case .act(.answer(let message)) = Command.parse(input) else {
+                Issue.record("Expected a local clarification for \(input)")
+                continue
+            }
+            #expect(message.contains("Find on page") && message.contains("quotes"))
+        }
+        #expect(Command.parse("Open “Find Bar”") == .act(.open("Find Bar")))
+        #expect(Command.parse("Open «Search Bar».") == .act(.open("Search Bar")))
+        #expect(Command.parse("Launch Find Panel") == .act(.open("Find Panel")))
+        #expect(Command.parse("Open Finder") == .act(.open("Finder")))
+        #expect(Command.parse("Find on page") == .act(.key("cmd+f")))
+        #expect(Command.parse("Type: Open Find Bar") == .act(.type("Open Find Bar")))
+    }
+
     @Test func launchEditsRetainOneExactNamedApp() throws {
         for (request, name) in [
             ("Bring up The  Notes", "The  Notes"),

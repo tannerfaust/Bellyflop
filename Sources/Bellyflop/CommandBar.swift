@@ -604,6 +604,7 @@ extension AppModel {
                 text: preferences.mode == .review
                     ? "No model. Review Find, then the search text."
                     : "No model. Opens Find, then asks before typing.")
+        case .act(.answer(Command.findControlHelp)): return BarHint(text: Command.findControlHelp)
         case .act(.open(let name)): return BarHint(text: "Return opens \(name).")
         case .act(.scroll(let delta, _)):
             let direction = delta < 0 ? "up" : "down"
