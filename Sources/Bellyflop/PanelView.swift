@@ -24,6 +24,7 @@ struct PanelView: View {
         else { return }
         // Let the field publish through its normal editing path. A direct
         // programmatic binding write here clears AppKit's Redo stack.
+        app.restoringField(editor.string)
         editor.didChangeText()
     }
 

@@ -1758,6 +1758,52 @@ import Testing
         #expect(pad.steps.isEmpty && pad.requests.isEmpty && pad.observations == 0)
     }
 
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"),
+        arguments: ["Open Winslet!", "Open Search"])
+    func nativeUndoKeepsTheLaunchTitleRequirementAfterClearing(_ blocked: String) async throws {
+        _ = NSApplication.shared
+        app.installed = false
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 508, height: 230),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = NSHostingView(
+            rootView: PanelView(app: app) { [weak window] in window?.firstResponder as? NSTextView })
+        view.sizingOptions = []
+        window.contentView = view
+        func settle() async throws {
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            view.layoutSubtreeIfNeeded()
+            try #require(!window.isVisible && !window.isKeyWindow)
+        }
+        try await settle()
+        let editor = try #require(window.firstResponder as? NSTextView)
+        editor.insertText("Sort these museum dates", replacementRange: editor.selectedRange())
+        try await settle()
+        app.submitDraft()
+        app.applyEdit(try #require(app.builtIns.first { $0.starter == .open }))
+        try await settle()
+        editor.insertText(blocked, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try await settle()
+        try #require(!app.canSubmitDraft && app.needsExactTitle)
+        editor.breakUndoCoalescing()
+        editor.insertText("", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try await settle()
+        try #require(app.draft.isEmpty)
+        let undo = NSSelectorFromString("undo:")
+        try #require(window.responds(to: undo) && editor.undoManager?.canUndo == true)
+        window.perform(undo, with: nil)
+        try await settle()
+        try #require(editor.string == blocked && app.draft == blocked)
+        #expect(!app.canSubmitDraft && app.needsExactTitle)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try await settle()
+        #expect(pad.steps.isEmpty && pad.observations == 0 && pad.requests.isEmpty)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"))
     func offscreenFieldAppendsToStarterAndAcceptedSuggestion() async throws {
         // A private window that is never ordered on screen. Edit the field

@@ -29,6 +29,8 @@ Type `Move down a bit` in Review. The bar shows which model Return would ask. If
 
 If your planner needs setup, press Return on an unfamiliar request to see commands you can prepare locally. Nothing runs when you pick one. For example, choose **Point**, enter the label and press Return. **Open** prepares an exact app launch. If prompted, put the whole name in quotes. **Find** keeps a phrase like `terms and conditions` together. Use **Undo** to restore what you wrote.
 
+When the bar offers to reuse words, select just the part of your request you want. **Type selection** and **Find selection** put those words into a new draft. Check the result before pressing Return. The regular Type and Find buttons still work with no selection.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/Choices.png">
   <img src="images/ChoicesLight.png" width="508" alt="A request kept in the command bar with seven editable choices and their keyboard shortcuts">
@@ -42,6 +44,7 @@ If your planner needs setup, press Return on an unfamiliar request to see comman
 | Return | Submit the draft. At a budget pause, continue the pending task and keep the draft. Check the pending text first. |
 | ⌘Return | Replace the draft with the visible suggestion for editing. |
 | ⌘1 through ⌘8 | Choose the command with that number when the choices are visible. |
+| ⌥⌘2 or ⌥⌘3 | Prepare Type or Find using the selected words when those options appear. |
 | ⌘0 | Restore your original request when the numbered Undo shortcut is visible. |
 | ⇧⌘D | Start or stop Live in the bar. Each new session asks before sharing. |
 | ⌘D | Toggle the microphone while the bar has focus. In Live, screen sharing continues. |
@@ -132,6 +135,7 @@ Choose Apple Speech or Whisper under **Controls**. Start with the microphone mut
 - Apple Speech requires installed on-device recognition for your language and two permissions, Speech Recognition and Microphone. A stable partial phrase can launch a small set of common apps or clear marks. Disable early steps in Controls to wait for a complete phrase.
 - Whisper needs only the microphone. Download multilingual Base in Controls or select a trusted whisper.cpp GGML model. Voice activity can pause a task before transcription. A turn ends after roughly 720 ms of quiet. Speak for less than 28 seconds at a time. Turn on **Show words as I speak** for interim transcripts. The full phrase determines the action. A recognized stop can interrupt immediately. The audio travels to the bundled helper through a pipe in memory.
 - A typed correction supersedes the current spoken phrase, even if its transcript arrives later. A spoken Stop still cancels. A cancelled action may already have changed something. Inspect the app before retrying. To approve an edit, use **Allow once**. Spoken instructions cannot approve a pending action.
+- In Review or Assist, interrupt a pending typing review with “Type” followed by the corrected words. Check the field before resubmitting. If a correction such as “Actually, Monday” is unclear, the bar asks you to repeat it and keeps it out of the planner. Stop still cancels.
 
 A completed ordinary voice request such as “Type the word hello” proposes `hello`. For a literal line, enter `Type the word hello.` in the bar to keep `the word hello.` unchanged. Review the exact spelling and punctuation before approving. Speech recognition can add punctuation or mishear a word.
 

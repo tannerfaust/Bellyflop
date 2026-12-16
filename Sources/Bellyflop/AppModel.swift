@@ -64,6 +64,13 @@ enum Page: String, CaseIterable, Identifiable {
     var page = Page.start
     var showActionChecks = false
     var preparingLaunch = false
+    // AppKit undoes the text, not the launch picker's exact-title requirement.
+    // Keep only the editor identity so a cleared title needn't be stored twice.
+    @ObservationIgnored private var clearedLaunchEditor: UUID?
+    func restoringField(_ text: String) {
+        guard live == nil, draft.isEmpty, !text.isEmpty, clearedLaunchEditor == draftID else { return }
+        preparingLaunch = true
+    }
     // Live and ordinary commands share a field but send to different places.
     // Keep unsent text in memory with the destination that owned the edit.
     private var commandDraft = ""
@@ -84,6 +91,7 @@ enum Page: String, CaseIterable, Identifiable {
                 commandDraft = newValue
                 // A prefix may disappear temporarily during editing or composition.
                 if newValue.isEmpty {
+                    if preparingLaunch { clearedLaunchEditor = draftID }
                     preparingLaunch = false
                     editingTypedText = false
                 }
@@ -124,6 +132,9 @@ enum Page: String, CaseIterable, Identifiable {
     }
     var sampling = false
     @ObservationIgnored private lazy var guide = VoiceGuide(computer: desktop)
+    @ObservationIgnored private var interruptedType = false
+    @ObservationIgnored private var heardCorrection = false
+    @ObservationIgnored private var typingTarget: VoiceTarget?
     @ObservationIgnored private var speechTarget: VoiceTarget?
     @ObservationIgnored var currentTarget: () -> VoiceTarget? = { MacDesktop.voiceTarget() }
     var starting = false {
@@ -369,13 +380,21 @@ enum Page: String, CaseIterable, Identifiable {
         return settings
     }
 
+    // Queued callbacks cannot replace typed input or an explicit Resume. Stop still wins.
+    private func supersedeSpeech() {
+        discardSpeech()
+        speechTurn = .superseded
+        pendingSpeechReset = voice.resetTurn()
+    }
+
     func resume() {
+        if interruptedType && runner.canResume { supersedeSpeech() }
         guide.finish()
         inference.config = preferences
         runner.resume(settings: commandSettings)
     }
 
-    func submit(_ input: String? = nil, earlier: EarlierLabels? = nil) {
+    func submit(_ input: String? = nil, earlier: EarlierLabels? = nil, correctingType: Bool = false) {
         let original = input ?? draft
         let goal = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty else { return }
@@ -407,13 +426,7 @@ enum Page: String, CaseIterable, Identifiable {
         let correcting = input == nil && textOnlyEditor
         if input == nil {
             draft = ""
-            // Keep listening, but callbacks for this phrase can no longer
-            // replace the typed request. Stop is always honored.
-            if listening || speechTurn == .active {
-                discardSpeech()
-                speechTurn = .superseded
-                pendingSpeechReset = voice.resetTurn()
-            }
+            if listening || speechTurn == .active { supersedeSpeech() }
         }
         // The runner gets the normalized command. Editing restores what was typed.
         lastRequest = lastOrigin == .spoken ? goal : original
@@ -421,6 +434,14 @@ enum Page: String, CaseIterable, Identifiable {
         var target: VoiceTarget?
         if command.needsKeyboardTarget && preferences.mode != .guide {
             target = currentTarget()
+            // A final transcript can arrive without an onset. Preserve the app
+            // and display of the interrupted Type even when speechTarget is nil.
+            if correctingType, case .act(.type) = command, typingTarget != target {
+                runner.stop()
+                if draft.isEmpty { draft = lastRequest }
+                voiceIssue = "The app or display changed. Select the field and check the text again."
+                return
+            }
             guard target != nil else {
                 runner.stop()
                 if draft.isEmpty {
@@ -432,6 +453,7 @@ enum Page: String, CaseIterable, Identifiable {
             }
             if voiceIssue == Self.missingTarget { voiceIssue = "" }
         }
+        typingTarget = target
         runner.submit(
             goal, settings: commandSettings, earlier: preferences.canSampleSpeech ? earlier : nil,
             expectedTarget: target)
@@ -472,6 +494,7 @@ enum Page: String, CaseIterable, Identifiable {
         draftID = UUID()
         stop()
         runner.reset()
+        typingTarget = nil
         lastRequest = ""
         lastOrigin = .typed
         changed(.idle)
@@ -518,11 +541,69 @@ enum Page: String, CaseIterable, Identifiable {
                 isStopPhrase: Command.isStopPhrase)
         }
     }
+
+    private static let repeatType =
+        "Nothing sent. Say Type with the new text, enter Type: in the bar, or repeat your new request."
+
+    // Classifier, consent and review can all be interrupted before a direct Type starts.
+    // A planner-proposed typing step or a completed edit has no such context.
+    private var pendingDirectType: Bool {
+        guard live == nil, !confirmingLive, preferences.mode != .guide, !runner.inputStarted else {
+            return false
+        }
+        switch runner.phase {
+        case .running, .paused: break
+        case .approval(let request) where request.kind != .budget: break
+        default: return false
+        }
+        guard case .act(.type) = Command.parse(runner.lastGoal) else { return false }
+        return true
+    }
+
+    // A retracted prefix can veto an effect. It never supplies text or permission.
+    private func lostTypeContext(_ value: String) -> Bool {
+        guard interruptedType else { return false }
+        if heardCorrection { return true }
+        guard !transcript.isEmpty else { return false }
+        switch Command.parse(transcript) {
+        case .act(.type): return true
+        case .model:
+            if Command.literalLaunchTitle(in: transcript) == "" { return false }
+            return !value.lowercased().hasPrefix(transcript.lowercased())
+        default: return false
+        }
+    }
+
+    private static func needsRepeat(_ command: Command, heardCorrection: Bool) -> Bool {
+        switch command {
+        case .act(.type): false
+        case .model: true
+        default: heardCorrection
+        }
+    }
+
+    private func beginSpeech() {
+        let correcting = interruptedType || pendingDirectType
+        let conflict = heardCorrection
+        discardSpeech()
+        interruptedType = correcting
+        heardCorrection = conflict
+        speechTurn = .active
+        runner.pause(forSpeech: true)
+        speechTarget = currentTarget()
+        if let speechTarget, listening, preferences.canSampleSpeech, !phase.active {
+            guide.start(at: speechTarget)
+        }
+    }
+
     private func discardSpeech() {
+        if voiceIssue == Self.repeatType { voiceIssue = "" }
         pendingSpeechReset = nil
         speechTurn = .idle
         guide.finish()
         speechTarget = nil
+        interruptedType = false
+        heardCorrection = false
         earlyTask?.cancel()
         earlyPhrase = ""
         transcript = ""
@@ -551,13 +632,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .speechBegan:
             withdrawEdit()
             guard pendingSpeechReset == nil else { return }
-            discardSpeech()
-            speechTurn = .active
-            runner.pause(forSpeech: true)
-            speechTarget = currentTarget()
-            if let speechTarget, listening, preferences.canSampleSpeech, !phase.active {
-                guide.start(at: speechTarget)
-            }
+            beginSpeech()
         case .discarded:
             if pendingSpeechReset == nil { discardSpeech() }
         case .level(let level): volume = level
@@ -569,11 +644,14 @@ enum Page: String, CaseIterable, Identifiable {
                 return
             }
             guard speechTurn != .superseded else { return }
+            if speechTurn == .idle, !value.isEmpty, pendingDirectType { beginSpeech() }
             speechTurn = .active
+            heardCorrection = lostTypeContext(value)
             transcript = value
             if phase.active && earlyPhrase.isEmpty { runner.pause() }
             earlyTask?.cancel()
-            guard preferences.voiceEngine == .apple, preferences.early, earlyPhrase.isEmpty else { return }
+            guard !interruptedType, preferences.voiceEngine == .apple, preferences.early, earlyPhrase.isEmpty
+            else { return }
             if Self.canStartEarly(value) {
                 earlyTask = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(350))
@@ -592,17 +670,31 @@ enum Page: String, CaseIterable, Identifiable {
             let first = earlyPhrase
             let earlier = guide.finish()
             let origin = speechTarget
+            let correcting = interruptedType || pendingDirectType
+            let conflict = lostTypeContext(value)
+            let stale = interruptedType && runner.phase != .paused
             discardSpeech()
+            guard !stale else { return }
+            let request = Self.finalInstruction(value, prefix: first, phase: phase)
+            if correcting, live == nil, !confirmingLive, preferences.mode != .guide,
+                Self.needsRepeat(Command.parse(request), heardCorrection: conflict)
+            {
+                // Never send an ambiguous edit or act on a dropped dictation prefix.
+                runner.stop()
+                voiceIssue = Self.repeatType
+                return
+            }
             if !first.isEmpty && Command.parse(value) == Command.parse(first) { return }
             var launched = false
             if case .act(.open) = Command.parse(first), case .done = phase { launched = true }
             if let origin, !launched, origin != currentTarget() {
-                if draft.isEmpty { draft = value }
+                if correcting { runner.stop() }
+                if draft.isEmpty { draft = correcting ? request : value }
                 voiceIssue =
                     "The app or display changed while you spoke. Check your draft or repeat the request."
                 return
             }
-            submit(Self.finalInstruction(value, prefix: first, phase: phase), earlier: earlier)
+            submit(request, earlier: earlier, correctingType: correcting)
         }
     }
 
@@ -617,8 +709,10 @@ enum Page: String, CaseIterable, Identifiable {
         // Whisper can hear "type" as "typed". This is still only a proposal,
         // subject to the normal target check, classifier and explicit review.
         if request.lowercased().hasPrefix("typed ") { request = "Type " + request.dropFirst(6) }
+        // Retain “the word” when the transcript explicitly contains the Type: delimiter.
         switch Command.parse(request) {
-        case .act(.type(let body)) where body.lowercased().hasPrefix("the word "):
+        case .act(.type(let body))
+        where !request.lowercased().contains("type:") && body.lowercased().hasPrefix("the word "):
             let word = body.dropFirst(9).trimmingCharacters(in: CharacterSet(charactersIn: "“”\".?!"))
             if !word.isEmpty && word.allSatisfy({ $0.isLetter || $0.isNumber }) {
                 return "Type " + word
