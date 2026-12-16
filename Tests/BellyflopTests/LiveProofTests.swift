@@ -134,20 +134,25 @@ import Testing
     }
 
     private func replay(
-        _ speech: Data, into stream: LocalStream, beforePacket: (Int, Bool) -> Void
+        _ speech: Data, into stream: LocalStream, timing: LiveReplyTiming? = nil,
+        beforePacket: (Int, Bool) -> Void
     ) async throws {
         let size = LiveWindows.packetSize
         let start = ContinuousClock.now
         let padded = speech + Data(count: size * 15)
         for index in 0..<(padded.count / size) {
             try await Task.sleep(until: start + .milliseconds(index * 60), clock: .continuous)
-            beforePacket(index, index >= speech.count / size)
+            if timing?.aborted != nil { return }
+            let padding = index * size >= speech.count
+            beforePacket(index, padding)
             let slice = padded.subdata(in: (index * size)..<((index + 1) * size))
             let rms = slice.withUnsafeBytes { raw in
                 let values = raw.bindMemory(to: Int16.self)
                 return sqrt(values.reduce(0.0) { $0 + pow(Double($1) / 32768.0, 2) } / Double(values.count))
             }
-            stream.append(slice, level: min(1, max(0, (20 * log10(max(0.00001, rms)) + 60) / 54)))
+            let level = min(1, max(0, (20 * log10(max(0.00001, rms)) + 60) / 54))
+            timing?.packet(slice, level: level, padded: padding)
+            stream.append(slice, level: level)
         }
     }
 
@@ -202,54 +207,53 @@ import Testing
         let speech = try audio(
             "Please look at the screen while it changes. Read just the number inside the button that you see now. Please answer with the current number only."
         )
-        var starts = 0
-        var previews = 0
-        var updatesWhileTalking = 0
-        var finishedSpeaking = false
-        var commit: LiveResult?
-        var error = ""
+        let timing = LiveReplyTiming()
+        var finalCorrect: Bool?
         let stream = LocalStream { window, history in
-            starts += 1
-            if window.stage == .preview {
-                #expect(!finishedSpeaking)
-                previews += 1
-            }
+            if window.stage == .preview { #expect(timing.padding == nil) }
             if window.stage == .final {
-                #expect(window.earlier == blue)
-                #expect(window.jpeg == red)
+                let expectedFrames = window.earlier == blue && window.jpeg == red
+                #expect(expectedFrames)
             }
-            return try await model.infer(window, guide: true, instructions: "", history: history)
+            return try await timing.measure(window) {
+                try await model.infer(window, guide: true, instructions: "", history: history)
+            }
         }
-        defer { stream.stop() }
+        // Observe the value used by LiveStrip after the real local binding updates it.
+        // The sample starts no devices. Never forward a control proposal to the session.
+        let session = LiveSession.sample(localStream: stream)
+        defer { session.end() }
+        let publish = stream.onResult
         stream.onResult = { window, result in
-            print(
-                "Live test stream \(window.stage) · \(window.pcm.count/32) ms input · \(result.action?.summary ?? "no action")"
-            )
-            if window.stage == .final { commit = result }
-            if window.stage == .preview && !finishedSpeaking,
-                case .answer(let text) = result.action, !text.isEmpty
-            {
-                updatesWhileTalking += 1
+            switch result.action {
+            case .answer, .ask, .none: publish(window, result)
+            default: return timing.abort()
             }
+            if session.stopped { return timing.abort() }
+            timing.published(
+                window.stage, text: session.reply, answer: result.isAnswer,
+                current: timing.changed != nil && window.jpeg == red)
+            if window.stage == .final { finalCorrect = answered(result.action, "83") }
         }
-        stream.onError = { error = $0 }
+        stream.onError = { _ in timing.abort() }
         stream.frame(blue)
-        try await replay(speech, into: stream) { index, finished in
-            if index == 33 { stream.frame(red) }
-            finishedSpeaking = finished
+        try await replay(speech, into: stream, timing: timing) { index, _ in
+            if index == 33 {
+                stream.frame(red)
+                timing.screenChanged()
+            }
         }
         for _ in 0..<180 {
-            if commit != nil || !error.isEmpty { break }
+            if finalCorrect != nil || timing.aborted != nil { break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        print(
-            "Live test · \(starts) calls, \(previews) early calls, \(updatesWhileTalking) updates while speaking."
-        )
-        #expect(error.isEmpty)
-        #expect(previews > 0)
-        #expect(updatesWhileTalking > 0)
-        let answer = try #require(commit)
-        #expect(answered(answer.action, "83"))
+        // A final can finish before the cancelled preview actually returns.
+        stream.stop()
+        for _ in 0..<100 where timing.active > 0 { try await Task.sleep(for: .milliseconds(10)) }
+        timing.report()
+        #expect(timing.aborted == nil && finalCorrect == true)
+        #expect(timing.previews > 0 && timing.correctWhileSpeaking)
+        #expect(timing.rollbacks == 0 && timing.active == 0)
     }
 
     @Test(.enabled(if: enabled)) func everydayLocalControlProposals() async throws {
