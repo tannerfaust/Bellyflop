@@ -702,6 +702,106 @@ import Testing
         #expect(app.draft == original && pad.observations == 0 && pad.requests.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func theTypedOfferIsReversibleAndSilentUntilExplicitReview(_ delayed: Bool) async throws {
+        app.installed = false
+        let original = "Enter ‘Cafe\u{301}  74’ here"
+        let payload = "Cafe\u{301}  74"
+        app.editDraft(original)
+        if delayed { await app.previewTask?.value }
+        app.submitDraft()
+        app.submitDraft()
+        try #require(app.draft == original && app.runner.lastGoal.isEmpty)
+        let fill = try #require(app.offeredEdit)
+        let announcement = try #require(app.editAnnouncement)
+        #expect(announcement.contains("Type") && !announcement.contains("74"))
+        #expect(fill.text.utf8.elementsEqual(("Type: " + payload).utf8))
+        app.applyEdit(fill)
+        app.applyEdit(try #require(app.offeredEdit))
+        #expect(app.draft.utf8.elementsEqual(original.utf8))
+        app.applyEdit(fill)
+        #expect(app.draft == original)
+        app.submitDraft()
+        app.applyEdit(try #require(app.offeredEdit))
+        #expect(pad.requests.isEmpty && pad.steps.isEmpty && pad.observations == 0)
+        app.submitDraft()
+        guard case .approval(let approval) = try await next() else {
+            Issue.record("The literal must be reviewed")
+            return
+        }
+        #expect(approval.detail == Action.type(payload).summary && pad.steps.isEmpty)
+        app.runner.approve(approval)
+        #expect(try await next() == .done("Typed the requested text."))
+        #expect(pad.steps == [.type(payload)] && pad.requests.isEmpty)
+    }
+
+    @Test func spokenTypingIsNotOfferedAsATypedCorrection() async throws {
+        app.submit("Type in 74")
+        guard case .approval(let request) = try await next() else {
+            Issue.record("Expected a typing review")
+            return
+        }
+        #expect(!app.canEditTyping(request))
+        app.editTyping(request)
+        #expect(app.phase == .approval(request) && app.draft.isEmpty)
+        app.stop()
+    }
+
+    @Test func editingPendingTextWithdrawsOnlyItsOwnApproval() async throws {
+        app.editDraft("Type in 74")
+        app.submitDraft()
+        guard case .approval(let first) = try await next() else {
+            Issue.record("Expected a typing review")
+            return
+        }
+        #expect(first.detail == Action.type("in 74").summary)
+        try #require(app.canEditTyping(first))
+        app.editDraft("Another request")
+        app.editTyping(first)
+        #expect(app.draft == "Another request" && app.phase == .approval(first))
+        app.editDraft("")
+        app.editTyping(first)
+        #expect(try await next() == .idle)
+        #expect(app.draft == "Type: in 74")
+        app.runner.approve(first)
+        #expect(pad.steps.isEmpty)
+        app.editDraft("Type: 74")
+        app.submitDraft()
+        guard case .approval(let second) = try await next() else {
+            Issue.record("Expected a new typing review")
+            return
+        }
+        app.editTyping(first)
+        app.runner.approve(first)
+        #expect(app.phase == .approval(second) && second.id != first.id && app.draft.isEmpty)
+        #expect(second.detail == Action.type("74").summary && pad.steps.isEmpty)
+        app.runner.approve(second)
+        #expect(try await next() == .done("Typed the requested text."))
+        #expect(pad.steps == [.type("74")] && pad.requests.isEmpty)
+    }
+
+    @Test func editedTypingStillNeedsAFreshDestination() async throws {
+        let payload = "Cafe\u{301}  № 3! then Stop"
+        app.editDraft("Type " + payload)
+        app.submitDraft()
+        guard case .approval(let request) = try await next() else {
+            Issue.record("Expected a typing review")
+            return
+        }
+        app.hasMarkedText = { true }
+        #expect(!app.canEditTyping(request))
+        app.hasMarkedText = { false }
+        try #require(app.canEditTyping(request))
+        app.editTyping(request)
+        #expect(try await next() == .idle)
+        #expect(app.draft.utf8.elementsEqual(("Type: " + payload).utf8))
+        app.currentTarget = { nil }
+        app.submitDraft()
+        app.runner.approve(request)
+        #expect(app.voiceIssue == AppModel.missingTarget && pad.steps.isEmpty)
+        #expect(app.draft.utf8.elementsEqual(("Type: " + payload).utf8))
+    }
+
     @Test func unknownCorrectionWithdrawsOldApprovalWithoutScreenOrModelWork() async throws {
         app.installed = false
         app.preferences.sight = .vision
@@ -1393,6 +1493,10 @@ import Testing
         app.live = LiveSession.sample(muted: true)
         _ = try await field(showing: question)
         app.live = nil
+        let prior = try await field(showing: command)
+        app.changeModelKey {}
+        // Deliver Return to the old editor before SwiftUI redraws.
+        prior.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         _ = try await field(showing: command)
         #expect(pad.steps.isEmpty && pad.requests.isEmpty && pad.observations == 0)
     }

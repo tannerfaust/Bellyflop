@@ -21,6 +21,13 @@ extension Command {
         }) {
             request = instruction(String(request.dropFirst(prefix.count)))
         }
+        if let value = Intent.insertion(request) {
+            let draft = "Type: " + value
+            guard case .act(.type(let parsed)) = parse(draft), parsed.utf8.elementsEqual(value.utf8),
+                (try? Action.type(parsed).validate()) != nil
+            else { return nil }
+            return draft
+        }
         if let caption = Intent.quotedPointer(request) {
             let draft = "Point to " + caption
             guard case .locate(let parsed, .pointer) = parse(draft), parsed.utf8.elementsEqual(caption.utf8)
@@ -446,6 +453,55 @@ private enum Intent: Sendable {
         head = head.dropLast()
         if head.last == "the" { head = head.dropLast() }
         return classify(Array(head) + ["@label"]) == .point ? cue : nil
+    }
+
+    // Only the user's current insertion point. Choosing another field,
+    // replacing its contents or submitting text would require more steps.
+    private static let fields = Set(
+        ["in", "into"].flatMap { preposition in
+            ["this", "the current", "the active", "the focused"].flatMap { location in
+                ["field", "text field", "text box"].map { [preposition, location, $0].joined(separator: " ") }
+            }
+        })
+
+    static func insertion(_ request: String) -> String? {
+        let verb = request.prefix { $0 != " " }.lowercased()
+        guard ["enter", "insert", "put", "place"].contains(verb),
+            let start = request.firstIndex(where: { Command.titleQuotes[$0] != nil || $0 == "'" }),
+            let close = Command.titleQuotes[request[start]] ?? (request[start] == "'" ? "'" : nil),
+            let end = request.lastIndex(of: close), start < end,
+            request[request.index(after: end)...].first == " "
+        else { return nil }
+        let head = request[..<start].lowercased()
+        guard head == verb + " " || head == verb + " the text " else { return nil }
+        let value = String(request[request.index(after: start)..<end])
+        guard !value.isEmpty, value == value.trimmed else { return nil }
+        // Reject a second quoted span, including mismatched delimiters.
+        // Apostrophes within words are literal characters.
+        for index in value.indices {
+            let c = value[index]
+            if c == "'" || c == "’" {
+                guard value[..<index].last?.isLetter == true,
+                    value[value.index(after: index)...].first?.isLetter == true
+                else { return nil }
+            } else if Command.titleQuotes[c] != nil || Command.titleQuotes.values.contains(c) {
+                return nil
+            }
+        }
+        var tail = String(request[request.index(after: end)...]).trimmed.lowercased()
+        if let last = tail.last, ".?!".contains(last) { tail.removeLast() }
+        if tail.hasSuffix(", please") { tail.removeLast(", please".count) }
+        if tail == "here" || tail == "right here" {
+            return verb == "enter" || verb == "insert" ? value : nil
+        }
+        guard
+            fields.contains(tail)
+                || [
+                    "at the cursor", "at my cursor", "at the caret", "at the insertion point",
+                    "where my cursor is",
+                ].contains(tail)
+        else { return nil }
+        return value
     }
 
     // Only a complete request for visible text or an explicit pointer.

@@ -115,6 +115,29 @@ extension AppModel {
         return nil
     }
 
+    /// Only the user's own literal command can be brought back from review.
+    /// The typed draft and any ongoing composition take precedence.
+    private func typingDraft(for request: Approval) -> String? {
+        guard request.kind == .action, case .approval(let current) = phase, current.id == request.id,
+            ordinaryInput, lastOrigin == .typed, draft.isEmpty, !hasMarkedText(),
+            case .act(.type(let text)) = Command.parse(lastRequest),
+            current.detail.utf8.elementsEqual(Action.type(text).summary.utf8)
+        else { return nil }
+        let corrected = "Type: " + text
+        guard case .act(.type(let parsed)) = Command.parse(corrected), parsed.utf8.elementsEqual(text.utf8)
+        else { return nil }
+        return corrected
+    }
+
+    func canEditTyping(_ request: Approval) -> Bool { typingDraft(for: request) != nil }
+
+    func editTyping(_ request: Approval) {
+        guard let text = typingDraft(for: request) else { return }
+        stop()
+        editDraft(text)
+        focus()
+    }
+
     private var ordinaryInput: Bool {
         live == nil && !confirmingLive
             && !listening && !starting && transcript.isEmpty && voiceIssue.isEmpty && !composing
@@ -277,13 +300,19 @@ extension AppModel {
             return (draftHint?.text ?? "") + " Command zero restores your request."
         }
         guard let edit = offeredEdit, !edit.undo else { return nil }
+        let label: String
+        switch Command.parse(edit.text) {
+        case .act(.type): label = "Type"
+        case .find: label = "Find"
+        default: label = "“" + edit.text + "”"
+        }
         if let action = localAlternative {
-            return "Command Return fills the bar with “\(edit.text)”. " + commandHint(action).text
+            return "Command Return fills the bar with \(label). " + commandHint(action).text
         }
         let original =
             needsSetup(preferences.planner)
             ? "Your original request needs AI." : "Return submits your original request."
-        return "Command Return to edit “\(edit.text)”. " + original
+        return "Command Return to edit \(label). " + original
     }
 
     func applyEdit(_ edit: DraftEdit) {

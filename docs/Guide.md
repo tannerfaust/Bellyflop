@@ -8,6 +8,10 @@ From a blank document, click where you want text to go. Press **⌃⌥Space**. I
 
 **Search for a phrase.** Try `On this page, find the words pine ridge` or `Find “Wait, then press Return!” in the active app`. The bar offers an editable Find command. Quotes keep punctuation and spacing inside the search.
 
+**Enter exact text.** Try `Enter ‘Blue note’ here` or `Put «First  line!» in the active field`. Accept the editable Type command with ⌘Return, then press Return to review. If you already know the text, use `Type: 74`. The command `Type in 74` includes the word “in”.
+
+**Correct a typing review.** Choose **Edit text** to withdraw a pending typed command. Change the words after `Type:`, select the destination field and return to the bar. Press Return and check the new review. The button is hidden when another draft is in progress.
+
 **Correct a pending search.** While reviewing the search text, type a replacement such as `Find: velvet.` in the bar and press Return. Check the new text before allowing it. This keeps the verified Find field and avoids a second ⌘F. A new spoken request, a field change or Stop ends this correction.
 
 These built-ins work with **Screen off**. App input requires Accessibility. **Guide** only explains and annotates. Pick **Review** to control apps. **Settings → Start** shows the selected planner, speech engine, Live engine and any action reviewer. The microphone button listens for ordinary commands. **Live** asks separately to share the entire display and processes voice and screen together.
@@ -140,8 +144,8 @@ While speaking, look for **Reading labels**. Ask “What was the progress percen
 ## Working with models
 
 1. **Models → Planner** picks the model for open-ended instructions. The local runtime is optional. It binds to 127.0.0.1 on port 21438 and stops on a normal quit. The first download needs roughly 4 GB free for the runtime, Qwen3.5 2B and installation files. Leave extra working space.
-2. **Models → Classifier** can independently connect to another model. Give it rules such as “Review anything involving contacts.” Failure or malformed output stops the action. The local policy always runs.
-3. Use **Refresh** for available IDs. Model availability depends on the server. Incompatible models may be listed. Use **Test model** before requesting control. Testing a hosted model may incur a charge.
+2. **Models → Classifier** can use a different model to check actions. Give it rules such as “Review anything involving contacts.” Failure or malformed output stops the action. For Find, **Checks** shows the recipient. If sharing is already allowed, Return can send the search, app name, rules and proposed action to that checker before you approve the shortcut.
+3. Use **Refresh** for available IDs. If a chat endpoint cannot list models, enter its exact model ID. A missing or invalid reviewer setting holds the typed command in the bar. Choose **Set up checks**, then return to the draft. **Test model** can help verify compatibility. Testing a hosted model may incur a charge.
 4. **Practice** uses a simulated palette without your saved instructions or classifier rules. Check the recipients before sharing sample data. With **Include sample image**, Apple Vision reads the labels from the drawing and the planner gets the picture too. Check that the ring lands on Coral and then Apply. A failed check means the model did not finish the task. No live app is affected.
 5. **Session** shows recent actions and provider-reported tokens. The request counter includes retries and classifier calls. Short notices appear as usage advances. At the regular command bar’s halfway pause the mic turns off. Press Return or click Continue to carry on, or use ⌘D to continue with voice. Limits apply to the command bar. Practice has its own small budget. Test requests are separate. Provider billing is authoritative.
 

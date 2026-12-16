@@ -65,8 +65,10 @@ import Testing
         app.modelList = ["Old account model"]
         app.modelsRoute = app.preferences.planner
         var saved = false
+        let previousEditor = app.draftID
         app.changeModelKey { saved = true }
         #expect(saved)
+        #expect(app.draftID != previousEditor)
         app.runner.approve(budget)
         #expect(app.runner.phase == .idle)
         #expect(app.runner.calls == 0 && app.runner.history.isEmpty)
@@ -88,10 +90,12 @@ import Testing
     @Test func rejectedChangeKeepsTheCurrentSession() async throws {
         try await approveFirstTurn()
         let history = app.runner.history
+        let currentEditor = app.draftID
         do {
             try app.changeModelKey { throw FlightError.message("Rejected") }
             Issue.record("Expected the write to fail")
         } catch {
+            #expect(app.draftID == currentEditor)
             #expect(app.runner.calls == 1 && app.runner.history == history)
         }
         app.submit("Explain another report")

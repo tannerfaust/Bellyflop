@@ -450,12 +450,12 @@ enum Page: String, CaseIterable, Identifiable {
         commandDraft = ""
         liveDrafts.removeAll()
         preparingLaunch = false
-        draftID = UUID()
         resetSession()
     }
     /// Changes to routing or accounts clear session grants but keep the draft
     /// and its exact-title requirement. Only a new session clears both.
     func resetSession() {
+        draftID = UUID()
         stop()
         runner.reset()
         lastRequest = ""

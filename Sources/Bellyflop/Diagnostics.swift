@@ -96,6 +96,7 @@ import SwiftUI
                 app.installed = !["OfferSetupLight", "FailedLight"].contains(name)
                 if !name.hasSuffix("Light") { app.preferences.sight = .vision }
                 switch name {
+                case "Review": app.lastRequest = "Type Lunch with Ada at noon"
                 case "Choices", "ChoicesLight", "ChoicesOffLight":
                     app.installed = false
                     app.preferences.mode = .review

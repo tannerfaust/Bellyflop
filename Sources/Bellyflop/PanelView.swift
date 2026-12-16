@@ -381,6 +381,12 @@ struct PanelView: View {
                 }
                 HStack {
                     Button(app.live == nil ? "Cancel" : "Stop Live") { app.stop() }.buttonStyle(.plain)
+                    if app.canEditTyping(request) {
+                        Button("Edit text") { app.editTyping(request) }
+                            .buttonStyle(.plain).padding(.leading, 8)
+                            .accessibilityHint(
+                                "Withdraws this step and puts the exact text back in the command bar.")
+                    }
                     Spacer()
                     Button(find?.button ?? request.button) { app.runner.approve(request) }.id(request.id)
                         .buttonStyle(Primary(compact: true))
