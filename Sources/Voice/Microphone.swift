@@ -13,7 +13,7 @@ final class Microphone: VoiceSource, @unchecked Sendable {
     private var sink: AsyncStream<VoiceEvent>.Continuation?
     private var turn = Utterance(started: 0)
     private var turnID = UUID()
-    private var pending: [CMSampleBuffer] = []
+    private var pending = PendingSpeechAudio()
     private var lastMeter: TimeInterval = 0
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private let whisper: WhisperCLI?
@@ -155,8 +155,7 @@ final class Microphone: VoiceSource, @unchecked Sendable {
             }
         }
         // Audio captured while Speech finalized the last utterance belongs to this one.
-        for buffer in pending { next.appendAudioSampleBuffer(buffer) }
-        pending.removeAll(keepingCapacity: true)
+        pending.replay { next.appendAudioSampleBuffer($0) }
     }
 
     static func newRequest() -> SFSpeechAudioBufferRecognitionRequest {
@@ -210,8 +209,8 @@ final class Microphone: VoiceSource, @unchecked Sendable {
         guard let request else { return }
         if turn.finishingSince == nil {
             request.appendAudioSampleBuffer(sampleBuffer)
-        } else if pending.count < 160 {
-            pending.append(sampleBuffer)
+        } else {
+            try pending.append(sampleBuffer)
         }
         guard time - lastMeter >= 0.05 else { return }
         lastMeter = time
@@ -239,5 +238,32 @@ final class Microphone: VoiceSource, @unchecked Sendable {
         if let error { sink?.yield(.failure(error)) }
         sink?.finish()
         sink = nil
+    }
+}
+
+/// Keep both ends of the next phrase while Speech finalizes the last one.
+/// Callback sizes vary. Even two seconds of 2 ms stereo Float32 buffers at 192 kHz fit.
+struct PendingSpeechAudio {
+    private var buffers: [CMSampleBuffer] = []
+    private var byteCount = 0
+
+    mutating func append(_ buffer: CMSampleBuffer) throws {
+        let bytes = buffer.dataBuffer?.dataLength ?? buffer.totalSampleSize
+        guard buffers.count < 1_024, bytes > 0, bytes <= 4 * 1_024 * 1_024 - byteCount else {
+            removeAll()
+            throw VoiceError("Speech couldn’t keep up. Start listening again and repeat your request.")
+        }
+        buffers.append(buffer)
+        byteCount += bytes
+    }
+
+    mutating func replay(_ append: (CMSampleBuffer) -> Void) {
+        for buffer in buffers { append(buffer) }
+        removeAll()
+    }
+
+    mutating func removeAll() {
+        buffers.removeAll()
+        byteCount = 0
     }
 }
