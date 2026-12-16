@@ -117,11 +117,16 @@ public enum Command: Equatable, Sendable {
     case locate(String, Mark.Kind?)
     case find(String)
     case fill([FormEntry])
-    case workflow([NamedStep])
+    case workflow([NamedStep], browser: BrowserVisit.Browser? = nil)
     case watch(String)
     case watchUntil(String)
     case edit(MarkEdit)
     case read, model, stop, clickPrevious
+
+    public var workflowBrowser: BrowserVisit.Browser? {
+        if case .workflow(_, let browser) = self { return browser }
+        return nil
+    }
 
     public var needsKeyboardTarget: Bool {
         switch self {
@@ -349,6 +354,17 @@ public enum Command: Equatable, Sendable {
             }
         }
         if let visit = BrowserVisit.parse(raw) { return .act(.visit(visit)) }
+        if raw.utf8.prefix(2051).count <= 2050,
+            let parts = raw.wholeMatch(
+                of:
+                    #/(?i)(?:can you |could you |would you )?(?:in|on) ((?:apple |google |microsoft |mozilla )?[a-z]+|brave browser)[,:]? (.+)/#
+            ),
+            let browser = BrowserVisit.Browser(String(parts.1).lowercased())
+        {
+            var body = instruction(String(parts.2))
+            if body.last == "?" { body.removeLast() }
+            if let steps = NamedStep.parse(body) { return .workflow(steps, browser: browser) }
+        }
         if let form = FormEntry.command(raw) { return form }
         if let steps = NamedStep.parse(raw) { return .workflow(steps) }
         let s = raw.folded

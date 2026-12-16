@@ -154,7 +154,8 @@ enum Page: String, CaseIterable, Identifiable {
     var focusID = 0
     var hotkeyIssue = ""
     static let missingWhisper = "Choose or install a Whisper model in Controls first."
-    static let missingTarget = "Select the destination field, then resend the request."
+    static let missingTarget =
+        "Select the field first, or name the browser for a form, e.g. “In Safari, fill City with Bath.”"
     var voiceIssue = ""
     var lastRequest = ""
     enum RequestOrigin { case typed, launchStarter, spoken }
@@ -497,7 +498,9 @@ enum Page: String, CaseIterable, Identifiable {
         lastRequest = lastOrigin == .spoken ? goal : original
         inference.config = preferences
         var target: VoiceTarget?
-        if command.needsKeyboardTarget && preferences.mode != .guide {
+        if command.workflowBrowser != nil {
+            if voiceIssue == Self.missingTarget { voiceIssue = "" }
+        } else if command.needsKeyboardTarget && preferences.mode != .guide {
             target = currentTarget()
             // A final transcript can arrive without an onset. Preserve the app
             // and display of the interrupted Type even when speechTarget is nil.

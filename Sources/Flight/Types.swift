@@ -76,6 +76,7 @@ public struct Observation: Sendable {
 @MainActor public protocol Computer: AnyObject {
     func observe(image: Bool, ocr: Bool) async throws -> Observation
     func pinKeyboardTarget() throws -> VoiceTarget?
+    func pinBrowserTarget(_ browser: BrowserVisit.Browser) throws -> VoiceTarget
     func checkTypingTarget(on scene: Observation) throws
     func checkFormField(_ label: String, characters: Int, on scene: Observation) throws
     func prepareNamedStep(_ step: NamedStep, on scene: Observation) throws
@@ -93,6 +94,9 @@ public struct Observation: Sendable {
 
 extension Computer {
     public func pinKeyboardTarget() throws -> VoiceTarget? { nil }
+    public func pinBrowserTarget(_ browser: BrowserVisit.Browser) throws -> VoiceTarget {
+        throw FlightError.message("Select the page in \(browser.rawValue) first.")
+    }
     public func checkTypingTarget(on scene: Observation) throws {}
     public func checkFormField(_ label: String, characters: Int, on scene: Observation) throws {
         throw FlightError.message("This app does not expose labelled text fields.")

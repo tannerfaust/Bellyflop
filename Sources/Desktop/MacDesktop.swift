@@ -24,7 +24,9 @@ public final class MacDesktop: Computer {
 
     private func returnFromPanel(to app: NSRunningApplication, token: Int) async throws {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() else { return }
-        guard panelOrigin() == app, !app.isTerminated, app.processIdentifier != getpid() else {
+        guard panelOrigin() == app || requestedBrowser == app,
+            !app.isTerminated, app.processIdentifier != getpid()
+        else {
             throw DesktopError.stale
         }
         NSApp.yieldActivation(to: app)
@@ -44,6 +46,7 @@ public final class MacDesktop: Computer {
     private var observed:
         (screen: DisplaySpace, focus: Focus, pointer: CGPoint, source: MarkSource, frame: Frame)?
     private var submittedFocus: Focus?
+    private var requestedBrowser: NSRunningApplication?
     // A planner may wait or ask for review after opening Find. Keep the
     // confirmed field pinned across those observations until text is sent.
     private var findFocus: Focus?
@@ -67,6 +70,7 @@ public final class MacDesktop: Computer {
         generation &+= 1
         observed = nil
         submittedFocus = nil
+        requestedBrowser = nil
         findFocus = nil
         formFocus = nil
         named = nil
@@ -168,6 +172,25 @@ public final class MacDesktop: Computer {
         guard let end = mark.end else { return [start] }
         let center = Point((start.x + end.x) / 2, (start.y + end.y) / 2)
         return [start, center, end]
+    }
+
+    public func pinBrowserTarget(_ browser: BrowserVisit.Browser) throws -> VoiceTarget {
+        let url = try AppTarget.browser(browser)
+        guard let id = Bundle(url: url)?.bundleIdentifier else { throw DesktopError.unknownApp }
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+        guard apps.count == 1, let app = apps.first, !app.isHidden, !app.isTerminated,
+            let front = NSWorkspace.shared.frontmostApplication,
+            front == app || front.processIdentifier == getpid()
+        else { throw FlightError.message("Bring the page in \(browser.rawValue) to the front and try again.") }
+        let display = try DisplaySpace.underPointer()
+        let focus = try Focus(application: app)
+        guard !focus.secure else { throw DesktopError.secure }
+        guard focus.window != nil else {
+            throw FlightError.message("Select the tab in \(browser.rawValue) first.")
+        }
+        requestedBrowser = app
+        submittedFocus = focus
+        return VoiceTarget(pid: app.processIdentifier, displayID: display.id)
     }
 
     public func pinKeyboardTarget() throws -> VoiceTarget? {

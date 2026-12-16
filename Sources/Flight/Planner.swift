@@ -150,7 +150,7 @@ public enum Planner {
             """
         let schema =
             #"{"type":"object","properties":{"verdict":{"type":"string","enum":["allow","review","block"]}},"required":["verdict"],"additionalProperties":false}"#
-        if case .named(let step) = action, case .workflow(let steps) = Command.parse(goal),
+        if case .named(let step) = action, case .workflow(let steps, _) = Command.parse(goal),
             let index = steps.firstIndex(of: step)
         {
             let check = """

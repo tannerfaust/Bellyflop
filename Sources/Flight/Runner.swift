@@ -238,7 +238,7 @@ public enum Policy {
                 throw FlightError.message(
                     "Find needs two classifier requests. Start a new session to continue.")
             }
-        case .workflow(let steps):
+        case .workflow(let steps, _):
             guard steps.count <= settings.maxSteps,
                 !settings.classifier || settings.maxCalls >= calls + steps.count
             else {
@@ -299,9 +299,14 @@ public enum Policy {
                     "Add what you want to do with the text, or remove the quotation marks to run it.")
             }
             try preflight(command, settings: settings)
-            let pinned =
-                command.needsKeyboardTarget && settings.mode != .guide
-                ? try computer.pinKeyboardTarget() : nil
+            let pinned: VoiceTarget?
+            if let browser = command.workflowBrowser {
+                pinned = try computer.pinBrowserTarget(browser)
+            } else {
+                pinned =
+                    command.needsKeyboardTarget && settings.mode != .guide
+                    ? try computer.pinKeyboardTarget() : nil
+            }
             if let expectedTarget, let pinned, expectedTarget != pinned {
                 throw FlightError.message("The destination changed. Select the field and try again.")
             }
@@ -577,7 +582,7 @@ public enum Policy {
                 return "Sent \(visit.url.absoluteString) to \(visit.browser.rawValue)."
             }
             return a.summary
-        case .workflow(let steps):
+        case .workflow(let steps, _):
             for (index, step) in steps.enumerated() {
                 let frame = try await directScene()
                 do {

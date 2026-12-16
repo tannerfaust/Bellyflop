@@ -26,6 +26,18 @@ import Testing
         #expect(Command.parse("Type " + request) == .act(.type(request)))
     }
 
+    @Test func namedBrowserNeverFallsBackToAnotherApp() async throws {
+        let goal = "In Safari, " + request
+        #expect(Command.parse(goal) == .workflow(steps, browser: .safari))
+        #expect(Command.parse("On Google Chrome " + request) == .workflow(steps, browser: .chrome))
+        #expect(Command.parse("Type " + goal) == .act(.type(goal)))
+        #expect(Command.parse("In Safari, " + request + " unless cancelled").workflowBrowser == nil)
+        let f = FlightFixture()
+        f.settings.mode = .fullAccess
+        #expect(try await f.failure(goal).contains("Safari"))
+        #expect(f.mac.pins == 0 && f.mac.captures.isEmpty && f.mac.actions.isEmpty)
+    }
+
     @Test func ambiguousPhrasesNeverStartADirectWorkflow() {
         for phrase in [
             "Don't " + request, request + " if ready", "Put one in Name and two in name",

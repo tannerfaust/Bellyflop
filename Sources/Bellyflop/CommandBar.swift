@@ -566,11 +566,11 @@ extension AppModel {
 
     private func commandHint(_ command: Command, text: String = "") -> BarHint {
         if let hint = requirement(for: command) { return hint }
-        if case .workflow(let steps) = command,
+        if case .workflow(let steps, let browser) = command,
             !preferences.useClassifier
                 || (!preferences.classifier.remote && !needsSetup(preferences.classifier))
         {
-            let names = steps.map(\.label).joined(separator: " → ")
+            let names = ([browser?.rawValue].compactMap { $0 } + steps.map(\.label)).joined(separator: " → ")
             let verb = preferences.mode == .fullAccess ? "Run" : "Review"
             return BarHint(text: "\(verb) · \(names)")
         }
@@ -630,8 +630,9 @@ extension AppModel {
                     ? "No model. Review Find, then the search text."
                     : "No model. Opens Find, then asks before typing.")
         case .act(.answer(Command.findControlHelp)): return BarHint(text: Command.findControlHelp)
-        case .workflow(let steps):
-            return BarHint(text: "Matches \(steps.count) named controls in this window.")
+        case .workflow(let steps, let browser):
+            return BarHint(
+                text: "Matches \(steps.count) named controls in \(browser?.rawValue ?? "this window").")
         case .fill(let fields):
             return BarHint(
                 text: "Select the empty \(fields[0].label) field first. Each field is checked in Tab order.")

@@ -10,7 +10,7 @@ public struct BrowserVisit: Equatable, Sendable {
         case edge = "Microsoft Edge"
         case brave = "Brave Browser"
 
-        fileprivate init?(_ name: String) {
+        init?(_ name: String) {
             switch name {
             case "safari", "apple safari": self = .safari
             case "chrome", "google chrome": self = .chrome
