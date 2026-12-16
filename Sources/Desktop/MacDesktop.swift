@@ -7,6 +7,36 @@ import Flight
 public final class MacDesktop: Computer {
     public var onTakeover: (() -> Void)?
     public var onEscape: (() -> Void)?
+    public var panelOrigin: () -> NSRunningApplication? = { nil }
+
+    // An Accessibility press can activate our process immediately before
+    // Send, even before Workspace delivers its activation notification.
+    private var commandApplication: NSRunningApplication? {
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.processIdentifier == getpid() { return panelOrigin() }
+        return front
+    }
+
+    public func commandTarget() -> VoiceTarget? {
+        guard let app = commandApplication, let display = try? DisplaySpace.underPointer() else { return nil }
+        return VoiceTarget(pid: app.processIdentifier, displayID: display.id)
+    }
+
+    private func returnFromPanel(to app: NSRunningApplication, token: Int) async throws {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() else { return }
+        guard panelOrigin() == app, !app.isTerminated, app.processIdentifier != getpid() else {
+            throw DesktopError.stale
+        }
+        NSApp.yieldActivation(to: app)
+        app.activate()
+        let deadline = ContinuousClock.now + .milliseconds(350)
+        while NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
+            guard .now < deadline else { throw DesktopError.stale }
+            try await Task.sleep(for: .milliseconds(12))
+            guard active, generation == token else { throw CancellationError() }
+        }
+        guard NSWorkspace.shared.frontmostApplication == app else { throw DesktopError.stale }
+    }
 
     private let feed = ScreenFeed()
     private let overlay = Overlay()
@@ -142,7 +172,8 @@ public final class MacDesktop: Computer {
 
     public func pinKeyboardTarget() throws -> VoiceTarget? {
         let display = try DisplaySpace.underPointer()
-        let focus = try Focus()
+        guard let app = commandApplication else { throw DesktopError.noEditor }
+        let focus = try Focus(application: app)
         guard !focus.secure else { throw DesktopError.secure }
         guard focus.app.processIdentifier != getpid() else { throw DesktopError.noEditor }
         submittedFocus = focus
@@ -161,6 +192,9 @@ public final class MacDesktop: Computer {
         guard active else { throw DesktopError.inactive }
         let token = generation
         let display = try DisplaySpace.underPointer()
+        if let pinned = submittedFocus {
+            try await returnFromPanel(to: pinned.app, token: token)
+        }
         var focus = try Focus()
         let pid = focus.app.processIdentifier
         try verifyFindFocus(focus)
@@ -440,6 +474,7 @@ public final class MacDesktop: Computer {
 
         // Only wait for our own panel to yield. Never wait for another app or
         // a different editor to become the original target again.
+        try await returnFromPanel(to: focus.app, token: token)
         let deadline = ContinuousClock.now + .milliseconds(240)
         repeat {
             try await Task.sleep(for: .milliseconds(16))

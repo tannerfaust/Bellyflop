@@ -359,6 +359,12 @@ enum BarShortcut: Equatable {
     }
     func showPanel() {
         endPractice()
+        state.desktop.panelOrigin = { [weak self] in
+            guard let self, panel.isVisible, settings?.isVisible != true,
+                let origin = panelOrigin, !origin.isTerminated
+            else { return nil }
+            return origin
+        }
         if case .done = state.phase, state.runner.inputStarted, state.live == nil, !state.listening {
             state.runner.stop()
         }

@@ -92,8 +92,8 @@ struct Focus {
     let element: AXUIElement?
     let secure: Bool
 
-    init() throws {
-        guard let app = NSWorkspace.shared.frontmostApplication else { throw DesktopError.stale }
+    init(application: NSRunningApplication? = nil) throws {
+        guard let app = application ?? NSWorkspace.shared.frontmostApplication else { throw DesktopError.stale }
         self.app = app
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.06)

@@ -138,7 +138,9 @@ enum Page: String, CaseIterable, Identifiable {
     @ObservationIgnored private var heardCorrection = false
     @ObservationIgnored private var typingTarget: VoiceTarget?
     @ObservationIgnored private var speechTarget: VoiceTarget?
-    @ObservationIgnored var currentTarget: () -> VoiceTarget? = { MacDesktop.voiceTarget() }
+    @ObservationIgnored lazy var currentTarget: () -> VoiceTarget? = { [weak self] in
+        self?.desktop.commandTarget()
+    }
     var starting = false {
         didSet { if starting { withdrawEdit() } }
     }

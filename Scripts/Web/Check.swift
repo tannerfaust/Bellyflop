@@ -64,28 +64,52 @@ import WebKit
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         win.makeFirstResponder(view)
-        view.loadHTMLString(
-            """
+        let draft = """
             <!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
-            <style>body{font:20px system-ui;margin:32px}input,button{display:block;margin:10px 0 20px;font:inherit}</style>
-            <h2>Offline form</h2>
-            <label for="who">Full name</label><input id="who" autofocus>
-            <input placeholder="Optional reference" id="skip">
-            <label>City <input id="town"></label>
-            <label><input id="newsletter" type="checkbox" style="display:inline">Newsletter</label>
-            <button id="preview">Preview details</button><output></output>
+            <style>body{font:18px system-ui;margin:26px}input,textarea,button{font:inherit;margin:12px}</style>
+            <h2>Draft editor</h2>
+            <input placeholder="Owner" id="owner" autofocus><br>
+            <input aria-label="Project" id="project"><br>
+            <section hidden id="more">
+              <span id="title">Notes</span><textarea aria-labelledby="title" id="notes"></textarea><br>
+              <input type="checkbox" checked id="alerts"><label for="alerts">Reminders</label>
+              <button id="show">Show draft</button>
+            </section>
             <script>
             const say=x=>webkit.messageHandlers.receipt.postMessage(x)
-            window.onload=()=>{
-                if ('\(scenario)'==='duplicate') skip.setAttribute('aria-label','Full name')
-                if ('\(scenario)'==='occupied') who.value='Existing'
-                who.focus();setTimeout(()=>say('ready'),250)
+            onload=()=>setTimeout(()=>say('ready'),250)
+            owner.oninput=()=>say('wrong')
+            project.oninput=()=>{more.hidden=project.value.length===0}
+            show.onclick=()=>{
+                if(!owner.value && project.value==='Orchard' && notes.value==='Ready for review' && !alerts.checked)say('done')
+                else say('wrong')
             }
-            function correct(){return who.value==='Jordan Lee' && town.value==='New York' && skip.value==='' && newsletter.checked}
-            document.oninput=e=>{say('edit');if(e.target===skip)say('wrong');if(who.value==='Jordan')say('typed');if(correct())say('filled')}
-            preview.onclick=()=>{if(correct()){document.querySelector('output').textContent='Details ready';say('done')}}
             </script>
-            """, baseURL: nil)
+            """
+        view.loadHTMLString(
+            scenario == "dynamic"
+                ? draft
+                : """
+                <!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
+                <style>body{font:20px system-ui;margin:32px}input,button{display:block;margin:10px 0 20px;font:inherit}</style>
+                <h2>Offline form</h2>
+                <label for="who">Full name</label><input id="who" autofocus>
+                <input placeholder="Optional reference" id="skip">
+                <label>City <input id="town"></label>
+                <label><input id="newsletter" type="checkbox" style="display:inline">Newsletter</label>
+                <button id="preview">Preview details</button><output></output>
+                <script>
+                const say=x=>webkit.messageHandlers.receipt.postMessage(x)
+                window.onload=()=>{
+                    if ('\(scenario)'==='duplicate') skip.setAttribute('aria-label','Full name')
+                    if ('\(scenario)'==='occupied') who.value='Existing'
+                    who.focus();setTimeout(()=>say('ready'),250)
+                }
+                function correct(){return who.value==='Jordan Lee' && town.value==='New York' && skip.value==='' && newsletter.checked}
+                document.oninput=e=>{say('edit');if(e.target===skip)say('wrong');if(who.value==='Jordan')say('typed');if(correct())say('filled')}
+                preview.onclick=()=>{if(correct()){document.querySelector('output').textContent='Details ready';say('done')}}
+                </script>
+                """, baseURL: nil)
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
             MainActor.assumeIsolated {
                 if !FileManager.default.fileExists(atPath: self.folder.path) || !win.isVisible { exit(0) }
@@ -121,11 +145,15 @@ import WebKit
         app.preferences.sight = .off
         let scenario = env["WEB_CASE"] ?? "focus"
         guard
-            ["focus", "ordinary", "workflow", "duplicate", "occupied", "voice", "review", "changed"].contains(
+            [
+                "focus", "ordinary", "workflow", "duplicate", "occupied", "voice", "review", "changed",
+                "immediate", "dynamic",
+            ].contains(
                 scenario)
         else { exit(1) }
         app.preferences.useClassifier = env["WEB_CLASSIFIER"] == "1"
-        if scenario == "review" || scenario == "changed" { app.preferences.mode = .review }
+        let reviewing = ["review", "changed", "immediate"].contains(scenario)
+        if reviewing { app.preferences.mode = .review }
         defer { app.inference.runtime.stop() }
         host.panel.contentView = NSHostingView(rootView: PanelView(app: app))
         app.runner.yieldFocus = { [weak host] in
@@ -170,9 +198,11 @@ import WebKit
         }
         let multi = !["ordinary", "focus"].contains(scenario)
         let request =
-            multi
-            ? "Put Jordan Lee in Full name and New York in City, check the Newsletter box, then click Preview details"
-            : "Type Jordan"
+            scenario == "dynamic"
+            ? "Could you set Project to Orchard, fill in the Notes with Ready for review, uncheck Reminders and press Show draft?"
+            : multi
+                ? "Put Jordan Lee in Full name and New York in City, check the Newsletter box, then click Preview details"
+                : "Type Jordan"
         guard Command.parse(request) != .model else {
             throw FlightError.message("Request fell back to planner")
         }
@@ -186,14 +216,26 @@ import WebKit
             app.onVoice(.final(transcript))
         } else {
             app.draft = request
+            if scenario == "immediate" {
+                // Force the race with Send before a workspace observer can run.
+                NSWorkspace.shared.notificationCenter.removeObserver(
+                    host, name: NSWorkspace.didActivateApplicationNotification, object: nil)
+                NSApp.activate(ignoringOtherApps: true)
+                try await Task.sleep(for: .milliseconds(100))
+                guard MacDesktop.voiceTarget()?.pid == getpid() else { throw CancellationError() }
+                app.currentTarget = { [weak app] in
+                    app?.desktop.commandTarget() == target ? target : nil
+                }
+            }
             app.submitDraft()
         }
         var approvals = 0
         for _ in 0..<700 where app.phase.active {
             try await Task.sleep(for: .milliseconds(40))
+            if scenario == "immediate", MacDesktop.voiceTarget()?.pid == getpid() { continue }
             guard MacDesktop.voiceTarget() == target else { throw CancellationError() }
             if case .approval(let card) = app.phase {
-                guard scenario == "review" || scenario == "changed", card.kind == .action else {
+                guard reviewing, card.kind == .action else {
                     throw FlightError.message("Unexpected approval")
                 }
                 if scenario == "changed" {
@@ -202,6 +244,10 @@ import WebKit
                     try await Task.sleep(for: .milliseconds(200))
                 }
                 approvals += 1
+                if scenario == "immediate" {
+                    NSApp.activate(ignoringOtherApps: true)
+                    try await Task.sleep(for: .milliseconds(100))
+                }
                 app.runner.approve(card)
             }
         }
@@ -218,7 +264,7 @@ import WebKit
         } else {
             guard case .done = app.phase else { throw FlightError.message("Bar result \(app.phase)") }
             try await waitFor(multi ? "done" : "typed")
-            guard !signals.contains("wrong"), approvals == (scenario == "review" ? 4 : 0) else {
+            guard !signals.contains("wrong"), approvals == (reviewing ? 4 : 0) else {
                 throw FlightError.message("Wrong field or review count")
             }
         }

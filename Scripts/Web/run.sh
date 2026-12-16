@@ -19,7 +19,7 @@ cp "$app/Contents/MacOS/WebCheck" "$pad/Contents/MacOS/WebPad"
 sed 's/WebCheck/WebPad/g' "$app/Contents/Info.plist" > "$pad/Contents/Info.plist"
 codesign --force --sign - "$pad"
 if [[ "${WEB_CASE:-}" == all ]]; then
-    for scenario in ordinary focus workflow duplicate occupied review changed voice; do
+    for scenario in ordinary focus workflow duplicate occupied review changed voice immediate dynamic; do
         WEB_CASE="$scenario" "$app/Contents/MacOS/WebCheck" --smoke-test
     done
 else
