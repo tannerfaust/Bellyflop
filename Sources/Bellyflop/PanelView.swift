@@ -19,26 +19,31 @@ struct PanelView: View {
             HStack(spacing: 12) {
                 Dive().frame(width: 28, height: 28).overlay(Grip().frame(width: 32, height: 32)).help(
                     "Drag to a top corner or the center")
+                if app.textOnlyEditor {
+                    Text("Type:").font(.system(size: 16, weight: .medium)).foregroundStyle(scheme.detail)
+                }
                 TextField(
                     "",
                     text: Binding(
-                        get: { editor == app.draftID ? app.draft : "" },
-                        set: { if editor == app.draftID { app.editDraft($0) } }
+                        get: { editor == app.draftID ? app.fieldText : "" },
+                        set: { if editor == app.draftID { app.editField($0) } }
                     )
                 )
                 .font(.system(size: 16, weight: .regular)).textFieldStyle(.plain)
                 .background(alignment: .leading) {
-                    if app.draft.isEmpty {
+                    if app.fieldText.isEmpty {
                         Text(
-                            app.live.map { $0.acceptsVoice ? "Speak or type…" : "Type a request…" }
-                                ?? (busy ? "Change direction…" : "Ask Bellyflop…")
+                            app.textOnlyEditor
+                                ? "Text to type…"
+                                : app.live.map { $0.acceptsVoice ? "Speak or type…" : "Type a request…" }
+                                    ?? (busy ? "Change direction…" : "Ask Bellyflop…")
                         )
                         .font(.system(size: 16)).foregroundStyle(scheme.detail)
                         .allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
                 .focused($editing, equals: editor).onSubmit { if editor == app.draftID { app.submitDraft() } }
-                .accessibilityLabel("Command")
+                .accessibilityLabel(app.textOnlyEditor ? "Text to type" : "Command")
                 .id(editor)
                 if app.live == nil && !app.confirmingLive {
                     if !app.listening && !app.starting && !busy {
@@ -243,6 +248,13 @@ struct PanelView: View {
             .font(.system(size: 12)).padding(.horizontal, 16).padding(.bottom, 10)
         } else if !app.draft.isEmpty {
             HStack(spacing: 10) {
+                if app.textOnlyEditor {
+                    let editor = app.draftID
+                    Button("Show command") { app.showCommand(editor) }
+                        .buttonStyle(.plain).fontWeight(.medium).foregroundStyle(scheme.strong)
+                        .fixedSize().disabled(app.composing)
+                        .help("Edit the whole command, including Type")
+                }
                 if let edit = app.offeredEdit { editButton(edit) }
                 if let hint {
                     Text(verbatim: hint.text)
@@ -382,10 +394,15 @@ struct PanelView: View {
                 HStack {
                     Button(app.live == nil ? "Cancel" : "Stop Live") { app.stop() }.buttonStyle(.plain)
                     if app.canEditTyping(request) {
-                        Button("Edit text") { app.editTyping(request) }
-                            .buttonStyle(.plain).padding(.leading, 8)
-                            .accessibilityHint(
-                                "Withdraws this step and puts the exact text back in the command bar.")
+                        Button {
+                            app.editTyping(request)
+                        } label: {
+                            Text("Edit text").fontWeight(.medium).padding(.horizontal, 8)
+                                .frame(height: 28).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(
+                            "Withdraws this step and puts the exact text back in the command bar.")
                     }
                     Spacer()
                     Button(find?.button ?? request.button) { app.runner.approve(request) }.id(request.id)

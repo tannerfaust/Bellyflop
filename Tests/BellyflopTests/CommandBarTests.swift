@@ -747,6 +747,123 @@ import Testing
         app.stop()
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_TEST_BAR"] == "1"))
+    func replacingTheWholeTypingFieldNeverRunsANewCommand() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 508, height: 280),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = NSHostingView(rootView: PanelView(app: app))
+        view.sizingOptions = []
+        window.contentView = view
+        func currentField() async throws -> NSTextView {
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            view.layoutSubtreeIfNeeded()
+            try #require(!window.isKeyWindow && !window.isVisible)
+            return try #require(window.firstResponder as? NSTextView)
+        }
+        app.editDraft("Type: Old text")
+        _ = try await currentField()
+        app.submitDraft()
+        guard case .approval(let request) = try await next() else {
+            Issue.record("Missing review")
+            return
+        }
+        app.editTyping(request)
+        try #require(try await next() == .idle)
+        let editor = try await currentField()
+        try #require(editor.string == "Old text")
+        for replacement in ["Rewrite this", "Type: 74", "Open Calendar"] {
+            editor.selectAll(nil)
+            editor.insertText(replacement, replacementRange: editor.selectedRange())
+            _ = try await currentField()
+            #expect(app.draft == "Type: " + replacement)
+            #expect(editor.string == replacement)
+        }
+        try #require(app.canSubmitDraft)
+        app.submitDraft()
+        guard case .approval(let fresh) = try await next() else {
+            Issue.record("Expected literal text, never a launch or planner response")
+            return
+        }
+        #expect(fresh.detail == Action.type("Open Calendar").summary)
+        #expect(pad.steps.isEmpty && pad.requests.isEmpty)
+        app.runner.approve(fresh)
+        #expect(try await next() == .done("Typed the requested text."))
+        #expect(pad.steps == [.type("Open Calendar")] && pad.requests.isEmpty)
+    }
+
+    @Test func correctingTextStaysLiteralUntilAnExplicitExit() async throws {
+        app.editDraft("Type: Old")
+        app.submitDraft()
+        guard case .approval(let request) = try await next() else {
+            Issue.record("Missing typing approval")
+            return
+        }
+        app.editTyping(request)
+        try #require(try await next() == .idle)
+        let original = app.draftID
+        for input in ["", " hello", "hello ", "a\nb", String(repeating: "a", count: 4001)] {
+            app.editField(input)
+            #expect(app.textOnlyEditor && app.fieldText == input && !app.canSubmitDraft)
+            #expect(app.draftHint != nil)
+            app.submitDraft()
+        }
+        #expect(pad.steps.isEmpty && pad.requests.isEmpty && app.phase == .idle)
+        for input in ["Stop", "Open Calendar", "Type: 74", "a\u{301}👍🏽"] {
+            app.editField(input)
+            #expect(app.canSubmitDraft && Command.parse(app.draft) == .act(.type(input)))
+        }
+        app.live = LiveSession.sample()
+        #expect(!app.textOnlyEditor && app.fieldText.isEmpty)
+        app.editField("an unrelated question")
+        app.live = nil
+        #expect(app.textOnlyEditor && app.fieldText == "a\u{301}👍🏽")
+        app.changeModelKey({})
+        app.showCommand(original)
+        #expect(app.textOnlyEditor)
+        app.hasMarkedText = { true }
+        app.showCommand(app.draftID)
+        #expect(app.textOnlyEditor && !app.canSubmitDraft)
+        app.hasMarkedText = { false }
+        app.currentTarget = { nil }
+        app.submitDraft()
+        #expect(app.textOnlyEditor && app.fieldText == "a\u{301}👍🏽")
+        let editor = app.draftID
+        app.showCommand(editor)
+        #expect(!app.textOnlyEditor && app.draftID != editor && app.fieldText == app.draft)
+        app.reset()
+        #expect(app.draft.isEmpty && !app.textOnlyEditor)
+    }
+
+    @Test func budgetNamesTheOriginalLaunchWhileANewTitleIsBeingEdited() async throws {
+        app.preferences.useClassifier = true
+        app.preferences.maxCalls = 2
+        app.editDraft("Type an example")
+        app.submitDraft()
+        guard case .approval = try await next() else {
+            Issue.record("Missing first review")
+            return
+        }
+        app.stop()
+        try #require(try await next() == .idle)
+        app.editDraft("Launch “Calendar!”")
+        app.submitDraft()
+        guard case .approval(let budget) = try await next() else {
+            Issue.record("Expected budget prompt")
+            return
+        }
+        try #require(budget.kind == .budget)
+        app.editDraft("Launch “Notes”")
+        let detail = app.approvalDetail(budget)
+        #expect(detail.contains("Open “Calendar!”") && !detail.contains("Notes"))
+        app.stop()
+        #expect(app.draft == "Launch “Notes”" && pad.steps.isEmpty && pad.requests.count == 1)
+    }
+
     @Test func editingPendingTextWithdrawsOnlyItsOwnApproval() async throws {
         app.editDraft("Type in 74")
         app.submitDraft()

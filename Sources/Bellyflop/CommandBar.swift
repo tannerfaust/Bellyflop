@@ -123,7 +123,7 @@ extension AppModel {
             case .act(.type(let text)) = Command.parse(lastRequest),
             current.detail.utf8.elementsEqual(Action.type(text).summary.utf8)
         else { return nil }
-        let corrected = "Type: " + text
+        let corrected = Self.typingPrefix + text
         guard case .act(.type(let parsed)) = Command.parse(corrected), parsed.utf8.elementsEqual(text.utf8)
         else { return nil }
         return corrected
@@ -135,6 +135,40 @@ extension AppModel {
         guard let text = typingDraft(for: request) else { return }
         stop()
         editDraft(text)
+        editingTypedText = true
+        focus()
+    }
+
+    // Select All in a correction must never select the operation itself.
+    private static let typingPrefix = "Type: "
+    var textOnlyEditor: Bool { editingTypedText && live == nil }
+    var fieldText: String {
+        guard textOnlyEditor, draft.utf8.starts(with: Self.typingPrefix.utf8) else { return draft }
+        return String(decoding: draft.utf8.dropFirst(Self.typingPrefix.utf8.count), as: UTF8.self)
+    }
+
+    func editField(_ value: String) {
+        editDraft(textOnlyEditor ? Self.typingPrefix + value : value)
+    }
+
+    var typingIssue: String? {
+        guard textOnlyEditor else { return nil }
+        guard draft.utf8.count <= 4000 + Self.typingPrefix.utf8.count else {
+            return "Shorten the text to 4,000 bytes."
+        }
+        let text = fieldText
+        if text.isEmpty { return "Enter the text to type." }
+        guard (try? Action.type(text).validate()) != nil else { return "Type a single line of text." }
+        guard case .act(.type(let parsed)) = Command.parse(draft), parsed.utf8.elementsEqual(text.utf8)
+        else { return "Remove spaces at the start or end." }
+        return nil
+    }
+
+    func showCommand(_ editor: UUID) {
+        guard editor == draftID, textOnlyEditor, !composing, !hasMarkedText() else { return }
+        let empty = fieldText.isEmpty
+        editingTypedText = false
+        if empty { editDraft("") }
         focus()
     }
 
@@ -319,7 +353,9 @@ extension AppModel {
         guard offeredEdit == edit || builtIns.contains(edit) else { return }
         let before = draft
         draft = edit.text
-        preparingLaunch = !edit.undo && edit.starter == .open
+        // A launch suggestion can be edited just like the Open starter.
+        preparingLaunch =
+            !edit.undo && (edit.starter == .open || Command.literalLaunchTitle(in: edit.text) != nil)
         preview = .read(draft, mode: preferences.mode, suggest: false)
         if !edit.undo {
             preview?.edit = DraftEdit(text: before, undo: true, starter: edit.starter)
@@ -426,6 +462,7 @@ extension AppModel {
 
     var draftHint: BarHint? {
         guard !draft.isEmpty, !hasMarkedText() else { return nil }
+        if let typingIssue { return BarHint(text: typingIssue) }
         // A correction can replace a pending action without another sharing grant.
         // Budget prompts reserve Return for the current request.
         if !ordinaryBar {
@@ -541,10 +578,12 @@ extension AppModel {
             let command = DraftPreview.read(lastRequest, mode: preferences.mode, suggest: false)?.command
         else { return nil }
         if let hint = requirement(for: command) { return BarHint(text: issue, recovery: hint.recovery) }
-        if issue == Inference.classifierSetup, checksNeedSetup {
+        if runner.failedModel == .classifier || (issue == Inference.classifierSetup && checksNeedSetup) {
             return BarHint(text: issue, recovery: .classifier)
         }
-        if issue == Inference.plannerSetup, needsSetup(preferences.planner) {
+        if runner.failedModel == .planner
+            || (issue == Inference.plannerSetup && needsSetup(preferences.planner))
+        {
             return BarHint(text: issue, recovery: .models)
         }
         // Phase exposes only the description. Match the exact DesktopError and
@@ -562,12 +601,7 @@ extension AppModel {
                 text: "Request Screen Recording, then reopen Bellyflop. Quitting clears this draft.",
                 recovery: .permissions)
         }
-        // An unsuccessful edit may have stopped at the field check, before a
-        // classifier call. Do not send someone into setup to fix editor focus.
-        switch command {
-        case .model, .watchUntil: return BarHint(text: issue, recovery: .models)
-        default: return nil
-        }
+        return nil
     }
 
     func keepDraftForSettings() {

@@ -69,6 +69,9 @@ enum Page: String, CaseIterable, Identifiable {
     private var commandDraft = ""
     private var liveDrafts: [LiveEngine: String] = [:]
     private(set) var draftID = UUID()
+    var editingTypedText = false {
+        didSet { if editingTypedText != oldValue { draftID = UUID() } }
+    }
     var draft: String {
         get {
             guard let live else { return commandDraft }
@@ -80,7 +83,10 @@ enum Page: String, CaseIterable, Identifiable {
             } else {
                 commandDraft = newValue
                 // A prefix may disappear temporarily during editing or composition.
-                if newValue.isEmpty { preparingLaunch = false }
+                if newValue.isEmpty {
+                    preparingLaunch = false
+                    editingTypedText = false
+                }
             }
             previewTask?.cancel()
             previewTask = nil
@@ -152,6 +158,7 @@ enum Page: String, CaseIterable, Identifiable {
         switch Command.parse(runner.lastGoal) {
         case .act(.type(let text)): pending = "Type “\(text)”"
         case .find(let text): pending = "Find “\(text)”"
+        case .act(.open(let name)): pending = "Open “\(name)”"
         default: return request.detail
         }
         return "\(request.detail)\nCancel keeps your draft.\nPending · \(pending)"
@@ -189,6 +196,7 @@ enum Page: String, CaseIterable, Identifiable {
         preferences = preview ? Preferences() : Preferences.load()
         guide.onActivity = { [weak self] in self?.sampling = $0 }
         runner.onPhase = { [weak self] in self?.changed($0) }
+        runner.isModelRefusal = ModelClient.isRefusal
         inference.needsSetup = { [weak self] in self?.needsSetup($0) ?? true }
         desktop.onTakeover = { [weak self] in self?.runner.pause() }
         desktop.onEscape = { [weak self] in self?.escape() }
@@ -333,6 +341,7 @@ enum Page: String, CaseIterable, Identifiable {
     }
 
     var canSubmitDraft: Bool {
+        if textOnlyEditor && typingIssue != nil { return false }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         if composing || hasMarkedText() { return isStop(text) }
@@ -395,6 +404,7 @@ enum Page: String, CaseIterable, Identifiable {
             input != nil
             ? .spoken
             : (preparingLaunch && Command.literalLaunchTitle(in: goal) != nil ? .launchStarter : .typed)
+        let correcting = input == nil && textOnlyEditor
         if input == nil {
             draft = ""
             // Keep listening, but callbacks for this phrase can no longer
@@ -413,7 +423,10 @@ enum Page: String, CaseIterable, Identifiable {
             target = currentTarget()
             guard target != nil else {
                 runner.stop()
-                if draft.isEmpty { draft = lastRequest }
+                if draft.isEmpty {
+                    draft = lastRequest
+                    editingTypedText = correcting
+                }
                 voiceIssue = Self.missingTarget
                 return
             }
@@ -450,6 +463,7 @@ enum Page: String, CaseIterable, Identifiable {
         commandDraft = ""
         liveDrafts.removeAll()
         preparingLaunch = false
+        editingTypedText = false
         resetSession()
     }
     /// Changes to routing or accounts clear session grants but keep the draft

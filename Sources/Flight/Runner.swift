@@ -111,6 +111,10 @@ public enum Policy {
         case unverifiedReport = "Unverified model report"
     }
     public private(set) var resultKind = ResultKind.reply
+    /// Only a request or reply failure suggests model setup. Never retain the error or reply.
+    package enum ModelRole { case planner, classifier }
+    package private(set) var failedModel: ModelRole?
+    package var isModelRefusal: (any Error) -> Bool = { _ in false }
     public private(set) var history: [String] = []
     public private(set) var calls = 0
     public private(set) var tokens = 0
@@ -137,6 +141,7 @@ public enum Policy {
         generation &+= 1
         pendingHistoryGoal = nil
         resultKind = .reply
+        failedModel = nil
         if !keepingFindField {
             pendingFindField = nil
             computer.endObservation()
@@ -475,7 +480,15 @@ public enum Policy {
         calls += 1
         phase = .running(request.review ? "Checking the next step…" : "Thinking…")
         try Task.checkCancellation()
-        let reply = try await model.predict(request)
+        let reply: Reply
+        do {
+            reply = try await model.predict(request)
+        } catch {
+            if !Task.isCancelled, !(error is CancellationError), !isModelRefusal(error) {
+                failedModel = request.review ? .classifier : .planner
+            }
+            throw error
+        }
         try Task.checkCancellation()
         tokens += min(max(0, reply.tokens), 10_000_000)
         return reply.text
@@ -533,7 +546,8 @@ public enum Policy {
                 field = pendingFindField
             } else {
                 let origin = try await directScene()
-                try await perform(.key("cmd+f"), goal, origin, settings, direct: true)
+                try await perform(
+                    .key("cmd+f"), goal, origin, settings, direct: true, followedBySearchText: true)
                 field = try await findField(after: origin)
             }
             pendingFindField = field
@@ -615,7 +629,12 @@ public enum Policy {
                 do {
                     action = try Planner.decode(reply)
                     break
-                } catch  where attempt == 0 { correction = error.localizedDescription }
+                } catch  where attempt == 0 {
+                    correction = error.localizedDescription
+                } catch {
+                    failedModel = .planner
+                    throw error
+                }
             }
             guard let action else { throw FlightError.message("No step returned.") }
             if settings.sight == .off && action.target != nil {
@@ -704,7 +723,12 @@ public enum Policy {
                 continue
             }
             let reply = try await predict(request, settings: settings)
-            if let result = try Planner.watchResult(reply) { return result }
+            do {
+                if let result = try Planner.watchResult(reply) { return result }
+            } catch {
+                failedModel = .planner
+                throw error
+            }
             lastWait = request
         }
         throw FlightError.message("Stopped watching at the step limit without seeing the change.")
@@ -788,7 +812,7 @@ public enum Policy {
     }
     private func perform(
         _ action: Action, _ goal: String, _ frame: Observation, _ settings: Settings, direct: Bool,
-        live: Bool = false, clickLabel: String? = nil
+        live: Bool = false, clickLabel: String? = nil, followedBySearchText: Bool = false
     ) async throws {
         try Task.checkCancellation()
         try action.validate()
@@ -801,7 +825,11 @@ public enum Policy {
                 goal: goal, action: action, app: frame.app, rules: settings.rules)
             let reply = try await predict(
                 review, settings: settings, liveReview: live, typingTarget: typingTarget)
-            guard let result = try? Planner.verdict(reply), result != .block else {
+            guard let result = try? Planner.verdict(reply) else {
+                failedModel = .classifier
+                throw FlightError.message("The classifier returned an invalid verdict.")
+            }
+            guard result != .block else {
                 throw FlightError.message("The classifier didn’t approve this step.")
             }
             if result == .review { decision = .review }
@@ -821,6 +849,12 @@ public enum Policy {
         try Task.checkCancellation()
         phase = .running(String(action.summary.prefix(100)))
         try Task.checkCancellation()
+        // The checker may disappear while the shortcut is under review.
+        // Don't open Find if checking its text is already impossible.
+        if followedBySearchText && settings.classifier {
+            try model.validate(review: true)
+            try Task.checkCancellation()
+        }
         if action.controlsMac { inputStarted = true }
         if case .sketch(let marks, _) = action {
             for mark in marks {

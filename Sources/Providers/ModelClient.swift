@@ -68,6 +68,10 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             endpoint: endpoint, key: try key.flatMap { $0.isEmpty ? nil : try Endpoint.validatedKey($0) })
     }
 
+    package static func isRefusal(_ error: any Error) -> Bool {
+        (error as? ProviderError) == .refused
+    }
+
     /// Check a proposed selection without credentials, discovery or a request.
     package func validatedModelID(_ value: String) throws -> String {
         try server.endpoint.modelID(value)

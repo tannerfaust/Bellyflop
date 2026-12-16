@@ -10,7 +10,7 @@ From a blank document, click where you want text to go. Press **⌃⌥Space**. I
 
 **Enter exact text.** Try `Enter ‘Blue note’ here` or `Put «First  line!» in the active field`. Accept the editable Type command with ⌘Return, then press Return to review. If you already know the text, use `Type: 74`. The command `Type in 74` includes the word “in”.
 
-**Correct a typing review.** Choose **Edit text** to withdraw a pending typed command. Change the words after `Type:`, select the destination field and return to the bar. Press Return and check the new review. The button is hidden when another draft is in progress.
+**Correct a typing review.** Choose **Edit text** to withdraw a pending typed command. Only the words to type are editable, even with Select All. Select the destination field, return to the bar and press Return for a fresh review. **Show command** lets you change the whole command. Edit text is hidden while another draft is in progress.
 
 **Correct a pending search.** While reviewing the search text, type a replacement such as `Find: velvet.` in the bar and press Return. Check the new text before allowing it. This keeps the verified Find field and avoids a second ⌘F. A new spoken request, a field change or Stop ends this correction.
 

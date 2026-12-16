@@ -87,6 +87,7 @@ import SwiftUI
                 ("LivePaused", Phase.paused), ("LivePausedLight", Phase.paused),
                 ("LiveMuted", Phase.idle), ("LiveMutedWorking", Phase.idle),
                 ("Review", .approval(Approval("Review · Notes", "Type “Lunch with Ada at noon”"))),
+                ("EditTextLight", .idle),
                 ("Answer", .done("Choose Format, then select Bold. You can also press ⌘B.")),
                 ("Long", .done(String(repeating: "Go to the next page. ", count: 70))),
                 ("Listening", .running("Reading the screen…")),
@@ -97,6 +98,9 @@ import SwiftUI
                 if !name.hasSuffix("Light") { app.preferences.sight = .vision }
                 switch name {
                 case "Review": app.lastRequest = "Type Lunch with Ada at noon"
+                case "EditTextLight":
+                    app.editDraft("Type: Lunch with Ada at noon")
+                    app.editingTypedText = true
                 case "Choices", "ChoicesLight", "ChoicesOffLight":
                     app.installed = false
                     app.preferences.mode = .review
