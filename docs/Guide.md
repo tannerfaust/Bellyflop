@@ -6,6 +6,8 @@ From a blank document, click where you want text to go. Press **⌃⌥Space**. I
 
 **Open Safari** and **Find in app** also prepare editable drafts. For example, select **Find in app** and enter `Terms and conditions` after `Find: `. Press Return to run the draft. Find opens the active app’s Find bar with **⌘F**. In Review, check the shortcut first, then the search text. Bellyflop only offers the text when a new Find field appears in the same window. It never presses Return to submit a search. If Find was already open before the request, click its field and use `Type` instead.
 
+**Search for a phrase.** Try `On this page, find the words pine ridge` or `Find “Wait, then press Return!” in the active app`. The bar offers an editable Find command. Quotes keep punctuation and spacing inside the search.
+
 **Correct a pending search.** While reviewing the search text, type a replacement such as `Find: velvet.` in the bar and press Return. Check the new text before allowing it. This keeps the verified Find field and avoids a second ⌘F. A new spoken request, a field change or Stop ends this correction.
 
 These built-ins work with **Screen off**. App input requires Accessibility. **Guide** only explains and annotates. Pick **Review** to control apps. **Settings → Start** shows the selected planner, speech engine, Live engine and any action reviewer. The microphone button listens for ordinary commands. **Live** asks separately to share the entire display and processes voice and screen together.

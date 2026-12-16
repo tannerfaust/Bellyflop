@@ -21,6 +21,13 @@ extension Command {
         }) {
             request = instruction(String(request.dropFirst(prefix.count)))
         }
+        if let value = Intent.scopedFind(request) {
+            let draft = "Find: " + value
+            guard case .find(let parsed) = parse(draft), parsed.utf8.elementsEqual(value.utf8) else {
+                return nil
+            }
+            return draft
+        }
         for (phrase, written) in [("where's ", "where is "), ("read what's ", "read what is ")] {
             let start = request.prefix(phrase.count).lowercased().replacingOccurrences(of: "’", with: "'")
             if start == phrase { request = written + request.dropFirst(phrase.count) }
@@ -171,6 +178,13 @@ private enum Intent: Sendable {
         "twice", "thrice", "during", "pending", "tomorrow", "later", "afterwards",
     ]
 
+    private static func allowed(_ words: [String]) -> Bool {
+        exclusions.isDisjoint(with: words)
+            && !words.contains(where: { word in
+                word.contains("-") && word.split(separator: "-").contains { exclusions.contains(String($0)) }
+            })
+    }
+
     private typealias Candidate = (text: String, command: Command)
 
     /// Keep the original substring, including any whitespace in the target.
@@ -181,17 +195,13 @@ private enum Intent: Sendable {
 
     static func draft(_ original: [Substring]) -> (text: String, command: Command)? {
         let words = original.map { $0.lowercased() }
-        guard exclusions.isDisjoint(with: words),
-            !words.contains(where: { word in
-                word.contains("-") && word.split(separator: "-").contains { exclusions.contains(String($0)) }
-            })
-        else { return nil }
         if let range = queryRange(words) {
-            let query = words[range]
-            guard validQuery(query) else { return nil }
+            let marked = ["word", "term", "phrase"].contains(words[range.lowerBound - 1])
+            guard validQuery(original[range], marked: marked) else { return nil }
             let value = text(original[range])
             return ("Search for " + value, .find(value))
         }
+        guard allowed(words) else { return nil }
         if let launch = launchDraft(words, original) { return launch }
         if readsScreen(words) { return ("Read screen", .read) }
         if let pointer = pointerDraft(words, original) { return pointer }
@@ -207,6 +217,49 @@ private enum Intent: Sendable {
         "this document", "the document", "the current document", "the active document",
         "this app", "the current app", "the active app", "this window",
     ]
+
+    private static let findFrames = scopes.filter { $0 != "the page" && $0 != "the document" }
+        .flatMap { noun -> [(String, String)] in
+            let scope = (noun.hasSuffix("page") ? "on " : "in ") + noun
+            return [
+                ("find \(scope) ", ""), ("\(scope) find ", ""), ("\(scope), find ", ""),
+                ("find ", " \(scope)"),
+            ]
+        }
+
+    // Require a complete local frame outside a single literal. Only the
+    // wrapper may lose punctuation. A trailing unquoted token cannot.
+    static func scopedFind(_ request: String) -> String? {
+        let punctuated = request.last.map { ".!?".contains($0) } == true
+        let body = request.dropLast(punctuated ? 1 : 0)
+        let lower = body.lowercased()
+        guard lower.hasPrefix("find ") || lower.hasPrefix("in ") || lower.hasPrefix("on "),
+            let (prefix, suffix) = findFrames.first(where: {
+                lower.hasPrefix($0.0) && ($0.1.isEmpty || lower.hasSuffix($0.1))
+            })
+        else { return nil }
+        let raw = String(body.dropFirst(prefix.count).dropLast(suffix.count)).trimmed
+        let marked = raw.lowercased().hasPrefix("the words ")
+        let value = marked ? String(raw.dropFirst("the words ".count)).trimmed : raw
+        if let literal = Command.quotedTitle(value) {
+            guard
+                !literal.contains(where: {
+                    $0 != "’" && (Command.titleQuotes[$0] != nil || Command.titleQuotes.values.contains($0))
+                })
+            else { return nil }
+            return literal
+        }
+        // Other trailing-scope forms keep their existing Search for draft.
+        // For two unquoted terms require a marker or a numbered identifier.
+        // Longer spans and descriptions need explicit quotes.
+        let words = value.split(separator: " ")
+        guard words.count <= 2, suffix.isEmpty ? !punctuated : marked,
+            marked || words.count == 1 || value.contains(where: { $0.isNumber }),
+            value.allSatisfy({ $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" }),
+            validQuery(words[...], marked: marked)
+        else { return nil }
+        return value
+    }
 
     private static func queryRange(_ words: [String]) -> Range<Int>? {
         if words.first == "search", let end = words.firstIndex(of: "for"), end + 1 < words.count {
@@ -248,15 +301,33 @@ private enum Intent: Sendable {
         "who", "where", "whether", "why", "what", "how", "which",
     ]
 
-    private static func validQuery(_ query: ArraySlice<String>) -> Bool {
-        guard let first = query.first, query.count <= 6, !indirect.contains(first),
-            !["out", "similar", "next", "newest"].contains(first),
+    private static func validQuery(_ original: ArraySlice<Substring>, marked: Bool) -> Bool {
+        let query = original.map { $0.lowercased() }
+        // Unmarked descriptions and quantities don't name a literal.
+        // Require a title or an identifier and decline common categories.
+        if !marked {
+            guard original.allSatisfy({ $0.first?.isUppercase == true || $0.first?.isNumber == true }),
+                original.count == 1 || original.first?.first?.isNumber != true,
+                ![
+                    "errors", "mistakes", "issues", "typos", "links", "details", "numbers", "addresses",
+                    "prices", "tasks", "duplicates", "problems",
+                ].contains(query.last ?? "")
+            else { return false }
+        }
+        // A participle after “the words” may introduce a condition, e.g.
+        // “sorted alphabetically”. These phrases need explicit quotes.
+        guard let first = query.first, query.count <= 6, allowed(query), !indirect.contains(first),
+            !marked || query.count == 1 || (first != "written" && !(first.count > 3 && first.hasSuffix("ed"))),
+            !["out", "similar", "next", "newest", "i", "we", "you", "they", "he", "she"].contains(first),
             !descriptors.contains(query.last ?? ""), captionWords.isDisjoint(with: query),
             !query.contains(where: {
                 [
                     "press", "click", "type", "copy", "send", "delete", "translate", "in", "on", "within",
                     "using", "from", "to", "by", "for", "similar", "under", "marked", "containing",
-                    "online", "next", "only", "as", "instead", "except",
+                    "online", "next", "only", "as", "instead", "except", "that", "which", "with",
+                    "starting", "ending", "beginning", "like", "near", "above", "below", "around", "between",
+                    "highlighted", "matching", "please", "now", "scroll", "open", "select", "launch",
+                    "search", "find", "replace", "paste", "tap",
                 ].contains($0)
             })
         else { return false }
