@@ -388,7 +388,10 @@ public enum Policy {
 
     private enum Purpose { case planning, check, liveCheck }
 
-    private func authorize(_ settings: Settings, for purpose: Purpose = .planning) async throws {
+    /// Returns whether a sharing or budget prompt interrupted this request.
+    @discardableResult
+    private func authorize(_ settings: Settings, for purpose: Purpose = .planning) async throws -> Bool {
+        var prompted = false
         try Task.checkCancellation()
         try checkBudget(settings)
         switch (purpose, settings.classifierSharing) {
@@ -399,6 +402,7 @@ public enum Policy {
                         "Check this step with \(destination)?",
                         "Share this request’s transcript, app name, classifier rules and proposed step with the classifier. No screen or audio is sent to it.",
                         button: "Share once", kind: .sharing))
+                prompted = true
             }
         case (.check, .local):
             break
@@ -410,6 +414,7 @@ public enum Policy {
                         "The classifier receives your request, app name, rules and proposed action, including text to type. It receives no screen images or audio.",
                         button: "Allow session", kind: .sharing))
                 allowedClassifier = host
+                prompted = true
             }
         case (.planning, _), (.check, .withPlanner):
             if let destination = settings.destination, allowedDestination != destination {
@@ -419,6 +424,7 @@ public enum Policy {
                         "The planner can receive requests, preferences, recent turns and selected screen context. Check visible windows for private content. Audio stays on this Mac.",
                         button: "Allow session", kind: .sharing))
                 allowedDestination = destination
+                prompted = true
             }
         }
         if calls >= settings.maxCalls / 2 + settings.maxCalls % 2 && !halfwayAcknowledged {
@@ -428,7 +434,9 @@ public enum Policy {
                     "\(calls) of \(settings.maxCalls) requests used. Provider charges may apply.",
                     button: "Continue", kind: .budget))
             halfwayAcknowledged = true
+            prompted = true
         }
+        return prompted
     }
 
     private func confirmSharing(
@@ -448,11 +456,14 @@ public enum Policy {
                 displayID: frame.displayID, button: "Share here", kind: .sharing))
     }
 
-    private func predict(_ request: Request, settings: Settings, liveReview: Bool = false) async throws
-        -> String
-    {
+    private func predict(
+        _ request: Request, settings: Settings, liveReview: Bool = false, typingTarget: Observation? = nil
+    ) async throws -> String {
         let purpose: Purpose = liveReview ? .liveCheck : request.review ? .check : .planning
-        try await authorize(settings, for: purpose)
+        if try await authorize(settings, for: purpose), let typingTarget {
+            // Focus can move during consent. Recheck before sending any text or charging a call.
+            try computer.checkTypingTarget(on: typingTarget)
+        }
         calls += 1
         phase = .running(request.review ? "Checking the next step…" : "Thinking…")
         try Task.checkCancellation()
@@ -772,18 +783,20 @@ public enum Policy {
         try action.validate()
         var decision = Policy.decision(action, mode: settings.mode, direct: direct)
         if decision == .block { throw Self.guideOnly }
-        if case .type = action { try computer.checkTypingTarget(on: frame) }
+        let typingTarget: Observation? = if case .type = action { frame } else { nil }
+        if let typingTarget { try computer.checkTypingTarget(on: typingTarget) }
         if action.controlsMac && settings.classifier {
             let review = Planner.classification(
                 goal: goal, action: action, app: frame.app, rules: settings.rules)
-            let reply = try await predict(review, settings: settings, liveReview: live)
+            let reply = try await predict(
+                review, settings: settings, liveReview: live, typingTarget: typingTarget)
             guard let result = try? Planner.verdict(reply), result != .block else {
                 throw FlightError.message("The classifier didn’t approve this step.")
             }
             if result == .review { decision = .review }
         }
         if decision == .review {
-            if settings.classifier, case .type = action { try computer.checkTypingTarget(on: frame) }
+            if settings.classifier, let typingTarget { try computer.checkTypingTarget(on: typingTarget) }
             let label =
                 clickLabel ?? action.target.map { String(computer.label(at: $0, in: frame).prefix(80)) } ?? ""
             let target = label.isEmpty ? "" : " near “\(label)”"
