@@ -15,6 +15,7 @@ struct PanelView: View {
     var body: some View {
         let editor = app.draftID
         VStack(alignment: .leading, spacing: 0) {
+            let hint = app.draftHint
             HStack(spacing: 12) {
                 Dive().frame(width: 28, height: 28).overlay(Grip().frame(width: 32, height: 32)).help(
                     "Drag to a top corner or the center")
@@ -80,12 +81,17 @@ struct PanelView: View {
                             canSubmit ? scheme.strong : scheme.strong.opacity(0.07), in: Circle())
                     }.buttonStyle(.plain).disabled(!canSubmit).accessibilityLabel("Send")
                         .accessibilityHint(
-                            app.draftHint?.recovery == .models
+                            hint?.recovery == .models
                                 ? "Shows built-in commands without sending your request." : "")
                 }
             }
             .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 12)
-            if app.ordinaryBar { suggestions }
+            .onChange(of: app.editAnnouncement ?? hint?.findAnnouncement) { _, message in
+                guard !app.previewing, let message, NSWorkspace.shared.isVoiceOverEnabled
+                else { return }
+                AccessibilityNotification.Announcement(message).post()
+            }
+            if app.ordinaryBar { suggestions(hint) }
             if let live = app.live { LiveStrip(session: live) }
             if app.confirmingLive { LiveConsent(app: app) }
             if app.listening {
@@ -160,17 +166,29 @@ struct PanelView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    let destinations = app.preferences.destinations
+                    let link = app.barModelLink(hint)
+                    let correcting = hint?.findChecker != nil && !app.ordinaryBar
+                    let settings = busy ? "Stop and open Classifier settings." : "Open Classifier settings."
+                    let details =
+                        hint?.findChecker.map {
+                            "\($0) can receive your search, app name, rules and proposed action before review. "
+                                + settings
+                        } ?? (link.classifier ? settings : "Models and routing")
                     Button {
-                        app.showModels()
+                        app.showModels(classifier: link.classifier)
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: destinations.isEmpty ? "desktopcomputer" : "network")
-                            Text(verbatim: app.barModelLabel(destinations))
-                                .lineLimit(destinations.isEmpty ? 1 : 2).truncationMode(.middle)
-                                .multilineTextAlignment(.trailing)
-                        }.foregroundStyle(destinations.isEmpty ? scheme.detail : scheme.notice)
-                    }.buttonStyle(.plain).help("Models and routing")
+                            Image(systemName: link.remote ? "network" : "desktopcomputer")
+                            VStack(alignment: .trailing, spacing: 0) {
+                                Text(verbatim: link.label)
+                                    .lineLimit(link.remote && !correcting ? 2 : 1).truncationMode(.middle)
+                                    .multilineTextAlignment(.trailing)
+                                if correcting { Text("Can see search before review") }
+                            }
+                        }.foregroundStyle(link.remote ? scheme.notice : scheme.detail)
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel(link.label)
+                        .accessibilityHint(details).help(details)
                 }
                 PanelButton(icon: "gearshape", hint: "Settings (⌘,)") { app.openSettings(.start) }
                 PanelButton(icon: "xmark", hint: "Close and stop") { app.hidePanel() }
@@ -195,11 +213,6 @@ struct PanelView: View {
         .onChange(of: app.ordinaryBar) { _, ready in
             if ready { app.refreshBarHint() }
         }
-        .onChange(of: app.editAnnouncement) { _, message in
-            guard !app.previewing, let message, NSWorkspace.shared.isVoiceOverEnabled
-            else { return }
-            AccessibilityNotification.Announcement(message).post()
-        }
         .onChange(of: app.findReview?.id) { _, _ in
             guard !app.previewing, let review = app.findReview, NSWorkspace.shared.isVoiceOverEnabled
             else { return }
@@ -213,9 +226,9 @@ struct PanelView: View {
         }
     }
 
-    @ViewBuilder private var suggestions: some View {
+    @ViewBuilder private func suggestions(_ hint: BarHint?) -> some View {
         let choices = app.builtIns
-        if !choices.isEmpty, let hint = app.draftHint {
+        if !choices.isEmpty, let hint {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 10) {
                     if let undo = app.offeredEdit, undo.undo {
@@ -231,7 +244,7 @@ struct PanelView: View {
         } else if !app.draft.isEmpty {
             HStack(spacing: 10) {
                 if let edit = app.offeredEdit { editButton(edit) }
-                if let hint = app.draftHint {
+                if let hint {
                     Text(verbatim: hint.text)
                         .lineLimit(app.localAlternative == nil ? 2 : 3).truncationMode(.middle).help(hint.text)
                         .fixedSize(horizontal: false, vertical: true)

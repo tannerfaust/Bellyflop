@@ -189,6 +189,7 @@ enum Page: String, CaseIterable, Identifiable {
         preferences = preview ? Preferences() : Preferences.load()
         guide.onActivity = { [weak self] in self?.sampling = $0 }
         runner.onPhase = { [weak self] in self?.changed($0) }
+        inference.needsSetup = { [weak self] in self?.needsSetup($0) ?? true }
         desktop.onTakeover = { [weak self] in self?.runner.pause() }
         desktop.onEscape = { [weak self] in self?.escape() }
         voice.onEvent = { [weak self] event in self?.onVoice(event) }
@@ -657,6 +658,7 @@ enum Page: String, CaseIterable, Identifiable {
                 installTask = nil
             }
             do {
+                let model = try route.validatedModelID()
                 if route.connection == .managed && !Runtime.installed {
                     modelStatus = "Downloading and verifying Ollama…"
                     try await inference.runtime.install()
@@ -665,7 +667,7 @@ enum Page: String, CaseIterable, Identifiable {
                 try Task.checkCancellation()
                 let client = try await route.client(inference.runtime)
                 modelStatus = "Downloading \(route.model)…"
-                try await client.pull(model: route.model) { [self] update in
+                try await client.pull(model: model) { [self] update in
                     Task { @MainActor in
                         guard self.pulling else { return }
                         self.pullFraction = update.fraction

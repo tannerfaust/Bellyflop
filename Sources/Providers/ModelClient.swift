@@ -68,6 +68,11 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
             endpoint: endpoint, key: try key.flatMap { $0.isEmpty ? nil : try Endpoint.validatedKey($0) })
     }
 
+    /// Check a proposed selection without credentials, discovery or a request.
+    package func validatedModelID(_ value: String) throws -> String {
+        try server.endpoint.modelID(value)
+    }
+
     /// A supplied schema must be a JSON object. Native Ollama receives the schema and hosted
     /// GPT-6 Luna uses JSON mode. Callers must validate every reply before interpreting actions.
     public func complete(
@@ -75,7 +80,7 @@ public struct ModelClient: Sendable, CustomDebugStringConvertible {
         schema: Data? = nil, maxTokens: Int = 1024
     ) async throws -> ModelReply {
         try Task.checkCancellation()
-        let model = try server.endpoint.modelID(model)
+        let model = try validatedModelID(model)
         guard (1...32_768).contains(maxTokens), system.utf8.count + prompt.utf8.count <= 262_144,
             jpeg?.count ?? 0 <= 5 * 1024 * 1024, schema?.count ?? 0 <= 131_072
         else { throw ProviderError.tooLarge }

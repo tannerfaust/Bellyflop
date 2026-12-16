@@ -615,6 +615,57 @@ import Testing
         #expect(pad.observations == 0 && pad.requests.isEmpty && pad.steps.isEmpty)
     }
 
+    @Test func findNamesItsCheckerBeforePreviewAndOpensItsSettings() async {
+        var page: Page?
+        app.openSettings = { page = $0 }
+        app.preferences.planner = Route(.openAI)
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.compatible)
+        app.preferences.classifier.url = "https://checks.example:9443/v1"
+        app.preferences.classifier.model = "test-checker"
+        app.editDraft("Find: Café")
+        let immediate = app.draftHint
+        #expect(immediate?.text == "Return may send your search to checks.example:9443 before review.")
+        let link = app.barModelLink(immediate)
+        #expect(link.label == "Checks · checks.example:9443" && link.classifier && link.remote)
+        await app.previewTask?.value
+        #expect(app.draftHint == immediate)
+        app.showModels(classifier: link.classifier)
+        #expect(page == .models && app.showActionChecks && app.draft == "Find: Café")
+        app.preferences.classifier.model = ""
+        #expect(app.draftHint?.recovery == .classifier && app.barModelLink(app.draftHint).classifier)
+        #expect(pad.requests.isEmpty && pad.steps.isEmpty)
+    }
+
+    @Test func findCorrectionDisclosesTheExistingGrantBeforeReturn() async throws {
+        app.preferences.useClassifier = true
+        app.preferences.classifier = Route(.openAI)
+        app.editDraft("Find: Coral")
+        let original = app.draftHint
+        app.submitDraft()
+        guard case .approval(let grant) = try await next() else {
+            Issue.record("Missing grant")
+            return
+        }
+        try #require(grant.kind == .sharing && pad.requests.isEmpty)
+        app.runner.approve(grant)
+        guard case .approval(let first) = try await next() else {
+            Issue.record("Missing review")
+            return
+        }
+        #expect(first.kind == .action && pad.requests.count == 1)
+        app.editDraft("Find: Quartz")
+        #expect(!app.ordinaryBar && app.draftHint == original && original?.findChecker == "api.openai.com")
+        app.submitDraft()
+        guard case .approval(let revised) = try await next() else {
+            Issue.record("Missing correction")
+            return
+        }
+        #expect(revised.kind == .action && pad.requests.count == 2)
+        #expect(pad.requests.last?.prompt.contains("Quartz") == true && pad.steps.isEmpty)
+        app.runner.stop()
+    }
+
     @Test func longUnknownRequestNeverDependsOnTheSuggestionLimit() async throws {
         app.modelsRoute = app.preferences.planner
         app.preferences.sight = .vision

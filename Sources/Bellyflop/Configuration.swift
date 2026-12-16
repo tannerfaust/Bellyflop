@@ -58,11 +58,21 @@ struct Route: Equatable, Codable, Sendable {
     }
     var canStoreKey: Bool { connection.kind != .ollama }
     var title: String { model.isEmpty ? connection.rawValue : model }
-    @MainActor func client(_ runtime: Runtime) async throws -> ModelClient {
-        if connection == .managed {
-            guard url == Runtime.base else { throw FlightError.message("Invalid local runtime address.") }
-            try await runtime.start()
+
+    @MainActor private func checkOrigin() throws {
+        if connection == .managed, url != Runtime.base {
+            throw FlightError.message("Invalid local runtime address.")
         }
+    }
+
+    @MainActor func validatedModelID() throws -> String {
+        try checkOrigin()
+        return try ModelClient(kind: connection.kind, baseURL: url).validatedModelID(model)
+    }
+
+    @MainActor func client(_ runtime: Runtime) async throws -> ModelClient {
+        try checkOrigin()
+        if connection == .managed { try await runtime.start() }
         try Task.checkCancellation()
         let key = canStoreKey ? try ModelKeychain.read(kind: connection.kind, baseURL: url) : nil
         if remote && key == nil && [.openAI, .anthropic].contains(connection) {
@@ -73,7 +83,7 @@ struct Route: Equatable, Codable, Sendable {
 
     /// Test and live requests share the same provider options and token limits.
     @MainActor func predict(_ request: Request, runtime: Runtime) async throws -> ModelReply {
-        guard !model.isEmpty else { throw FlightError.message("Choose a model in Settings → Models.") }
+        let model = try validatedModelID()
         let client = try await client(runtime)
         return try await client.complete(
             model: model, system: request.system, prompt: request.prompt,
@@ -224,6 +234,16 @@ struct Preferences: Codable, Equatable {
     let runtime: Runtime
     init(runtime: Runtime = Runtime()) { self.runtime = runtime }
     var config = Preferences()
+    var needsSetup: (Route) -> Bool = { (try? $0.validatedModelID()) == nil }
+    static let classifierSetup = "Action checks need a model."
+    static let plannerSetup = "Choose a model in Settings → Models."
+
+    func validate(review: Bool) throws {
+        if needsSetup(review ? config.classifier : config.planner) {
+            throw FlightError.message(review ? Self.classifierSetup : Self.plannerSetup)
+        }
+    }
+
     func predict(_ request: Request) async throws -> Reply {
         let route = request.review ? config.classifier : config.planner
         let result = try await route.predict(request, runtime: runtime)

@@ -19,7 +19,13 @@ public struct Reply: Sendable {
 
 /// A provider can return data only. Only the runner has access to the computer.
 @MainActor public protocol Reasoner: AnyObject {
+    /// Synchronous local checks only, before sharing or spending a request.
+    func validate(review: Bool) throws
     func predict(_ request: Request) async throws -> Reply
+}
+
+extension Reasoner {
+    public func validate(review: Bool) throws {}
 }
 
 public enum Verdict: String, Sendable { case allow, review, block }

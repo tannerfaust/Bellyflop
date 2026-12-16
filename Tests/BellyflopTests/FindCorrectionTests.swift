@@ -78,6 +78,8 @@ import Testing
     func submittedCorrectionRechecksTheSameFieldWithoutRepeatingFind(_ mode: Mode) async throws {
         defer { app.runner.stop() }
         app.preferences.mode = mode
+        // The managed planner is absent. The independent reviewer is configured.
+        app.preferences.classifier = Route(.ollama)
         app.preferences.useClassifier = mode == .review
         var obsolete = try await pendingFind()
         for query in ["velvet", "velvet."] {
@@ -98,6 +100,21 @@ import Testing
         #expect(page.actions == [.key("cmd+f"), .type("velvet.")])
         #expect(page.checks == (mode == .review ? 4 : 0))
         #expect(!app.runner.history.contains { $0.lowercased().contains("velvet") })
+    }
+
+    @Test func reviewerBecomingUnavailableWithdrawsThePriorSearch() async throws {
+        defer { app.runner.stop() }
+        app.installed = true
+        app.preferences.useClassifier = true
+        let obsolete = try await pendingFind()
+        let priorChecks = page.checks
+        app.installed = false
+        app.editDraft("Find: velvet.")
+        app.submitDraft()
+        app.runner.approve(obsolete)
+        #expect(try await next() == .idle)
+        #expect(app.draft == "Find: velvet." && app.draftHint?.recovery == .classifier)
+        #expect(page.actions == [.key("cmd+f")] && page.checks == priorChecks)
     }
 
     @Test(arguments: [true, false])

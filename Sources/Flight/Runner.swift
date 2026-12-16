@@ -220,7 +220,10 @@ public enum Policy {
         default: return
         }
         guard settings.mode != .guide else { throw Self.guideOnly }
-        if settings.classifier { try checkBudget(settings) }
+        if settings.classifier {
+            try model.validate(review: true)
+            try checkBudget(settings)
+        }
     }
 
     public func submit(
@@ -395,6 +398,7 @@ public enum Policy {
     private func authorize(_ settings: Settings, for purpose: Purpose = .planning) async throws -> Bool {
         var prompted = false
         try Task.checkCancellation()
+        try model.validate(review: purpose != .planning)
         try checkBudget(settings)
         switch (purpose, settings.classifierSharing) {
         case (.liveCheck, _):
@@ -438,6 +442,8 @@ public enum Policy {
             halfwayAcknowledged = true
             prompted = true
         }
+        // The managed model list may have changed during approval.
+        if prompted { try model.validate(review: purpose != .planning) }
         return prompted
     }
 

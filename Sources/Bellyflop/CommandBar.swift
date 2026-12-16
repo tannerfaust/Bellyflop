@@ -1,6 +1,5 @@
 import Flight
 import Foundation
-import Providers
 
 /// A button belongs to one edit of the field. Deleting and retyping the same
 /// words must not make an old button valid again.
@@ -77,6 +76,8 @@ struct BarHint: Equatable {
 
     let text: String
     var recovery: Recovery?
+    var findChecker: String?
+    var findAnnouncement: String? { findChecker == nil ? nil : text }
 }
 
 /// Count operations, not consent prompts. Assist may open Find directly,
@@ -223,15 +224,17 @@ extension AppModel {
     /// Return and Send may arrive before the debounce finishes. Reuse a
     /// visible button, or compute the same bounded edit now. Never apply it.
     func offerLocalEdit(for command: Command) -> Bool {
+        guard ordinaryInput, pendingBudget == nil else { return false }
         switch command {
-        case .model, .watchUntil: break
-        default: return false
+        case .model, .watchUntil:
+            guard needsSetup(preferences.planner) else { return false }
+        default:
+            guard command.controlsApp, checksNeedSetup else { return false }
         }
-        guard ordinaryInput, pendingBudget == nil, needsSetup(preferences.planner) else { return false }
         // A typed correction supersedes the previous step even when the new
         // request stays in the bar and never reaches Runner.submit.
         if phase.active || phase == .paused { runner.stop() }
-        if draft.utf8.count > 8000 || preview?.choices.isEmpty == false { return true }
+        if command.controlsApp || draft.utf8.count > 8000 || preview?.choices.isEmpty == false { return true }
         let prior = offeredEdit
         if let prior, !prior.undo {
             if preview?.alternative == nil { preview?.alternative = Command.parse(prior.text) }
@@ -298,20 +301,18 @@ extension AppModel {
     }
 
     func needsSetup(_ route: Route) -> Bool {
-        guard !route.model.isEmpty, !route.url.isEmpty else { return true }
-        guard route.connection == .managed else {
-            return (try? ModelClient(kind: route.connection.kind, baseURL: route.url)) == nil
-        }
-        guard installed, route.url == Runtime.base else { return true }
+        guard let id = try? route.validatedModelID() else { return true }
+        guard route.connection == .managed else { return false }
+        guard installed else { return true }
         return modelsRoute?.url == route.url && modelsRoute?.connection == route.connection
-            && !modelList.contains(route.model)
+            && !modelList.contains(id)
     }
 
     func barModelLabel(_ destinations: [String]) -> String {
         let planner = preferences.planner
         let needsModel = needsSetup(planner)
         if !destinations.isEmpty {
-            let role = preferences.useClassifier && !planner.remote ? "Checks · " : ""
+            let role = checksOnly ? "Checks · " : ""
             return (needsModel ? "Set up AI · " : "") + role + destinations.joined(separator: " + ")
         }
         if needsModel { return "Set up AI" }
@@ -323,7 +324,7 @@ extension AppModel {
 
     private func modelHint(_ route: Route, classifier: Bool = false) -> BarHint {
         if needsSetup(route) {
-            if classifier { return BarHint(text: "Action checks need a model.", recovery: .classifier) }
+            if classifier { return BarHint(text: Inference.classifierSetup, recovery: .classifier) }
             return BarHint(
                 text: offeredEdit?.undo == false
                     ? "Choose Edit, then Return. The original needs AI."
@@ -335,6 +336,27 @@ extension AppModel {
         }
         let name = route.connection == .managed ? route.barName : route.host
         return BarHint(text: classifier ? "Return checks the action with \(name)" : "Return asks \(name)")
+    }
+
+    private var checksOnly: Bool { preferences.useClassifier && !preferences.planner.remote }
+
+    func barModelLink(_ hint: BarHint?) -> (label: String, remote: Bool, classifier: Bool) {
+        if let checker = hint?.findChecker {
+            return ("Checks · " + checker, preferences.classifier.remote, true)
+        }
+        if hint?.recovery == .classifier && builtIns.isEmpty && localAlternative == nil {
+            return ("Action checks", false, true)
+        }
+        let destinations = preferences.destinations
+        let openChecks = !destinations.isEmpty && checksOnly && !needsSetup(preferences.planner)
+        return (barModelLabel(destinations), !destinations.isEmpty, openChecks)
+    }
+
+    private var findCheckHint: BarHint {
+        let route = preferences.classifier
+        if needsSetup(route) { return modelHint(route, classifier: true) }
+        let name = route.connection == .managed ? route.barName : route.host
+        return BarHint(text: "Return may send your search to \(name) before review.", findChecker: name)
     }
 
     private func requirement(for command: Command) -> BarHint? {
@@ -374,24 +396,35 @@ extension AppModel {
     }
 
     var draftHint: BarHint? {
-        guard ordinaryBar, !draft.isEmpty else { return nil }
+        guard !draft.isEmpty, !hasMarkedText() else { return nil }
+        // A correction can replace a pending action without another sharing grant.
+        // Budget prompts reserve Return for the current request.
+        if !ordinaryBar {
+            guard live == nil, !confirmingLive, pendingBudget == nil, !composing,
+                preferences.useClassifier, preferences.mode != .guide,
+                draft.utf8.prefix(8001).count <= 8000, case .find = Command.parse(draft)
+            else { return nil }
+            return findCheckHint
+        }
         guard draft.utf8.prefix(8001).count <= 8000 else {
             return BarHint(text: "Shorten your request to 8,000 bytes.")
         }
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if let starter = Starter.incomplete(trimmed), let prompt = starterPrompt(starter) {
             if preferences.useClassifier, preferences.mode != .guide, starter != .point {
-                let hint = modelHint(preferences.classifier, classifier: true)
-                return BarHint(text: prompt + " " + hint.text, recovery: hint.recovery)
+                let hint =
+                    starter == .find ? findCheckHint : modelHint(preferences.classifier, classifier: true)
+                return BarHint(
+                    text: prompt + " " + hint.text, recovery: hint.recovery, findChecker: hint.findChecker)
             }
             return BarHint(text: prompt)
         }
         if needsExactTitle { return BarHint(text: "Put the exact app name in quotes.") }
         // A prior sharing grant can make the very next Return contact the checker.
-        if preview?.command == nil, preferences.useClassifier, preferences.mode != .guide,
-            Command.parse(draft).controlsApp
-        {
-            return modelHint(preferences.classifier, classifier: true)
+        if preview?.command == nil, preferences.useClassifier, preferences.mode != .guide {
+            let command = Command.parse(trimmed)
+            if case .find = command { return findCheckHint }
+            return command.controlsApp ? modelHint(preferences.classifier, classifier: true) : nil
         }
         guard let command = preview?.command else { return nil }
         let text = trimmed.lowercased()
@@ -416,6 +449,7 @@ extension AppModel {
     private func commandHint(_ command: Command, text: String = "") -> BarHint {
         if let hint = requirement(for: command) { return hint }
         if command.controlsApp && preferences.useClassifier {
+            if case .find = command { return findCheckHint }
             return modelHint(preferences.classifier, classifier: true)
         }
         switch command {
@@ -451,7 +485,8 @@ extension AppModel {
         case .find:
             return BarHint(
                 text: preferences.mode == .review
-                    ? "Review Find, then the search text." : "Opens Find, then asks before typing.")
+                    ? "No model. Review Find, then the search text."
+                    : "No model. Opens Find, then asks before typing.")
         case .act(.open(let name)): return BarHint(text: "Return opens \(name).")
         case .act(.scroll(let delta, _)):
             let direction = delta < 0 ? "up" : "down"
@@ -477,6 +512,12 @@ extension AppModel {
             let command = DraftPreview.read(lastRequest, mode: preferences.mode, suggest: false)?.command
         else { return nil }
         if let hint = requirement(for: command) { return BarHint(text: issue, recovery: hint.recovery) }
+        if issue == Inference.classifierSetup, checksNeedSetup {
+            return BarHint(text: issue, recovery: .classifier)
+        }
+        if issue == Inference.plannerSetup, needsSetup(preferences.planner) {
+            return BarHint(text: issue, recovery: .models)
+        }
         // Phase exposes only the description. Match the exact DesktopError and
         // an operation that needs this permission. Opening Access grants nothing.
         if command.controlsApp, issue == "Allow Accessibility for Bellyflop to control other apps." {
