@@ -20,6 +20,12 @@ Run `swift test -j 2 --filter LabelResolutionTests`. For the baseline, add only 
 
 A separate simulated Guide test reached the sharing prompt for `Point to File` on `Profile` alone. The baseline marked `Profile`. These tests use supplied text and simulated actions. OCR accuracy and actual click positions remain unmeasured.
 
+## Changes after approval
+
+Clicks must still belong to the observation that was approved. For a single left click at an exact text-only OCR centre, the final pixel check covers the original line box as well as the centre. Repeated centres or boxes clipped at the strip edge stop the click. [Synthetic regressions](../Tests/DesktopTests/OCRClickTests.swift) cover both ends of a long label and an identical second observation.
+
+In 152 synthetic trials including deliberate edge cases, missed changes fell from 69 to 28. Unnecessary stops rose from 0 to 8. The 28 ordinary cases included 14 changed labels and 14 unchanged ones, all handled correctly. Faint changes, additions beyond the box and coordinates away from the text centre can still escape detection. A merged box can stop a valid click.
+
 ## Proposed visual checks
 
 * Compare line centres with [Vision range boxes](https://developer.apple.com/documentation/vision/recognizing-text-in-images) on rendered menus. Measure point hits separately for text and icons. On [ScreenSpot](https://aclanthology.org/2024.acl-long.505/), [ShowUI, table 2](https://openaccess.thecvf.com/content/CVPR2025/papers/Lin_ShowUI_One_Vision-Language-Action_Model_for_GUI_Visual_Agent_CVPR_2025_paper.pdf) reports 76.3% for desktop text and 61.1% for icons.

@@ -111,7 +111,7 @@ final class ScreenFeed: LiveFrameFeed {
 
     /// Use an independent snapshot for target verification even when the
     /// display went idle during review. Match the observation's color pipeline.
-    func verify(_ points: [Point], on screen: DisplaySpace) async throws {
+    func verify(_ points: [Point], on screen: DisplaySpace, click: Frame? = nil) async throws {
         try Task.checkCancellation()
         guard !live, screen == display, let reference, capture != nil, let source, source.available,
             verification == nil, CGPreflightScreenCaptureAccess(), excluded == Self.protectedProcesses()
@@ -128,7 +128,7 @@ final class ScreenFeed: LiveFrameFeed {
             verification === frames, frames.available,
             CGPreflightScreenCaptureAccess(), excluded == Self.protectedProcesses()
         else { throw DesktopError.changed }
-        try TargetCheck.verify(points, original: reference, current: fresh)
+        try TargetCheck.verify(points, original: reference, current: fresh, click: click)
     }
 
     private func stopVerification() {
@@ -191,7 +191,34 @@ final class ScreenFeed: LiveFrameFeed {
 package struct Frame: Sendable {
     var jpeg: Data?
     var pixels: CGImage?
-    var text: String = ""
+    var rows: [Line] = []
+    var text: String {
+        rows.map(\.text).joined(separator: "\n")
+    }
+
+    // Only the existing center and caption leave Desktop. Retain the box in
+    // the same raw frame's pixel space, including the cropped strip's offset.
+    struct Line: Sendable {
+        let text: String
+        let center: Point
+        let rect: CGRect
+
+        init(_ text: String, box: CGRect, strip: CGRect, height: CGFloat) {
+            center = Frame.textCenter(box, strip: strip, height: height)
+            self.text = "[\(center.x),\(center.y)] \(text)"
+            guard box.minX > 0, box.minY > 0, box.maxX < 1, box.maxY < 1,
+                box.size.width * strip.width >= 1, box.size.height * strip.height >= 1
+            else {
+                rect = .null
+                return
+            }
+            rect =
+                CGRect(
+                    x: strip.minX + box.minX * strip.width, y: strip.minY + (1 - box.maxY) * strip.height,
+                    width: box.width * strip.width, height: box.height * strip.height
+                ).integral
+        }
+    }
 
     // Vision can spend tens of seconds compiling a detector. Both levels
     // can share a serial queue, so bound each wait as well as the backlog.
@@ -205,6 +232,10 @@ package struct Frame: Sendable {
     #endif
 
     package static func recognize(_ image: CGImage) async throws -> String {
+        try await Frame(rows: recognizeLines(image)).text
+    }
+
+    fileprivate static func recognizeLines(_ image: CGImage) async throws -> [Line] {
         try Task.checkCancellation()
         var fastTimeout = Duration.milliseconds(1200)
         #if arch(x86_64)
@@ -222,7 +253,7 @@ package struct Frame: Sendable {
     }
 
     private static func read(_ image: CGImage, level: VNRequestTextRecognitionLevel, timeout: Duration)
-        async throws -> String?
+        async throws -> [Line]?
     {
         try Task.checkCancellation()
         let slots = level == .accurate ? accurateSlots : fastSlots
@@ -233,7 +264,7 @@ package struct Frame: Sendable {
                 return true
             })
         else { return nil }
-        let (stream, output) = AsyncStream.makeStream(of: String.self)
+        let (stream, output) = AsyncStream.makeStream(of: [Line].self)
         let worker = Task.detached(priority: .userInitiated) {
             defer {
                 slots.withLock { $0 += 1 }
@@ -257,13 +288,13 @@ package struct Frame: Sendable {
         return nil
     }
 
-    private static func lines(in image: CGImage, level: VNRequestTextRecognitionLevel) throws -> String {
+    private static func lines(in image: CGImage, level: VNRequestTextRecognitionLevel) throws -> [Line] {
         // Large desktop images can cause Vision to miss small interface text.
         // Overlap horizontal strips so labels on a seam stay intact. Only the
         // strip containing the center reports a given label.
         let height = image.height
         let strips = max(1, (height + 639) / 640)
-        var lines: [String] = []
+        var lines: [Line] = []
         for i in 0..<strips {
             try Task.checkCancellation()
             let lo = height * i / strips
@@ -274,14 +305,15 @@ package struct Frame: Sendable {
 
             let labels = try autoreleasepool { try detect(strip, level: level) }
             for (label, local) in labels {
-                let center = textCenter(local, strip: extent, height: CGFloat(height))
+                let line = Line(label, box: local, strip: extent, height: CGFloat(height))
+                let center = line.center
                 guard center.y >= lo * 1000 / height, i == strips - 1 || center.y < hi * 1000 / height else {
                     continue
                 }
-                lines.append("[\(center.x),\(center.y)] \(label)")
+                lines.append(line)
             }
         }
-        return lines.joined(separator: "\n")
+        return lines
     }
 
     private static func detect(_ image: CGImage, level: VNRequestTextRecognitionLevel) throws -> [(
@@ -509,7 +541,7 @@ final class FrameCache: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         }
         var frame = Frame(pixels: cg)
         if jpeg { frame.jpeg = try encode(image, quality: 0.8) }
-        if ocr { frame.text = try await Frame.recognize(cg) }
+        if ocr { frame.rows = try await Frame.recognizeLines(cg) }
         try Task.checkCancellation()
         guard !invalidated else { throw DesktopError.noFrame }
         return frame

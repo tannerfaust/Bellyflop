@@ -11,7 +11,8 @@ public final class MacDesktop: Computer {
     private let feed = ScreenFeed()
     private let overlay = Overlay()
     private var eventMonitor: Any?
-    private var observed: (screen: DisplaySpace, focus: Focus, pointer: CGPoint, source: MarkSource)?
+    private var observed:
+        (screen: DisplaySpace, focus: Focus, pointer: CGPoint, source: MarkSource, frame: Frame)?
     private var submittedFocus: Focus?
     // A planner may wait or ask for review after opening Find. Keep the
     // confirmed field pinned across those observations until text is sent.
@@ -205,7 +206,7 @@ public final class MacDesktop: Computer {
         let scene = Observation(
             app: name, pid: pid, displayID: display.id, jpeg: frame.jpeg, text: frame.text,
             secure: focus.secure)
-        observed = (display, focus, pointer, MarkSource(scene: scene, screenBacked: image || ocr))
+        observed = (display, focus, pointer, MarkSource(scene: scene, screenBacked: image || ocr), frame)
         return scene
     }
 
@@ -335,6 +336,10 @@ public final class MacDesktop: Computer {
         func check() throws {
             try Task.checkCancellation()
             guard generation == token, active else { throw CancellationError() }
+            // Recheck the current observation after waits, including the final owner lookup.
+            if case .click = action, self.observed?.source.scene.isSameCapture(as: scene) != true {
+                throw DesktopError.stale
+            }
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == scene.pid,
                 NSApp?.keyWindow == nil
             else { throw DesktopError.stale }
@@ -382,7 +387,15 @@ public final class MacDesktop: Computer {
             // Animate the agent, avoiding hover effects until after comparison.
             try await move(to: target, virtualOnly: true)
             try preflight()
-            try await feed.verify([p], on: display)
+            // A direct label click uses the text-only observation. A planner
+            // targeting the same center must pass the additional check too.
+            let checkLine = count == 1 && !right && scene.jpeg == nil
+            if checkLine {
+                guard observed.frame.jpeg == nil, observed.source.scene.text == scene.text else {
+                    throw DesktopError.stale
+                }
+            }
+            try await feed.verify([p], on: display, click: checkLine ? observed.frame : nil)
             for index in 1...count {
                 if index > 1 { try await Task.sleep(for: .milliseconds(50)) }
                 // The first click can legitimately change the selection.

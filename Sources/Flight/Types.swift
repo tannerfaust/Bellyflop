@@ -48,6 +48,11 @@ public enum Action: Equatable, Sendable {
 }
 
 public struct Observation: Sendable {
+    private let captureID = UUID()
+
+    /// A copied observation retains its identity. A fresh read can return identical content.
+    public func isSameCapture(as other: Observation) -> Bool { captureID == other.captureID }
+
     public let app: String
     public let pid: Int32
     public let displayID: UInt32
