@@ -21,6 +21,13 @@ extension Command {
         }) {
             request = instruction(String(request.dropFirst(prefix.count)))
         }
+        if let quoted = Intent.namedApp(request) {
+            let draft = "Launch " + quoted
+            guard let title = Command.literalLaunchTitle(in: draft),
+                case .act(.open(let parsed)) = parse(draft), title.utf8.elementsEqual(parsed.utf8)
+            else { return nil }
+            return draft
+        }
         if let value = Intent.insertion(request) {
             let draft = "Type: " + value
             guard case .act(.type(let parsed)) = parse(draft), parsed.utf8.elementsEqual(value.utf8),
@@ -409,6 +416,70 @@ private enum Intent: Sendable {
         ].contains(prefix)
     }
 
+    // A quoted document or window can also follow “bring up”. Require
+    // an explicit application role and a complete launch request.
+    static func namedApp(_ request: String) -> String? {
+        guard let start = request.firstIndex(where: { Command.titleQuotes[$0] != nil }),
+            let close = Command.titleQuotes[request[start]], let end = request.lastIndex(of: close),
+            start < end, request[..<start].last == " "
+        else { return nil }
+        let quoted = String(request[start...end])
+        guard let title = Command.quotedTitle(quoted), eligibleApp(title) else { return nil }
+        var head = request[..<start].lowercased().split(separator: " ").map(String.init)
+        var tail = request[request.index(after: end)...].lowercased()
+        if let last = tail.last, ".?!".contains(last) { tail.removeLast() }
+        guard tail.isEmpty || tail.first == " " else { return nil }
+        var ending = tail.split(separator: " ").map(String.init)
+        let roles = ["app", "application"]
+        if roles.contains(ending.first ?? "") {
+            ending.removeFirst()
+        } else {
+            if head.last == "called" || head.last == "named" { head.removeLast() }
+            guard roles.contains(head.last ?? "") else { return nil }
+            head.removeLast()
+        }
+        if head.last == "the" { head.removeLast() }
+        guard head != ["show", "me"], head != ["let", "me", "see"],
+            classify(head + ["@app"] + ending) == .launch
+        else { return nil }
+        return quoted
+    }
+
+    private static func eligibleApp(_ title: String) -> Bool {
+        guard !title.contains("."), singleLiteral(title) else { return false }
+        // Be conservative with file and relative references, even in quotes.
+        var words = title.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        if words.first == "the" { words.removeFirst() }
+        guard let first = words.first, let last = words.last, !first.allSatisfy(\.isNumber),
+            ![
+                "this", "that", "these", "those", "my", "your", "it", "them", "one", "another",
+                "current", "other", "selected", "highlighted", "active", "last", "next", "recent",
+                "previous", "latest", "newest", "first", "second", "third",
+            ].contains(first)
+        else { return false }
+        let object = last.hasSuffix("s") ? last.dropLast() : last
+        return ![
+            "app", "application", "one", "file", "folder", "document", "window", "tab", "website", "link",
+            "page", "item", "selection", "attachment", "bookmark", "browser",
+        ].contains(object)
+    }
+
+    private static func singleLiteral(_ value: String) -> Bool {
+        // Reject a second quoted span, including mismatched delimiters.
+        // Apostrophes within words are literal characters.
+        for index in value.indices {
+            let c = value[index]
+            if c == "'" || c == "’" {
+                guard value[..<index].last?.isLetter == true,
+                    value[value.index(after: index)...].first?.isLetter == true
+                else { return false }
+            } else if Command.titleQuotes[c] != nil || Command.titleQuotes.values.contains(c) {
+                return false
+            }
+        }
+        return true
+    }
+
     private static func launchDraft(_ words: [String], _ original: [Substring]) -> Candidate? {
         let ending: Int
         if words.suffix(3) == ["to", "the", "front"] || words.suffix(3) == ["to", "the", "foreground"] {
@@ -429,6 +500,12 @@ private enum Intent: Sendable {
             let stem = words.prefix(span.lowerBound)
             let prefix = stem.last == "the" ? stem.dropLast() : stem
             guard classify(Array(prefix) + ["@app"] + words.suffix(ending)) == .launch else { return nil }
+            // “The Notes” may be a different app from “Notes”.
+            let article = span.lowerBound - 1
+            if stem.last == "the", original[article].first?.isUppercase == true {
+                let title = text(original[article..<nameEnd])
+                return ("Launch “" + title + "”", .act(.open(title)))
+            }
             let name = text(original[span])
             return ("Open " + name, .act(.open(name)))
         }
@@ -475,19 +552,7 @@ private enum Intent: Sendable {
         let head = request[..<start].lowercased()
         guard head == verb + " " || head == verb + " the text " else { return nil }
         let value = String(request[request.index(after: start)..<end])
-        guard !value.isEmpty, value == value.trimmed else { return nil }
-        // Reject a second quoted span, including mismatched delimiters.
-        // Apostrophes within words are literal characters.
-        for index in value.indices {
-            let c = value[index]
-            if c == "'" || c == "’" {
-                guard value[..<index].last?.isLetter == true,
-                    value[value.index(after: index)...].first?.isLetter == true
-                else { return nil }
-            } else if Command.titleQuotes[c] != nil || Command.titleQuotes.values.contains(c) {
-                return nil
-            }
-        }
+        guard !value.isEmpty, value == value.trimmed, singleLiteral(value) else { return nil }
         var tail = String(request[request.index(after: end)...]).trimmed.lowercased()
         if let last = tail.last, ".?!".contains(last) { tail.removeLast() }
         if tail.hasSuffix(", please") { tail.removeLast(", please".count) }
