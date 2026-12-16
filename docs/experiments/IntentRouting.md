@@ -5,11 +5,11 @@ Type “Bring up Safari” in Review. The bar can suggest **Open Safari**. Choos
 ## Design
 
 1. [Parse explicit commands](../../Sources/Flight/Command.swift) first. Arithmetic, Stop and literal typing bypass the planner. Typed content keeps its original case, punctuation and internal spacing.
-2. [Rank draft suggestions](../../Sources/Flight/CommandSuggestion.swift) only for short, ordinary typed requests. Identify the app, direction, label or local search span. Match explicit local search scopes and control captions before scoring. For similarity matches, compare word and adjacent-word sets with labeled examples using the Sørensen–Dice coefficient. Each class takes its best match. Require a score of at least 0.78 and a lead of at least 0.12 over the runner-up. These are heuristic similarity cutoffs, not probabilities. An unrelated example can win. Reject uncertain spans and reparse the candidate to verify the intended action and argument.
+2. [Match draft suggestions](../../Sources/Flight/CommandSuggestion.swift) for short, ordinary typed requests. Separate the app name, direction, visible caption or search phrase from the request. Match the surrounding words against known patterns. Decline an ambiguous pattern and reparse the edited command to verify the action and its argument. A quoted caption keeps its original spelling, spacing and punctuation.
 3. [Show one editable choice](../../Sources/Bellyflop/CommandBar.swift). Guide suppresses controls. Partial speech, Live replies, OCR and model output cannot fill the bar through this path. No examples are collected from the user.
-4. [Run the usual checks](../../Sources/Flight/Runner.swift) on submission. The optional action classifier can block or ask for review. Its permission is separate from the planner's. A label miss in Guide can still need a model.
+4. [Run the usual checks](../../Sources/Flight/Runner.swift) on submission. The optional action classifier can block or ask for review. Its permission is separate from the planner's. A label miss in Guide can use a configured planner.
 
-We used [nearest-neighbor classification](https://scikit-learn.org/stable/modules/neighbors.html#nearest-neighbors-classification) because the examples are small enough to inspect and replay. [Larson et al.](https://aclanthology.org/D19-1131/) and their [open evaluation code](https://github.com/clinc/oos-eval) informed the separate checks for unsupported requests. Bellyflop uses original synthetic requests. No corpus or model weights from that work ship in the app.
+An earlier experiment used [nearest-neighbor classification](https://scikit-learn.org/stable/modules/neighbors.html#nearest-neighbors-classification) because the examples are small enough to inspect and replay. [Larson et al.](https://aclanthology.org/D19-1131/) and their [open evaluation code](https://github.com/clinc/oos-eval) informed the separate checks for unsupported requests. Bellyflop uses original synthetic requests. No corpus or model weights from that work ship in the app.
 
 ## Evidence and limits
 
@@ -24,7 +24,7 @@ Two independent sets were frozen before testing [f1b30f1](https://github.com/tan
 
 The wrong draft retained “the word” in a search. A separate existing launch rule treated a condition as part of an app name. Both cases prompted fixes. The [290 rows](intents.json) now serve as regression data, including 12 direct controls. Keep future evaluation families separate.
 
-A separate development comparison kept argument handling fixed. Exact normalized examples matched 33 of 68 paraphrases. Similarity matched 36. Both declined all 112 unrelated requests. The three gains came from two patterns. Similarity also misread repeated words and page amounts in later probes, so the bar rejects those cases. Keep this classifier advisory. Compare verified outcomes on unfamiliar tasks before expanding its role.
+A separate development comparison kept argument handling fixed. Exact normalized examples matched 33 of 68 paraphrases. Similarity matched 36. Both declined all 112 unrelated requests. The three gains came from two patterns. Similarity also misread repeated words and page amounts in later probes, so the bar rejects those cases. The current matcher uses explicit patterns. Compare verified outcomes on unfamiliar tasks before expanding its role.
 
 ## How often did unfamiliar requests work?
 
@@ -37,3 +37,5 @@ The second evaluation measures end results and actual arguments, including failu
 On the same development set, the stricter local Find rules matched 102/106, declined all 172 unrelated requests and preserved the 12 controls. They pass over some unquoted phrases to avoid searching for descriptions like “spelling mistakes”. Quote the exact phrase or use `Find:`.
 
 In a separate 64-request simulation at [cd44d8b](https://github.com/tannerfaust/Bellyflop/tree/cd44d8bb13b284aa6cefd9cf0d06c8bcbb367eaa), 19 of 48 local tasks completed directly and five after accepting the exact suggestion. Three more needed a menu choice and 16 needed the user to retype an argument. Five remained incomplete. The simulator knew the right choice. Of 16 control requests, three triggered unnecessary lookups, including one attempt to use an unavailable planner.
+
+A new 32-task simulation at [8f0734f](https://github.com/tannerfaust/Bellyflop/tree/8f0734f0726cb2cf3020c620a883e2c8752ec352) completed 10 directly, one with an exact edit, one with a prefilled choice and 17 with retyping. Three typing reviews were declined. The older [5a619dc](https://github.com/tannerfaust/Bellyflop/tree/5a619dc71ae16d070307af549b2f6d8c599801fd) finished 22 of the same tasks, 13 without retyping. One unquoted two-word search now needs manual entry. Ten controls and six correction or cancellation episodes were scored separately.

@@ -21,6 +21,12 @@ extension Command {
         }) {
             request = instruction(String(request.dropFirst(prefix.count)))
         }
+        if let caption = Intent.quotedPointer(request) {
+            let draft = "Point to " + caption
+            guard case .locate(let parsed, .pointer) = parse(draft), parsed.utf8.elementsEqual(caption.utf8)
+            else { return nil }
+            return draft
+        }
         if let value = Intent.scopedFind(request) {
             let draft = "Find: " + value
             guard case .find(let parsed) = parse(draft), parsed.utf8.elementsEqual(value.utf8) else {
@@ -66,7 +72,9 @@ extension LabelMap {
     func guideCaptions(for query: String, in goal: String) -> [Entry] {
         guard Command.instruction(goal).lowercased().hasPrefix("show me where "),
             query.lowercased().hasPrefix("the "),
-            let draft = Command.suggestion(for: "Where is " + query + "?"),
+            // In this synthetic question the leading article is grammar.
+            // Keep the user's casing in the caption candidates below.
+            let draft = Command.suggestion(for: "Where is the " + query.dropFirst(4) + "?"),
             case .locate(let title, .pointer) = Command.parse(draft)
         else { return [] }
         let subject = String(query.dropFirst(4)).trimmed
@@ -440,6 +448,52 @@ private enum Intent: Sendable {
         return classify(Array(head) + ["@label"]) == .point ? cue : nil
     }
 
+    // Only a complete request for visible text or an explicit pointer.
+    // A quoted lookup cannot fall through to a partial line or a planner.
+    static func quotedPointer(_ request: String) -> String? {
+        guard let start = request.firstIndex(where: { Command.titleQuotes[$0] != nil }),
+            let close = Command.titleQuotes[request[start]], let end = request.lastIndex(of: close),
+            start < end, request[..<start].last == " "
+        else { return nil }
+        let caption = String(request[start...end])
+        guard let title = Command.quotedTitle(caption),
+            !title.contains(where: {
+                $0 != "’" && (Command.titleQuotes[$0] != nil || Command.titleQuotes.values.contains($0))
+            })
+        else { return nil }
+        var tail = request[request.index(after: end)...].lowercased()
+        if let last = tail.last, ".?!".contains(last) { tail.removeLast() }
+        var head = request[..<start].lowercased().split(separator: " ").map(String.init)
+        guard ["", " on screen", " on my screen", " on this screen", " on the screen"].contains(tail)
+        else { return nil }
+        let label = head.suffix(2) == ["the", "label"]
+        if label { head.removeLast(2) }
+        // OCR text alone cannot distinguish a button from a heading.
+        guard let verb = head.first, ["point", "where", "which", "show", "help"].contains(verb),
+            descriptors.isDisjoint(with: head),
+            label || !tail.isEmpty || verb == "point" || head.contains("screen"),
+            classify(head + ["@label"]) == .point
+        else { return nil }
+        return caption
+    }
+
+    // “The Archive” and “Archive” may be different controls. Keep a
+    // capitalized article with its original spacing and require a full match.
+    private static func point(_ original: [Substring], _ span: Range<Int>) -> Candidate? {
+        let before = span.lowerBound - 1
+        if before >= 0, original[before].lowercased() == "the", original[before].first?.isUppercase == true {
+            // A role after the name may instead belong to the caption.
+            // Don't shorten “The Profile tab” to either “Profile” or “The Profile”.
+            if let next = original[span.upperBound...].first, descriptors.contains(next.lowercased()) {
+                return nil
+            }
+            let quoted = "“" + text(original[before..<span.upperBound]) + "”"
+            return ("Point to " + quoted, .locate(quoted, .pointer))
+        }
+        let label = text(original[span])
+        return ("Point to " + label, .locate(label, .pointer))
+    }
+
     private static func pointerDraft(_ words: [String], _ original: [Substring]) -> Candidate? {
         // "The Plan" and "Side Menu" must survive intact after an explicit label cue.
         if let cue = captionCue(words) {
@@ -465,8 +519,7 @@ private enum Intent: Sendable {
             let stem = visible.dropLast()
             let prefix = stem.last == "the" ? stem.dropLast() : stem
             if classify(Array(prefix) + ["@label"]) == .point {
-                let title = String(original[visible.count - 1])
-                return ("Point to " + title, .locate(title, .pointer))
+                return point(original, (visible.count - 1)..<visible.count)
             }
         }
         // An unknown title like "Horizon Menu" might also mean the menu named "Horizon".
@@ -501,8 +554,7 @@ private enum Intent: Sendable {
                         .contains(title),
                 classify(Array(prefix) + ["@label"]) == .point
             else { continue }
-            let label = text(original[span])
-            return ("Point to " + label, .locate(label, .pointer))
+            return point(original, span)
         }
         return nil
     }
