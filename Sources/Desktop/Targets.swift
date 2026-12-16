@@ -4,6 +4,20 @@ import Flight
 
 /// No paths, URLs or arguments. Only open an exact name from an Applications folder.
 enum AppTarget {
+    static func browser(_ browser: BrowserVisit.Browser) throws -> URL {
+        let identifier: String =
+            switch browser {
+            case .safari: "com.apple.Safari"
+            case .chrome: "com.google.Chrome"
+            case .edge: "com.microsoft.edgemac"
+            case .firefox: "org.mozilla.firefox"
+            case .brave: "com.brave.Browser"
+            }
+        let url = try application(named: browser.rawValue)
+        guard Bundle(url: url)?.bundleIdentifier == identifier else { throw DesktopError.unknownApp }
+        return url
+    }
+
     static func protected(name: String?, bundleID: String?) -> Bool {
         let names = [
             "terminal", "iterm", "iterm2", "ghostty", "warp", "kitty", "alacritty", "wezterm",

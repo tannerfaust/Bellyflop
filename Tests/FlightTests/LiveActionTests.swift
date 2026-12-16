@@ -19,6 +19,19 @@ import Testing
         }
     }
 
+    @Test func fullAccessRunsOnlyValidatedLiveSteps() async throws {
+        let f = FlightFixture()
+        f.settings.mode = .fullAccess
+        f.settings.sight = .vision
+        let action = Action.click(Point(400, 200), count: 1, right: false)
+        attempt(f, action, fail: true)
+        #expect(try await f.failure().contains("Reference changed"))
+        #expect(f.mac.actions.isEmpty)
+        attempt(f, action)
+        #expect(try await f.next() == .done(action.summary))
+        #expect(f.mac.actions == [action])
+    }
+
     @Test func evenAssistNeedsExplicitApprovalForEveryControl() async throws {
         let actions: [Action] = [
             .open("Notes"), .key("cmd+f"), .click(Point(400, 200), count: 1, right: false),

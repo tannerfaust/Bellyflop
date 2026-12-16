@@ -2,6 +2,12 @@
 
 ## Your first minute
 
+**Control mode.** Review is the default. Pick **Full Access** in the bar or **Settings → Controls** to run commands and model steps without approval, including in Live. This persists after quitting. Actions can send messages or delete data immediately. The classifier can still block actions. Sharing prompts and usage limits remain. Double Escape stops work. Choose Review to restore action prompts.
+
+**Open websites.** In the ordinary bar or by voice, try `Open Safari and YouTube there`, `Go to GitHub in Firefox` or `Open example.org in Chrome`. Safari, Chrome, Edge, Brave and Firefox support common site names and simple HTTPS domains. You can follow a successful browser command with `Wikipedia instead`. Review and Assist show the address first. A successful handoff means the browser received the request. The page may still be loading.
+
+**Follow a pointer.** With Text or Vision, try `Point to Export`, then `Click it` within a minute. Bellyflop looks up that label again on the same display in the same app. Missing or duplicate labels stop the click.
+
 From a blank document, click where you want text to go. Press **⌃⌥Space**. In **Review**, choose **Type text**, add `hello` after `Type ` and press Return. Check the app and text, then click **Allow once**. Continue typing directly in the document. If you change fields during review, select the right field and use **Edit request** for a fresh review.
 
 **Open Safari** and **Find in app** also prepare editable drafts. For example, select **Find in app** and enter `Terms and conditions` after `Find: `. Press Return to run the draft. Find opens the active app’s Find bar with **⌘F**. In Review, check the shortcut first, then the search text. Bellyflop only offers the text when a new Find field appears in the same window. It never presses Return to submit a search. If Find was already open before the request, click its field and use `Type` instead.
@@ -75,7 +81,7 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 | `Point to File` | Place a labeled pointer. |
 | `Watch for Ready` | Look for a whole label locally for up to 30 seconds. “Not ready” won’t match. |
 | `Watch until the download finishes` | Ask a model to check the condition. After a wait, identical text and image inputs cost no extra model call. Every observation counts toward the step limit. |
-| `Click Search` | Find a unique exact match and wait for approval. |
+| `Click Search` | Find a unique exact match. Review and Assist ask before clicking. |
 | `Where is the “Reading List” button?` | Point to one complete line matching the quoted text. |
 | `Click the “Save As” menu item` | Review a click on the matching line. Quoted text must match spacing, case and punctuation. A missing or duplicate line stops the request. |
 | `Scroll down` | Scroll at the pointer, or near the center if the pointer is over the bar. |

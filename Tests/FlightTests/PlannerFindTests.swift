@@ -11,6 +11,20 @@ struct PlannerFindTests {
         #"{"action":"answer","text":"Finished"}"#,
     ]
 
+    @Test(arguments: [true, false])
+    func fullAccessStillRequiresANewFindField(unchanged: Bool) async throws {
+        let f = FlightFixture(replies)
+        f.settings.mode = .fullAccess
+        f.mac.findUnchanged = unchanged
+        if unchanged {
+            #expect(try await f.failure(search).contains("No new Find field"))
+            #expect(f.mac.actions == [.key("cmd+f")])
+        } else {
+            #expect(try await f.next(search) == .done("Finished"))
+            #expect(f.mac.actions == [.key("cmd+f"), .type("Lantern")])
+        }
+    }
+
     @Test func plannedFindDoesNotOfferTypingInAnUnchangedEditor() async throws {
         let f = FlightFixture(replies)
         f.mac.findUnchanged = true

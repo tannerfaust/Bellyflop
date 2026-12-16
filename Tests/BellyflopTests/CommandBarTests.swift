@@ -8,6 +8,15 @@ import Testing
 
 /// No workspace queries, event monitors, live input or network connections.
 @MainActor @Suite(.timeLimit(.minutes(1))) final class CommandBarTests {
+    @Test func fullAccessIsOptInAndPersistsAcrossSessions() throws {
+        var prefs = Preferences()
+        #expect(prefs.mode == .review)
+        prefs.mode = .fullAccess
+        let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(prefs.persistable))
+        #expect(restored.settings.mode == .fullAccess)
+        #expect(restored.liveSettings.mode == .fullAccess)
+    }
+
     private final class Pad: Computer, Reasoner {
         var steps: [Action] = []
         var requests: [Request] = []
@@ -1325,6 +1334,34 @@ import Testing
         app.submitDraft()
         #expect(try await next() == .done("Ready"))
         #expect(pad.requests.count == 1 && pad.requests.first?.prompt.contains(question) == true)
+    }
+
+    @Test func browserFollowUpRequiresSuccessfulNavigationAndFreshApproval() async throws {
+        app.installed = false
+        app.preferences.useClassifier = false
+        #expect(app.browserFollowUp("Go to YouTube there") == nil)
+        app.submit("Open Safari")
+        #expect(try await next() == .done("Open Safari"))
+        app.editDraft("Now open YouTube there")
+        #expect(app.draftHint?.text.contains("www.youtube.com") == true)
+        app.submitDraft()
+        guard case .approval(let first) = try await next() else {
+            Issue.record("Missing browser review")
+            return
+        }
+        #expect(first.detail == "Open https://www.youtube.com/ in Safari")
+        app.runner.approve(first)
+        #expect(try await next() == .done("Sent https://www.youtube.com/ to Safari."))
+        app.submit("GitHub instead.")
+        guard case .approval(let second) = try await next() else {
+            Issue.record("A different site requires another review")
+            return
+        }
+        #expect(second.id != first.id && second.detail == "Open https://github.com/ in Safari")
+        app.stop()
+        app.runner.approve(second)
+        #expect(app.browserFollowUp("Open Wikipedia there") == nil)
+        #expect(pad.requests.isEmpty && pad.steps.count == 2 && pad.screenReads == 0)
     }
 
     @Test func localChoiceStillRequiresClassifierSharingAndReview() async throws {

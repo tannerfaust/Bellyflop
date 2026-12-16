@@ -5,6 +5,11 @@ import Testing
 @testable import Desktop
 
 struct LaunchTests {
+    @Test func websiteUsesTheExactSafariBundle() throws {
+        let app = try AppTarget.browser(.safari)
+        #expect(Bundle(url: app)?.bundleIdentifier == "com.apple.Safari")
+    }
+
     @Test(arguments: [
         "Open Safari", "Open Safari.", "Please open the Safari browser.", "Open Safari please",
         "Can you open Safari?", "Open Safari on my Mac.",

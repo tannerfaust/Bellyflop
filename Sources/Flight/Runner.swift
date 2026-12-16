@@ -1,6 +1,10 @@
 import Foundation
 
-public enum Mode: String, CaseIterable, Codable, Sendable { case guide, review, assist }
+public enum Mode: String, CaseIterable, Codable, Sendable {
+    case guide, review, assist, fullAccess
+
+    public var title: String { self == .fullAccess ? "Full Access" : rawValue.capitalized }
+}
 public enum Sight: String, CaseIterable, Codable, Sendable { case off, text, vision }
 
 public struct Settings: Sendable {
@@ -79,7 +83,10 @@ public enum Policy {
     public static func decision(_ action: Action, mode: Mode, direct: Bool) -> Verdict {
         guard action.controlsMac else { return .allow }
         guard mode != .guide else { return .block }
+        if case .visit = action, !direct { return .block }
+        if mode == .fullAccess { return .allow }
         switch action {
+        case .visit: return .review
         case .open(let app):
             if direct
                 || (mode == .assist
@@ -132,6 +139,14 @@ public enum Policy {
     private var generation: UInt64 = 0
     // A verified direct Find field is valid only through review and its revisions.
     private var pendingFindField: Observation?
+    // Retain only the name and scope of a local match for one follow-up.
+    // Never reuse its position or an old image.
+    private struct Highlight {
+        let label: String
+        let scope: VoiceTarget
+        let expires: ContinuousClock.Instant
+    }
+    private var highlight: Highlight?
 
     public init(computer: any Computer, model: any Reasoner) {
         self.computer = computer
@@ -139,6 +154,7 @@ public enum Policy {
     }
     private func cancel(keepingFindField: Bool = false) {
         generation &+= 1
+        highlight = nil
         pendingHistoryGoal = nil
         resultKind = .reply
         failedModel = nil
@@ -221,7 +237,7 @@ public enum Policy {
                 throw FlightError.message(
                     "Find needs two classifier requests. Start a new session to continue.")
             }
-        case .locate(_, nil): break  // A label click, never a drawing.
+        case .locate(_, nil), .clickPrevious: break
         default: return
         }
         guard settings.mode != .guide else { throw Self.guideOnly }
@@ -249,6 +265,7 @@ public enum Policy {
         } else {
             revisingFind = false
         }
+        let previous = command == .clickPrevious ? highlight : nil
         cancel(keepingFindField: revisingFind)
         guard goal.utf8.count <= 8000 else {
             phase = .failed("Shorten your request to 8,000 bytes.")
@@ -290,7 +307,7 @@ public enum Policy {
                     settings.mode == .guide && settings.sight != .off && settings.destination == nil
                 let result = try await execute(
                     command, goal: goal, settings: settings, earlier: mayUseLabels ? earlier : nil,
-                    target: target)
+                    target: target, previous: previous)
                 try Task.checkCancellation()
                 guard current == generation else { return }
                 remember("\(resultKind.rawValue): \(result)")
@@ -517,7 +534,8 @@ public enum Policy {
     }
 
     private func execute(
-        _ command: Command, goal: String, settings: Settings, earlier: EarlierLabels?, target: VoiceTarget?
+        _ command: Command, goal: String, settings: Settings, earlier: EarlierLabels?, target: VoiceTarget?,
+        previous: Highlight?
     ) async throws -> String {
         func directScene() async throws -> Observation {
             let frame = try await scene(.off)
@@ -538,6 +556,9 @@ public enum Policy {
             let frame = try await directScene()
             try await perform(a, goal, frame, settings, direct: true)
             if case .type = a { return "Typed the requested text." }
+            if case .visit(let visit) = a {
+                return "Sent \(visit.url.absoluteString) to \(visit.browser.rawValue)."
+            }
             return a.summary
         case .find(let query):
             let field: Observation
@@ -554,11 +575,13 @@ public enum Policy {
             return "Entered the search text."
         case .watchUntil(let condition):
             return try await watchUntil(condition, settings: settings)
-        case .read, .watch, .locate:
+        case .read, .watch, .locate, .clickPrevious:
             guard settings.sight != .off else {
                 throw FlightError.message("Choose Text or Vision to read the screen.")
             }
-            if let reply = try await locate(command, goal: goal, settings: settings) { return reply }
+            if let reply = try await locate(command, goal: goal, settings: settings, previous: previous) {
+                return reply
+            }
             // A local label miss can lead to a remote planner. Discard the
             // old stream before asking permission for a new observation.
             computer.endObservation()
@@ -739,11 +762,20 @@ public enum Policy {
         default: false
         }
     }
-    private func locate(_ command: Command, goal: String, settings: Settings) async throws -> String? {
+    private func locate(_ command: Command, goal: String, settings: Settings, previous: Highlight?) async throws
+        -> String?
+    {
         let query: String
         let kind: Mark.Kind?
         let watch: Bool
         switch command {
+        case .clickPrevious:
+            guard let previous, .now < previous.expires else {
+                throw FlightError.message("Name the button to click, or ask me to point to it first.")
+            }
+            query = previous.label
+            kind = nil
+            watch = false
         case .watch(let s):
             query = s
             kind = .circle
@@ -758,13 +790,16 @@ public enum Policy {
         }
         let deadline = ContinuousClock.now + .seconds(30)
         var scope = WatchScope()
-        let literal = watch ? nil : Command.quotedTitle(query)
+        let literal = watch ? nil : previous?.label ?? Command.quotedTitle(query)
         if !watch, literal == nil, query.contains(where: { Command.titleQuotes[$0] != nil }) {
             throw FlightError.message("Quote just one complete label, such as “Save As”.")
         }
         let title = literal ?? query
         repeat {
             let frame = try await scene(.text)
+            if let previous, !previous.scope.matches(frame) || .now >= previous.expires {
+                throw FlightError.message("The target changed. Point to the label again before clicking.")
+            }
             if watch { try scope.check(frame) }
             let labels = LabelMap(frame.text)
             var matches =
@@ -798,6 +833,12 @@ public enum Policy {
                 }
                 try await perform(
                     a, goal, frame, settings, direct: true, clickLabel: kind == nil ? match.text : nil)
+                if kind != nil, !watch, !frame.secure, match.text.utf8.count <= 256 {
+                    try Task.checkCancellation()
+                    highlight = Highlight(
+                        label: match.text, scope: VoiceTarget(pid: frame.pid, displayID: frame.displayID),
+                        expires: .now + .seconds(60))
+                }
                 return kind == nil ? "Clicked “\(match.text)”." : "Found “\(match.text)”."
             }
             if !watch {
@@ -838,16 +879,18 @@ public enum Policy {
             guard result != .block else {
                 throw FlightError.message("The classifier didn’t approve this step.")
             }
-            if result == .review { decision = .review }
+            if result == .review && settings.mode != .fullAccess { decision = .review }
+            if decision == .review || settings.mode == .fullAccess {
+                try checkDestination(afterWait: true)
+            }
         }
         if decision == .review {
-            if settings.classifier { try checkDestination(afterWait: true) }
             let label =
                 clickLabel ?? action.target.map { String(computer.label(at: $0, in: frame).prefix(80)) } ?? ""
             let target = label.isEmpty ? "" : " near “\(label)”"
             try await requestApproval(
                 Approval(
-                    "Review · \(frame.app)", action.summary + target,
+                    "Review · \(action.reviewDestination ?? frame.app)", action.summary + target,
                     point: action.target, displayID: frame.displayID))
         }
         try Task.checkCancellation()

@@ -33,6 +33,7 @@ public enum Pace: String, Codable, CaseIterable, Sendable { case deliberate, bal
 
 public enum Action: Equatable, Sendable {
     case open(String)
+    case visit(BrowserVisit)
     case move(Point)
     case click(Point, count: Int, right: Bool)
     case drag(Point, Point)

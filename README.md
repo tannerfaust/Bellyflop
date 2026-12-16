@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/Icon.png" width="116" alt=""></p>
 <h1 align="center">Bellyflop</h1>
-<p align="center">A Mac assistant that can see your screen, hear you and act with your approval.</p>
+<p align="center">A Mac assistant that can see your screen, hear you and act in your apps.</p>
 <p align="center"><a href="https://github.com/tannerfaust/Bellyflop/releases">Download</a> · <a href="#build-on-your-mac">Build</a> · <a href="docs/Guide.md">Guide</a> · <a href="docs/Providers.md">Models</a> · <a href="docs/Testing.md">Tests</a></p>
 <p align="center">
   <picture>
@@ -61,6 +61,7 @@ For an Apple Speech build without the C++ helper or network dependencies, run `W
 | Watch | Watch for a text label locally or check a visible condition with a model. The watcher can only report what it sees. |
 | Review | Check each model action before it runs. Direct launch and scrolling commands can run immediately. |
 | Assist | Allow common navigation. Review model-proposed app launches unless a supported app matches the next named step. Clicks, drags and typing still need approval. |
+| Full Access | Run commands, planned actions and Live steps without action prompts. Classifier blocks, data sharing prompts and usage limits still apply. Double Escape stops work. |
 | Voice | Live text with on-device Apple Speech or local whisper.cpp. Download multilingual Base or use your own GGML weights. |
 | Screen changes | With built-in Ollama in Guide, opt in to compare labels across a spoken phrase. Ask “What just disappeared?” |
 | Models | Managed Ollama, existing Ollama, LM Studio, llama.cpp, OpenAI, Anthropic and compatible Chat Completions servers. |

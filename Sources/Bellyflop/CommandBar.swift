@@ -54,13 +54,13 @@ extension Command {
     fileprivate var controlsApp: Bool {
         switch self {
         case .act(let action): action.controlsMac
-        case .find, .locate(_, nil): true
+        case .find, .locate(_, nil), .clickPrevious: true
         default: false
         }
     }
     fileprivate var needsScreen: Bool {
         switch self {
-        case .watch, .watchUntil, .locate, .read: true
+        case .watch, .watchUntil, .locate, .read, .clickPrevious: true
         default: false
         }
     }
@@ -537,6 +537,7 @@ extension AppModel {
             return BarHint(text: prompt)
         }
         if needsExactTitle { return BarHint(text: "Put the exact app name in quotes.") }
+        if let followUp = browserFollowUp(trimmed) { return commandHint(Command.parse(followUp)) }
         // A prior sharing grant can make the very next Return contact the checker.
         if preview?.command == nil, preferences.useClassifier, preferences.mode != .guide {
             let command = Command.parse(trimmed)
@@ -565,6 +566,20 @@ extension AppModel {
 
     private func commandHint(_ command: Command, text: String = "") -> BarHint {
         if let hint = requirement(for: command) { return hint }
+        if preferences.mode == .fullAccess && command.controlsApp {
+            if preferences.useClassifier
+                && (preferences.classifier.remote || needsSetup(preferences.classifier))
+            {
+                return modelHint(preferences.classifier, classifier: true)
+            }
+            if case .act(.visit(let visit)) = command {
+                return BarHint(text: "Return opens \(visit.url.absoluteString) in \(visit.browser.rawValue).")
+            }
+            return BarHint(
+                text: preferences.useClassifier
+                    ? "Return checks and runs this action without review."
+                    : "Return runs this action without review.")
+        }
         if command.controlsApp && preferences.useClassifier {
             if case .find = command { return findCheckHint }
             return modelHint(preferences.classifier, classifier: true)
@@ -592,6 +607,8 @@ extension AppModel {
             if needsSetup(preferences.planner) { return BarHint(text: "Checks visible text on this Mac.") }
             return BarHint(text: "Checks visible text first. May ask AI if there’s no match.")
         case .locate(_, nil): return BarHint(text: "Return looks for the label, then asks before clicking.")
+        case .clickPrevious:
+            return BarHint(text: "Return checks the last highlighted label again, then asks before clicking.")
         case .read, .watch: return BarHint(text: "Reads visible text on this Mac.")
         case .stop: return BarHint(text: "Return stops the task.")
         case .act(.type):
@@ -606,6 +623,9 @@ extension AppModel {
                     : "No model. Opens Find, then asks before typing.")
         case .act(.answer(Command.findControlHelp)): return BarHint(text: Command.findControlHelp)
         case .act(.open(let name)): return BarHint(text: "Return opens \(name).")
+        case .act(.visit(let visit)):
+            return BarHint(
+                text: "Review \(visit.url.absoluteString) in \(visit.browser.rawValue) before opening.")
         case .act(.scroll(let delta, _)):
             let direction = delta < 0 ? "up" : "down"
             return BarHint(

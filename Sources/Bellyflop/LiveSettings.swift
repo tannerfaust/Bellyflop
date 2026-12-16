@@ -122,7 +122,7 @@ struct LiveSettings: View {
             Text("⇧⌘D in the bar").foregroundStyle(.secondary)
         }
         caption(
-            "Each session starts with a sharing prompt. Guide can only explain or draw. Other modes ask before every control step."
+            "Each session starts with a sharing prompt. Guide only explains or draws. Review and Assist ask before each step. Full Access acts without review."
         )
     }
 

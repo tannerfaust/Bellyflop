@@ -231,7 +231,7 @@ struct PanelView: View {
             Rectangle().fill(stroke).frame(height: 1 / scale).padding(.horizontal, 15)
             HStack(spacing: 12) {
                 if app.live != nil || app.confirmingLive {
-                    Label(app.preferences.mode == .guide ? "Guide" : "Review", systemImage: "cursorarrow")
+                    Label(app.preferences.liveSettings.mode.title, systemImage: "cursorarrow")
                     Label("Vision", systemImage: "display")
                     Spacer()
                     Button(app.preferences.liveEngine == .google ? "Gemini 4 Live" : "Gemma 4 E2B") {
@@ -239,14 +239,16 @@ struct PanelView: View {
                     }
                     .buttonStyle(.plain).help("Stop and open Live settings")
                 } else {
-                    panelMenu(app.preferences.mode.rawValue.capitalized, symbol: "cursorarrow") {
+                    panelMenu(app.preferences.mode.title, symbol: "cursorarrow") {
                         ForEach(Mode.allCases, id: \.self) { mode in
-                            Button(
-                                mode == .guide
-                                    ? "Guide · Explain only"
-                                    : mode == .review
-                                        ? "Review · Ask before edits" : "Assist · Faster navigation"
-                            ) {
+                            let description =
+                                switch mode {
+                                case .guide: "Explain only"
+                                case .review: "Ask before edits"
+                                case .assist: "Faster navigation"
+                                case .fullAccess: "Run actions without asking"
+                                }
+                            Button(mode.title + " · " + description) {
                                 app.preferences.mode = mode
                             }
                         }

@@ -288,6 +288,15 @@ public final class MacDesktop: Computer {
                 add: { try overlay.add(mark, on: display) })
         case .wait(let ms): try await Task.sleep(for: .milliseconds(ms))
         case .answer, .ask: return
+        case .visit(let visit):
+            guard active else { throw DesktopError.inactive }
+            let browser = try AppTarget.browser(visit.browser)
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            configuration.createsNewApplicationInstance = false
+            try Task.checkCancellation()
+            _ = try await NSWorkspace.shared.open(
+                [visit.url], withApplicationAt: browser, configuration: configuration)
         case .open(let name):
             guard active else { throw DesktopError.inactive }
             let url = try AppTarget.application(named: name)

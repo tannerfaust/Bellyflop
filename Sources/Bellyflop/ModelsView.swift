@@ -16,7 +16,7 @@ struct ModelsView: View {
         if classifier {
             Toggle("Check proposed actions with another model", isOn: $app.preferences.useClassifier)
             caption(
-                "The classifier sees the goal, app name and proposed action. It can request review or block a step. Local checks always apply."
+                "The classifier sees the goal, app name and proposed action. Full Access skips review requests. Blocks and local checks always apply."
             )
         }
         if !classifier || app.preferences.useClassifier {

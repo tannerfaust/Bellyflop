@@ -145,7 +145,7 @@ struct PreferencesView: View {
                     app.preferences.mode == .guide
                         ? "Guide · No app control"
                         : app.preferences.useClassifier
-                            ? "AI checks actions before review" : "No model or key needed"
+                            ? "AI checks actions before they run" : "No model or key needed"
                 )
                 .font(.callout).foregroundStyle(scheme.detail)
             }
@@ -154,7 +154,11 @@ struct PreferencesView: View {
                 example("square.and.pencil", "Note Take a break", "Put a note on your screen")
             } else {
                 example("app", "Open Calculator", "Launch an app by name")
-                example("keyboard", "Type Hello", "Click a text field first, then review the edit")
+                example(
+                    "keyboard", "Type Hello",
+                    app.preferences.mode == .fullAccess
+                        ? "Types immediately in the selected field"
+                        : "Click a text field first, then review the edit")
             }
         }
         Divider()
@@ -231,8 +235,8 @@ struct PreferencesView: View {
         Divider()
         Row("Control mode") {
             Picker("", selection: $app.preferences.mode) {
-                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue.capitalized) }
-            }.labelsHidden().pickerStyle(.segmented).frame(width: 274)
+                ForEach(Mode.allCases, id: \.self) { Text($0.title) }
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 318)
         }
         caption(modeDescription)
         Row("Action speed") {
@@ -260,6 +264,8 @@ struct PreferencesView: View {
         case .review: "Review model actions before they run. Direct launch and scroll commands run immediately."
         case .assist:
             "Allow navigation, scrolling and named launches. Review other app launches, clicks, drags, typing and other shortcuts."
+        case .fullAccess:
+            "Commands, model steps and Live actions run without review, even after relaunch. They can send messages or delete data. Classifier blocks, sharing prompts and limits still apply. Press Escape twice to stop."
         }
     }
 

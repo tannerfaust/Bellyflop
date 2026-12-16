@@ -4,7 +4,9 @@ import Observation
 import Providers
 import Voice
 
+import enum Flight.Action
 import struct Flight.Approval
+import struct Flight.BrowserVisit
 import enum Flight.Command
 import struct Flight.EarlierLabels
 import enum Flight.Phase
@@ -170,6 +172,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .act(.type(let text)): pending = "Type “\(text)”"
         case .find(let text): pending = "Find “\(text)”"
         case .act(.open(let name)): pending = "Open “\(name)”"
+        case .act(.visit(let visit)): pending = Action.visit(visit).summary
         default: return request.detail
         }
         return "\(request.detail)\nCancel keeps your draft.\nPending · \(pending)"
@@ -442,9 +445,17 @@ enum Page: String, CaseIterable, Identifiable {
         runner.resume(settings: commandSettings)
     }
 
+    func browserFollowUp(_ input: String) -> String? {
+        guard live == nil, !textOnlyEditor, !preparingLaunch, case .done = runner.phase,
+            runner.inputStarted, input.utf8.prefix(321).count <= 320
+        else { return nil }
+        return BrowserVisit.followUp(input, after: runner.lastGoal)
+    }
+
     func submit(_ input: String? = nil, earlier: EarlierLabels? = nil, correctingType: Bool = false) {
         let original = input ?? draft
-        let goal = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        let goal = browserFollowUp(text) ?? text
         guard !goal.isEmpty else { return }
         // Stop must also cancel a pending grant or a model that is still loading.
         if isStop(goal) {
@@ -753,6 +764,7 @@ enum Page: String, CaseIterable, Identifiable {
     static func finalInstruction(_ text: String, prefix: String, phase: Phase) -> String {
         // Never drop an early app launch unless the desktop confirmed completion.
         var request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .act(.visit) = Command.parse(request) { return request }
         if case .done = phase, !prefix.isEmpty,
             request.lowercased().hasPrefix(prefix.lowercased() + " and ")
         {

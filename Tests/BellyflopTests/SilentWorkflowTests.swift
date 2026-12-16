@@ -104,6 +104,38 @@ struct SilentWorkflowTests {
         try await replay("Search this page for Coral.", expected: [.key("cmd+f"), .type("Coral")])
     }
 
+    @Test func spokenBrowserDestinationNeverBecomesAnAppOrKeystrokes() async throws {
+        let app = AppModel(preview: true)
+        let editor = Editor()
+        app.preferences.voiceEngine = .whisper
+        app.preferences.mode = .assist
+        app.preferences.sight = .vision
+        app.currentTarget = { editor.target }
+        app.runner = Runner(computer: editor, model: editor)
+        defer { app.runner.stop() }
+        let events = AsyncStream.makeStream(of: Phase.self)
+        app.runner.onPhase = { phase in
+            if case .running = phase { return }
+            events.continuation.yield(phase)
+        }
+        let phrase = "Open Safari and YouTube there."
+        app.onVoice(.speechBegan)
+        app.onVoice(.partial("Open Safari"))
+        #expect(editor.actions.isEmpty)
+        app.onVoice(.final(phrase))
+        var stream = events.stream.makeAsyncIterator()
+        guard case .approval(let card) = await stream.next() else {
+            Issue.record("Expected a website review instead of \(app.runner.phase)")
+            return
+        }
+        #expect(card.detail == "Open https://www.youtube.com/ in Safari")
+        #expect(editor.actions.isEmpty && app.runner.calls == 0)
+        app.stop()
+        app.runner.approve(card)
+        #expect(editor.actions.isEmpty)
+        #expect(AppModel.finalInstruction(phrase, prefix: "Open Safari", phase: .done("Open Safari")) == phrase)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BELLYFLOP_SILENT_VOICE"] == "1"))
     func fileOnlyWhisperReplay() async throws {
         let samples: [(String, [Action])] = [

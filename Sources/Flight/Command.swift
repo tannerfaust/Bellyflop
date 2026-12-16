@@ -23,9 +23,15 @@ extension Point {
 }
 
 extension Action {
+    var reviewDestination: String? {
+        if case .visit(let visit) = self { return visit.browser.rawValue }
+        return nil
+    }
+
     public var summary: String {
         switch self {
         case .open(let app): "Open \(app)"
+        case .visit(let visit): "Open \(visit.url.absoluteString) in \(visit.browser.rawValue)"
         case .move(let p): "Move to \(p.label)"
         case .click(let p, let count, let right):
             "\(right ? "Right-click" : count == 2 ? "Double-click" : "Click") at \(p.label)"
@@ -42,7 +48,7 @@ extension Action {
     }
     public var controlsMac: Bool {
         switch self {
-        case .open, .move, .click, .drag, .scroll, .type, .key: true
+        case .open, .visit, .move, .click, .drag, .scroll, .type, .key: true
         default: false
         }
     }
@@ -109,7 +115,7 @@ public enum Command: Equatable, Sendable {
     case watch(String)
     case watchUntil(String)
     case edit(MarkEdit)
-    case read, model, stop
+    case read, model, stop, clickPrevious
 
     public var needsKeyboardTarget: Bool {
         switch self {
@@ -124,6 +130,12 @@ public enum Command: Equatable, Sendable {
     }
 
     private static let questionPrefixes = ["can you ", "could you ", "would you "]
+
+    private static func refersToLabel(_ text: String) -> Bool {
+        let words = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".?!"))
+        let request = words.hasPrefix("now ") ? String(words.dropFirst(4)) : words
+        return ["click it", "click that", "click that button", "click the one you showed me"].contains(request)
+    }
 
     /// The Open picker expects the name exactly as entered. Keep punctuation,
     /// including a final question mark, until the user delimits the title.
@@ -322,6 +334,7 @@ public enum Command: Equatable, Sendable {
             var request = instruction(String(raw.dropFirst(prefix.count)))
             if request.last == "?" { request.removeLast() }
             if stops.contains(request.folded) { return .stop }
+            if refersToLabel(request) { return .clickPrevious }
             if let location = quotedLocation(request) { return location }
             if ["open ", "launch ", "type ", "type:", "search ", "scroll ", "press ", "hit "].contains(where: {
                 request.lowercased().hasPrefix($0)
@@ -329,6 +342,7 @@ public enum Command: Equatable, Sendable {
                 raw = request.trimmed
             }
         }
+        if let visit = BrowserVisit.parse(raw) { return .act(.visit(visit)) }
         let s = raw.folded
         if stops.contains(s) { return .stop }
         // Folding removes quotes around labels. It must not turn a quoted
@@ -388,6 +402,7 @@ public enum Command: Equatable, Sendable {
         }
         if let t = tail("watch until ") ?? tail("tell me when ") { return .watchUntil(t) }
         if let t = tail("watch for ") { return .watch(t) }
+        if refersToLabel(raw) { return .clickPrevious }
         if let t = tail("click ") { return .locate(t, nil) }
         if let t = tail("type ") ?? tail("type:") { return .act(.type(t)) }
         if let t = tail("press ") ?? tail("hit "), let key = shortcut(t) {
