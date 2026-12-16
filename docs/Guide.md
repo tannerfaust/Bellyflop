@@ -6,6 +6,8 @@
 
 **Open websites.** In the ordinary bar or by voice, try `Open Safari and YouTube there`, `Go to GitHub in Firefox` or `Open example.org in Chrome`. Safari, Chrome, Edge, Brave and Firefox support common site names and simple HTTPS domains. You can follow a successful browser command with `Wikipedia instead`. Review and Assist show the address first. A successful handoff means the browser received the request. The page may still be loading.
 
+**Fill labelled fields.** Select the first empty field. List the fields in Tab order, for example `Fill form: First name=Jill Lee, City=New York`. For simple one-word names and values you can say “Fill in the form with name Jordan and city London”. Use up to six fields. Commas separate entries. Each field must expose a matching accessible name and character count. Bellyflop checks the length after typing, then uses Tab between fields. It sends no Return or Submit command. If a check fails, earlier edits remain. Check them before continuing. For a custom editor, focus each field and use separate `Type` and `Press Tab` commands. Words after `Type` are literal.
+
 **Follow a pointer.** With Text or Vision, try `Point to Export`, then `Click it` within a minute. Bellyflop looks up that label again on the same display in the same app. Missing or duplicate labels stop the click.
 
 From a blank document, click where you want text to go. Press **⌃⌥Space**. In **Review**, choose **Type text**, add `hello` after `Type ` and press Return. Check the app and text, then click **Allow once**. Continue typing directly in the document. If you change fields during review, select the right field and use **Edit request** for a fresh review.
@@ -84,6 +86,7 @@ Start in another app before invoking the shortcut. If the bar overlaps a control
 | `Click Search` | Find a unique exact match. Review and Assist ask before clicking. |
 | `Where is the “Reading List” button?` | Point to one complete line matching the quoted text. |
 | `Click the “Save As” menu item` | Review a click on the matching line. Quoted text must match spacing, case and punctuation. A missing or duplicate line stops the request. |
+| `Scroll up 300 pixels` | Request 1 to 2,400 pixels in either direction. “Scroll down a little” requests 180 pixels. The app controls the actual distance. |
 | `Scroll down` | Scroll at the pointer, or near the center if the pointer is over the bar. |
 | `Find: Terms and conditions` | Use the entire phrase as search text. Words such as “and” and “then” stay in the query. |
 | `Search for Coral` | Open Find in this app and propose typing `Coral` in the new search field. |

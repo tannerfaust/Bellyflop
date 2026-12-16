@@ -143,6 +143,19 @@ struct Focus {
             && editable.boolValue
     }
 
+    /// Use Accessibility metadata only. Never fetch the field's value.
+    func matchesFormField(_ label: String, characters: Int) -> Bool {
+        guard acceptsText, attribute(kAXRoleAttribute) as? String == kAXTextFieldRole,
+            attribute(kAXNumberOfCharactersAttribute) as? Int == characters
+        else { return false }
+        for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute] {
+            if let name = attribute(key) as? String, !name.isEmpty {
+                return name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == label.lowercased()
+            }
+        }
+        return false
+    }
+
     var isFindField: Bool {
         guard acceptsText else { return false }
         let role = attribute(kAXRoleAttribute) as? String

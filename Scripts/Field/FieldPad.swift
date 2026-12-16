@@ -71,6 +71,8 @@ private final class PadWindow: NSWindow {
 
 private final class Pad: NSView {
     private let input = NSTextField()
+    private let city = NSTextField()
+    private let form = ProcessInfo.processInfo.environment["BELLYFLOP_FIELD_FORM"] == "1"
     private var card = FieldCard.controls
     private var drawState: (card: FieldCard, stage: Int)?
     private var cardIndex = 0
@@ -91,6 +93,16 @@ private final class Pad: NSView {
         input.isEnabled = false
         input.isAutomaticTextCompletionEnabled = false
         addSubview(input)
+        if form {
+            input.placeholderString = "Name"
+            input.setAccessibilityLabel("Name")
+            city.frame = box(Field.city, width: 500, height: 35)
+            city.placeholderString = "City"
+            city.setAccessibilityLabel("City")
+            city.isAutomaticTextCompletionEnabled = false
+            addSubview(city)
+            input.nextKeyView = city
+        }
     }
 
     func tick(_ directory: URL) {
@@ -126,7 +138,15 @@ private final class Pad: NSView {
         }
         let expected =
             ProcessInfo.processInfo.environment["BELLYFLOP_FIELD_VOICE"] == "1" ? "hello" : Field.sample
-        if let editor = input.currentEditor(), editor.string == expected {
+        if form, stage == 3, Field.exists("verify-form", directory), input.stringValue == "Jordan",
+            city.currentEditor()?.string == "London"
+        {
+            stage = 5
+            window?.makeFirstResponder(self)
+            input.isEnabled = false
+            city.isEnabled = false
+        }
+        if !form, let editor = input.currentEditor(), editor.string == expected {
             if stage == 3, editor.selectedRange.location == expected.utf16.count { stage = 4 }
             if stage == 4, editor.selectedRange == NSRange(location: Field.sample.utf16.count - 1, length: 0) {
                 stage = 5
@@ -143,7 +163,7 @@ private final class Pad: NSView {
         }
         let receipts = ["ready", "changed", "focused", "unicode", "key", "scroll", "drag", "click"]
         do {
-            try Field.signal(receipts[stage - 1], directory)
+            try Field.signal(form && stage == 5 ? "form" : receipts[stage - 1], directory)
             reported = stage
         } catch { NSApp.terminate(nil) }
     }

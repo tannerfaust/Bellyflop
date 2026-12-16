@@ -237,6 +237,13 @@ public enum Policy {
                 throw FlightError.message(
                     "Find needs two classifier requests. Start a new session to continue.")
             }
+        case .fill(let fields):
+            let required = 2 * fields.count - 1
+            guard required <= settings.maxSteps,
+                !settings.classifier || settings.maxCalls >= calls + required
+            else {
+                throw FlightError.message("This form needs \(required) steps. Check the session limits first.")
+            }
         case .locate(_, nil), .clickPrevious: break
         default: return
         }
@@ -546,7 +553,7 @@ public enum Policy {
         }
         let prior = history
         switch command {
-        case .act(.type), .find: break  // Keep typed content and searches out of future prompts.
+        case .act(.type), .find, .fill: break  // Keep typed content and searches out of future prompts.
         default: pendingHistoryGoal = goal
         }
         switch command {
@@ -560,6 +567,20 @@ public enum Policy {
                 return "Sent \(visit.url.absoluteString) to \(visit.browser.rawValue)."
             }
             return a.summary
+        case .fill(let fields):
+            var frame = try await directScene()
+            for (index, field) in fields.enumerated() {
+                if index != 0 {
+                    let last = fields[index - 1]
+                    try await perform(.key("tab"), goal, frame, settings, direct: true, form: last)
+                    try await Task.sleep(for: .milliseconds(200))
+                    frame = try await directScene()
+                }
+                try await perform(.type(field.value), goal, frame, settings, direct: true, form: field)
+                try await Task.sleep(for: .milliseconds(120))
+                try computer.checkFormField(field.label, characters: field.value.utf16.count, on: frame)
+            }
+            return "Entered text in \(fields.count) \(fields.count == 1 ? "field" : "fields")."
         case .find(let query):
             let field: Observation
             if let pendingFindField {
@@ -668,6 +689,9 @@ public enum Policy {
             guard repeats < 2, !(action == lastInput && needsSingleUse(action)) else {
                 throw FlightError.message(
                     "Stopped before repeating the same step. Check the result and give a new instruction.")
+            }
+            if case .type = action, case .type = lastInput {
+                throw FlightError.message("Select the next field before entering more text.")
             }
             previous = action
             switch action {
@@ -852,14 +876,18 @@ public enum Policy {
     }
     private func perform(
         _ action: Action, _ goal: String, _ frame: Observation, _ settings: Settings, direct: Bool,
-        live: Bool = false, clickLabel: String? = nil, followedBySearchText: Bool = false
+        live: Bool = false, clickLabel: String? = nil, followedBySearchText: Bool = false,
+        form: FormEntry? = nil
     ) async throws {
         try Task.checkCancellation()
         try action.validate()
         var decision = Policy.decision(action, mode: settings.mode, direct: direct)
         if decision == .block { throw Self.guideOnly }
         func checkDestination(afterWait: Bool) throws {
-            if case .type = action {
+            if let form {
+                try computer.checkFormField(
+                    form.label, characters: action == .key("tab") ? form.value.utf16.count : 0, on: frame)
+            } else if case .type = action {
                 try computer.checkTypingTarget(on: frame)
             } else if followedBySearchText {
                 try computer.checkFindOrigin(on: frame, afterWait: afterWait)
@@ -887,7 +915,7 @@ public enum Policy {
         if decision == .review {
             let label =
                 clickLabel ?? action.target.map { String(computer.label(at: $0, in: frame).prefix(80)) } ?? ""
-            let target = label.isEmpty ? "" : " near “\(label)”"
+            let target = form.map { " · \($0.label)" } ?? (label.isEmpty ? "" : " near “\(label)”")
             try await requestApproval(
                 Approval(
                     "Review · \(action.reviewDestination ?? frame.app)", action.summary + target,
@@ -896,6 +924,7 @@ public enum Policy {
         try Task.checkCancellation()
         if action.controlsMac { yieldFocus() }
         try Task.checkCancellation()
+        if form != nil { try checkDestination(afterWait: true) }
         phase = .running(String(action.summary.prefix(100)))
         try Task.checkCancellation()
         // The checker may disappear while the shortcut is under review.

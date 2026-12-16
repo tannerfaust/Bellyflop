@@ -26,6 +26,7 @@ enum Field {
     static let sample = "Bellyflop café 🫧 test"
     static let patch = CGPoint(x: 500, y: 240)
     static let entry = CGPoint(x: 500, y: 415)
+    static let city = CGPoint(x: 500, y: 490)
     static let wheel = CGPoint(x: 250, y: 605)
     static let source = CGPoint(x: 500, y: 605)
     static let destination = CGPoint(x: 750, y: 605)
@@ -50,6 +51,10 @@ enum Field {
     import Desktop
     import Flight
     import ImageIO
+
+    private final class OfflineOnly: Reasoner {
+        func predict(_ request: Request) async throws -> Reply { throw FieldError("Unexpected model request.") }
+    }
 
     /// Test-only. Both this file and the pad are deliberately outside the product.
     @MainActor
@@ -96,6 +101,9 @@ enum Field {
             anchor.orderFrontRegardless()
             defer { anchor.orderOut(nil) }
             let config = NSWorkspace.OpenConfiguration()
+            let form =
+                controls && voiceCheck == nil && liveCheck == nil
+                && ProcessInfo.processInfo.environment["BELLYFLOP_FIELD_FORM"] == "1"
             config.createsNewApplicationInstance = true
             config.activates = true
             config.environment = [
@@ -103,6 +111,7 @@ enum Field {
                 "BELLYFLOP_FIELD_DISPLAY": String(id), "BELLYFLOP_FIELD_PARENT": String(getpid()),
                 "BELLYFLOP_FIELD_LIVE": liveCheck == nil && voiceCheck == nil ? "0" : "1",
                 "BELLYFLOP_FIELD_VOICE": voiceCheck == nil ? "0" : "1",
+                "BELLYFLOP_FIELD_FORM": form ? "1" : "0",
             ]
             let app = try await NSWorkspace.shared.openApplication(at: padURL, configuration: config)
             let pid = app.processIdentifier
@@ -233,11 +242,16 @@ enum Field {
                 try await live.start(on: target)
                 let red = try await nextFrame("red")
                 var idle = false
+                // A change followed by a return to the initial image is fresh.
+                // Only two consecutive deliveries can be duplicates.
+                var last = red
                 for _ in 0..<5 {
                     try await Task.sleep(for: .milliseconds(190))
                     try validate()
                     if let other = try await live.latest() {
-                        guard other != red else { throw FieldError("Duplicate live frame emitted.") }
+                        guard other != last else { throw FieldError("Duplicate live frame emitted.") }
+                        last = other
+                        print("Field check. Changed JPEG during idle check.")
                     } else {
                         idle = true
                     }
@@ -288,7 +302,12 @@ enum Field {
                     try await showCard(.controls)
                     deadline = ContinuousClock.now + .seconds(30)
                 }
-                try await checkLive()
+                if form {
+                    try Field.signal("change", directory)
+                    try await wait("changed")
+                } else {
+                    try await checkLive()
+                }
                 guard controls else { return }
                 try Field.signal("focus", directory)
                 try await wait("focused")
@@ -301,8 +320,27 @@ enum Field {
                     print("PASS  speech to real text field")
                     return
                 }
-                try await perform(.type(Field.sample), receipt: "unicode", at: [Field.entry])
-                try await perform(.key("left"), receipt: "key", at: [Field.entry])
+                if form {
+                    let runner = Runner(computer: desktop, model: OfflineOnly())
+                    defer { runner.stop() }
+                    var settings = Settings()
+                    settings.mode = .fullAccess
+                    try requirePad([Field.entry, Field.city], stage: "form")
+                    runner.submit(
+                        "Fill in the form with name Jordan and city London", settings: settings,
+                        expectedTarget: target)
+                    while runner.phase.active {
+                        try validate()
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                    guard case .done = runner.phase else { throw FieldError("Form failed. \(runner.phase)") }
+                    try Field.signal("verify-form", directory)
+                    try await wait("form")
+                    print("PASS  both form fields and Tab")
+                } else {
+                    try await perform(.type(Field.sample), receipt: "unicode", at: [Field.entry])
+                    try await perform(.key("left"), receipt: "key", at: [Field.entry])
+                }
                 try await perform(
                     .scroll(240, at: normalized(Field.wheel)), receipt: "scroll", at: [Field.wheel])
                 try await perform(

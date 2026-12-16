@@ -41,6 +41,11 @@ final class TestComputer: Computer {
         return VoiceTarget(pid: pid, displayID: displayID)
     }
     var noField = false
+    var formCheck: ((String, Int) throws -> Void)?
+    func checkFormField(_ label: String, characters: Int, on scene: Observation) throws {
+        guard let formCheck else { throw FlightError.message("Unexpected form input.") }
+        try formCheck(label, characters)
+    }
     var findField: Observation?
     var findUnchanged = false
     func checkTypingTarget(on scene: Observation) throws {

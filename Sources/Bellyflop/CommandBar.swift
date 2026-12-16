@@ -54,7 +54,7 @@ extension Command {
     fileprivate var controlsApp: Bool {
         switch self {
         case .act(let action): action.controlsMac
-        case .find, .locate(_, nil), .clickPrevious: true
+        case .find, .fill, .locate(_, nil), .clickPrevious: true
         default: false
         }
     }
@@ -622,6 +622,9 @@ extension AppModel {
                     ? "No model. Review Find, then the search text."
                     : "No model. Opens Find, then asks before typing.")
         case .act(.answer(Command.findControlHelp)): return BarHint(text: Command.findControlHelp)
+        case .fill(let fields):
+            return BarHint(
+                text: "Select the empty \(fields[0].label) field first. Each field is checked in Tab order.")
         case .act(.open(let name)): return BarHint(text: "Return opens \(name).")
         case .act(.visit(let visit)):
             return BarHint(

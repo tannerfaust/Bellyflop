@@ -112,6 +112,7 @@ public enum Command: Equatable, Sendable {
     case act(Action)
     case locate(String, Mark.Kind?)
     case find(String)
+    case fill([FormEntry])
     case watch(String)
     case watchUntil(String)
     case edit(MarkEdit)
@@ -119,7 +120,7 @@ public enum Command: Equatable, Sendable {
 
     public var needsKeyboardTarget: Bool {
         switch self {
-        case .act(.type), .act(.key), .find: true
+        case .act(.type), .act(.key), .find, .fill: true
         default: false
         }
     }
@@ -343,6 +344,7 @@ public enum Command: Equatable, Sendable {
             }
         }
         if let visit = BrowserVisit.parse(raw) { return .act(.visit(visit)) }
+        if let form = FormEntry.command(raw) { return form }
         let s = raw.folded
         if stops.contains(s) { return .stop }
         // Folding removes quotes around labels. It must not turn a quoted
@@ -363,6 +365,14 @@ public enum Command: Equatable, Sendable {
         if ["read screen", "read the screen"].contains(s) { return .read }
         if s == "scroll down" || s == "scroll up" {
             return .act(.scroll(s == "scroll down" ? 540 : -540, at: nil))
+        }
+        if let move = raw.lowercased().wholeMatch(
+            of:
+                #/scroll (up|down) (?:(a little|a bit|slightly)|([1-9][0-9]{0,3}) ?(?:px|pixels?))(?: please)?[.?!]?/#
+        ) {
+            let pixels = move.3.flatMap { Int($0) } ?? 180
+            guard pixels <= 2400 else { return .act(.answer("Scroll between 1 and 2,400 pixels at a time.")) }
+            return .act(.scroll(move.1 == "down" ? pixels : -pixels, at: nil))
         }
         func tail(_ prefix: String) -> String? {
             guard raw.lowercased().hasPrefix(prefix) else { return nil }

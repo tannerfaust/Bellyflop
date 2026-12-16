@@ -17,6 +17,7 @@ public final class MacDesktop: Computer {
     // A planner may wait or ask for review after opening Find. Keep the
     // confirmed field pinned across those observations until text is sent.
     private var findFocus: Focus?
+    private var formFocus: (label: String, focus: Focus)?
     private var active = false
     private var generation = 0
 
@@ -36,6 +37,7 @@ public final class MacDesktop: Computer {
         observed = nil
         submittedFocus = nil
         findFocus = nil
+        formFocus = nil
         feed.stop()
         overlay.hideCursor()
     }
@@ -216,6 +218,20 @@ public final class MacDesktop: Computer {
 
     public func checkTypingTarget(on scene: Observation) throws {
         try checkKeyboardTarget(on: scene, typing: true, afterWait: true)
+    }
+
+    public func checkFormField(_ label: String, characters: Int, on scene: Observation) throws {
+        try checkTypingTarget(on: scene)
+        guard let current = observed?.focus, let element = current.element else { throw DesktopError.stale }
+        if let last = formFocus {
+            guard current.app == last.focus.app, current.window == last.focus.window,
+                (last.label == label) == (element == last.focus.element)
+            else { throw DesktopError.stale }
+        }
+        guard current.matchesFormField(label, characters: characters) else {
+            throw FlightError.message("Stopped at “\(label)”. Check the field name, contents and Tab order.")
+        }
+        formFocus = (label, current)
     }
 
     private func checkKeyboardTarget(on scene: Observation, typing: Bool, afterWait: Bool) throws {

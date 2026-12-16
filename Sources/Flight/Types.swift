@@ -76,6 +76,7 @@ public struct Observation: Sendable {
     func observe(image: Bool, ocr: Bool) async throws -> Observation
     func pinKeyboardTarget() throws -> VoiceTarget?
     func checkTypingTarget(on scene: Observation) throws
+    func checkFormField(_ label: String, characters: Int, on scene: Observation) throws
     /// Find starts on a document or page. No text field is required until after Command-F.
     func checkFindOrigin(on scene: Observation, afterWait: Bool) throws
     func observeFindField(after scene: Observation) async throws -> Observation
@@ -91,6 +92,9 @@ public struct Observation: Sendable {
 extension Computer {
     public func pinKeyboardTarget() throws -> VoiceTarget? { nil }
     public func checkTypingTarget(on scene: Observation) throws {}
+    public func checkFormField(_ label: String, characters: Int, on scene: Observation) throws {
+        throw FlightError.message("This app does not expose labelled text fields.")
+    }
     public func checkFindOrigin(on scene: Observation, afterWait: Bool) throws {}
     public func observeFindField(after scene: Observation) async throws -> Observation {
         throw FlightError.message("This app does not expose a Find field.")

@@ -20,6 +20,8 @@ The pad covers the chosen display. The runner checks its process ID, display, fo
 
 The standalone runner can have a different permission identity from Bellyflop. A missing permission stops the test. The scripts never modify system permissions. Both applications build under `.build/field` by default. To change the output path, use the same `FIELD_BUILD_DIR` for both scripts. The test applications are excluded from the shipping app.
 
+Run `BELLYFLOP_FIELD=1 BELLYFLOP_FIELD_FORM=1 Scripts/Field/run.sh` to test the ordinary command runner with two empty labelled text fields. This replaces the Live idle and Unicode checks. The test uses Full Access without a model in this process only. The pad confirms both exact values after Tab, then checks scrolling, dragging and clicking. The last two use screen capture for target verification. The installed app’s settings stay unchanged.
+
 To test recovery from a stalled screen stream, run `BELLYFLOP_FIELD=1 BELLYFLOP_FIELD_FREEZE=1 Scripts/Field/run.sh`. The standalone test build discards complete stream frames after the first Live JPEG. The green marker must then arrive through the production idle refresh. The app build has no freeze switch.
 
 Run `BELLYFLOP_FIELD=1 BELLYFLOP_FIELD_CYCLES=1 Scripts/Field/run.sh` to display 18 alternating blue and red cards. This check requires every color in sequence from a single Live session. It skips typing, clicking and microphone capture.
